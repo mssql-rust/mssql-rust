@@ -25,7 +25,7 @@ impl Debug for SqlServerAuth {
 #[derive(Clone, PartialEq, Eq)]
 #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"), doc))]
 #[cfg_attr(
-    feature = "docs",
+    all(docsrs, feature = "docs"),
     doc(cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"))))
 )]
 pub struct WindowsAuth {
@@ -36,7 +36,7 @@ pub struct WindowsAuth {
 
 #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"), doc))]
 #[cfg_attr(
-    feature = "docs",
+    all(docsrs, feature = "docs"),
     doc(cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"))))
 )]
 impl Debug for WindowsAuth {
@@ -57,7 +57,7 @@ pub enum AuthMethod {
     /// Authenticate with Windows credentials.
     #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"), doc))]
     #[cfg_attr(
-        feature = "docs",
+        all(docsrs, feature = "docs"),
         doc(cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"))))
     )]
     Windows(WindowsAuth),
@@ -69,7 +69,7 @@ pub enum AuthMethod {
         doc
     ))]
     #[cfg_attr(
-        feature = "docs",
+        all(docsrs, feature = "docs"),
         doc(cfg(any(windows, all(unix, feature = "integrated-auth-gssapi"))))
     )]
     Integrated,
@@ -96,7 +96,7 @@ impl AuthMethod {
     /// Construct a new Windows authentication configuration.
     #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"), doc))]
     #[cfg_attr(
-        feature = "docs",
+        all(docsrs, feature = "docs"),
         doc(cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"))))
     )]
     pub fn windows(user: impl AsRef<str>, password: impl ToString) -> Self {

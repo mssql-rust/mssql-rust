@@ -21,7 +21,7 @@ trust `Cargo.toml` — it's the thing that actually governs what compiles.
 | `integrated-auth-gssapi` | Integrated auth (log in as the current user) via a real Kerberos ticket cache (GSSAPI), Unix only. | disabled |
 | `sspi-rs` | Pure-Rust NTLM for `AuthMethod::windows` on Unix, with explicit credentials, no Kerberos ticket cache needed. | disabled |
 | `serde` | `Serialize`/`Deserialize` for the query result types (`Row`, `Column`, `ColumnType`, `ColumnData`, `TokenRow`, `Numeric`, and the `time`/`xml` types), so a result set can be shipped over the network as JSON. Added this cycle — see `CHANGELOG.md`'s "Unreleased" section. | disabled |
-| `docs` | Enables `#![feature(doc_cfg)]`-style `doc(cfg(...))` annotations throughout the crate, so docs.rs renders "available on feature X only" badges. Nightly-only attribute; not meant to be enabled in a normal build — it's how `[package.metadata.docs.rs] features = ["all", "docs"]` builds the published docs. | disabled |
+| `docs` | Enables feature badges when docs.rs builds the API reference. To render them locally, run `cargo +nightly rustdoc --lib --features all,docs -- --cfg docsrs`. | disabled |
 | `all` | Meta-feature enabling every backend/type/auth extra at once: `jiff`, `time`, `tds73`, all three `sql-browser-*`, `integrated-auth-gssapi`, `sspi-rs`, `rust_decimal`, `bigdecimal`, `native-tls`, `serde`. This is what CI's `--features=all` job and `cargo clippy`/`cargo test` in CONTRIBUTING.md build against. Note it does *not* include `rustls`, `vendored-openssl`, `rustls-webpki-roots`, or `winauth` — those are exercised by CI's separate `--no-default-features --features=...` matrix legs instead. | not default; opt in explicitly |
 
 ## Notes

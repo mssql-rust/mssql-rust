@@ -51,7 +51,10 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev
       - name: Clippy
-        run: cargo clippy --features=all -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --features=all -- -D warnings
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   format:
     runs-on: ubuntu-latest
@@ -75,6 +78,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8  # v1
+        id: msrv
         with:
           toolchain: "1.98"
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4  # v2.9.1
@@ -87,6 +91,8 @@ jobs:
       # toolchain, not just claim to. A red msrv job means a change started
       # requiring a newer compiler than the policy allows.
       - name: Check MSRV
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.name }}
         run: cargo check --all-targets --workspace
 
   cargo-test-linux:

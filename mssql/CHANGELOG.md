@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Stable Rust can now build the crate with `--all-features`. The nightly
+  attributes for documentation badges are enabled only in docs.rs builds.
 - TRACE events for query rows and stored-procedure output parameters now
   record the token kind and column count or parameter ordinal. Previously
   these events included the returned data values.

@@ -258,8 +258,7 @@ impl Config {
     /// addition to the system-truststore, on every TLS backend. Every certificate in a
     /// `.pem`/`.crt` file is trusted; a `.der` file holds one.
     /// Useful when using self-signed certificates on the server without having to disable the
-    /// trust-chain. To trust *only* this CA (pinning), use
-    /// [`trust_cert_ca_only`](Config::trust_cert_ca_only) (rustls).
+    /// trust-chain. With rustls, use `Config::trust_cert_ca_only` for CA pinning.
     ///
     /// On rustls this used to replace the system roots rather than add to
     /// them, unlike the other backends and these docs.
@@ -286,7 +285,7 @@ impl Config {
     /// # Panics
     /// Will panic if another trust setting was set before.
     #[cfg(feature = "rustls")]
-    #[cfg_attr(feature = "docs", doc(cfg(feature = "rustls")))]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
     pub fn trust_cert_ca_only(&mut self, path: impl Into<PathBuf>) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
@@ -331,7 +330,10 @@ impl Config {
     ///
     /// - Defaults to validating the server certificate is validated against system's certificate storage.
     #[cfg(feature = "rustls-webpki-roots")]
-    #[cfg_attr(feature = "docs", doc(cfg(feature = "rustls-webpki-roots")))]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-webpki-roots"))
+    )]
     pub fn trust_webpki_roots(&mut self) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
@@ -804,7 +806,10 @@ impl ConfigBuilder {
     /// Will panic in case `trust_cert`, `trust_cert_ca` or
     /// `trust_cert_ca_bundle` was called before.
     #[cfg(feature = "rustls-webpki-roots")]
-    #[cfg_attr(feature = "docs", doc(cfg(feature = "rustls-webpki-roots")))]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-webpki-roots"))
+    )]
     pub fn trust_webpki_roots(&mut self) -> &mut Self {
         self.inner.trust_webpki_roots();
         self

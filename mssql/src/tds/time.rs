@@ -18,14 +18,14 @@
 //! - `SmallDateTime` -> `PrimitiveDateTime`
 
 #[cfg(feature = "jiff")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "jiff")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "jiff")))]
 pub mod jiff;
 
 // Named after the `time` crate it maps to/from, matching the `jiff`
 // submodule above; not an accidental duplication of the parent module name.
 #[allow(clippy::module_inception)]
 #[cfg(feature = "time")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "time")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "time")))]
 pub mod time;
 
 #[cfg(any(feature = "jiff", feature = "time"))]
@@ -157,11 +157,11 @@ impl Encode<BytesMut> for SmallDateTime {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 pub struct Date(u32);
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Date {
     #[inline]
     /// Construct a new `Date`
@@ -192,7 +192,7 @@ impl Date {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Encode<BytesMut> for Date {
     fn encode(self, dst: &mut BytesMut) -> crate::Result<()> {
         let mut tmp = [0u8; 4];
@@ -213,14 +213,14 @@ impl Encode<BytesMut> for Date {
 #[derive(Copy, Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 pub struct Time {
     increments: u64,
     scale: u8,
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl PartialEq for Time {
     fn eq(&self, t: &Time) -> bool {
         // Compare exactly, in integers, at the finer of the two scales. An
@@ -314,7 +314,7 @@ pub(crate) fn legacy_fragments(nanos_since_midnight: u64) -> u32 {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Time {
     /// `increments` re-expressed at `scale` (which must be at least this
     /// time's own scale), or `None` if that does not fit.
@@ -401,7 +401,7 @@ impl Time {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Encode<BytesMut> for Time {
     fn encode(self, dst: &mut BytesMut) -> crate::Result<()> {
         // The increments are written little-endian in the 3, 4 or 5 bytes
@@ -443,7 +443,7 @@ impl Encode<BytesMut> for Time {
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 /// A presentation of `datetime2` type in the server.
 ///
 /// # Warning
@@ -457,7 +457,7 @@ pub struct DateTime2 {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl DateTime2 {
     /// Construct a new `DateTime2` from the date and time components.
     pub fn new(date: Date, time: Time) -> Self {
@@ -489,7 +489,7 @@ impl DateTime2 {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Encode<BytesMut> for DateTime2 {
     fn encode(self, dst: &mut BytesMut) -> crate::Result<()> {
         self.time.encode(dst)?;
@@ -506,7 +506,7 @@ impl Encode<BytesMut> for DateTime2 {
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 /// A presentation of `datetimeoffset` type in the server.
 ///
 /// # Warning
@@ -520,7 +520,7 @@ pub struct DateTimeOffset {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl DateTimeOffset {
     /// Construct a new `DateTimeOffset` from a `datetime2`, offset marking
     /// number of minutes from UTC.
@@ -550,7 +550,7 @@ impl DateTimeOffset {
 }
 
 #[cfg(feature = "tds73")]
-#[cfg_attr(feature = "docs", doc(cfg(feature = "tds73")))]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Encode<BytesMut> for DateTimeOffset {
     fn encode(self, dst: &mut BytesMut) -> crate::Result<()> {
         self.datetime2.encode(dst)?;

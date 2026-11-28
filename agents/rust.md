@@ -10,9 +10,9 @@ Read this before touching any file under `mssql/src/`, `mssql/tests/`,
   Don't use a language/stdlib feature stabilized after the MSRV. `cargo
   +1.98 check --all-targets` is the ground truth, not "it compiles on my
   machine."
-- **`-D warnings`**: CI runs `cargo clippy` with warnings denied, under both
-  default features and `--features all`. Run both locally before calling
-  something done.
+- **`-D warnings`**: CI runs Clippy with default features, with `--features all`,
+  and across all workspace targets with `--all-features`. Run the three
+  commands in [CONTRIBUTING.md](../mssql/CONTRIBUTING.md#code-style-and-checks).
 - **License header / attribution stays**: MIT/Apache-2.0 dual license,
   unchanged from Tiberius. `src/lib.rs`'s top doc comment and `README.md`'s
   "Fork of Tiberius" section both thank the Tiberius team explicitly — don't

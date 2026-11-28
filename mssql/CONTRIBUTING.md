@@ -123,7 +123,9 @@ Before opening a PR, run what CI runs:
 
 ```sh
 cargo fmt --check
-cargo clippy --features=all -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features=all -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 `cargo fmt` (no `--check`) will fix formatting for you. Clippy warnings are
@@ -152,8 +154,8 @@ cargo +<msrv-version> check --all-targets --workspace
   `feat:`, `chore:`, `style:`, `test:`, `ci:`, `docs:`, `refactor:`). Not a
   hard requirement, just a helpful convention.
 - Update [`CHANGELOG.md`](CHANGELOG.md) for user-facing changes.
-- Make sure `cargo fmt --check`, `cargo clippy --features=all -- -D
-  warnings`, and the relevant `cargo test` feature combinations pass before
+- Make sure the formatting and Clippy checks above and the relevant
+  `cargo test` feature combinations pass before
   requesting review.
 - CI runs clippy, rustfmt, the MSRV check, and the full test matrix (Linux,
   Windows, macOS) against several SQL Server versions on every PR.

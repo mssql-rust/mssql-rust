@@ -19,7 +19,9 @@ cargo test --lib
 
 ```sh
 cargo fmt --check          # cargo fmt (no --check) fixes it for you
-cargo clippy --features=all -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features=all -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 Clippy warnings are errors in CI — fix them or add a commented `#[allow]`,
