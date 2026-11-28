@@ -16,6 +16,11 @@ forward.
 
 ### Fixed
 
+- Bulk inserts into `TIME(n)` and `DATETIMEOFFSET(n)` now use the column's
+  fractional-second scale in both the SQL declaration and each row. Widening
+  preserves the time exactly. Narrowing drops excess fractional digits, as
+  for `DATETIME2(n)`. The date and UTC offset are preserved.
+
 - Decimal parameter precision now counts fractional places without adding a
   digit for the leading zero. SQL Server now accepts `DECIMAL(38,38)` parameters.
 - Reading a SQL decimal into `rust_decimal::Decimal` now removes trailing

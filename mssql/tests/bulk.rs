@@ -425,6 +425,54 @@ where
     Ok(())
 }
 
+#[cfg(feature = "tds73")]
+#[test_on_runtimes]
+async fn bulk_temporal_column_scale<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use mssql::time::{Date, DateTime2, DateTimeOffset, Time};
+
+    let table = format!("##{}", random_table().await);
+    conn.execute(
+        format!("CREATE TABLE {table} (id INT, t TIME(3), dto DATETIMEOFFSET(3))"),
+        &[],
+    )
+    .await?;
+
+    let date = Date::new(738_000);
+    let cells = |time| {
+        [
+            ColumnData::Time(Some(time)),
+            ColumnData::DateTimeOffset(Some(DateTimeOffset::new(DateTime2::new(date, time), -90))),
+        ]
+    };
+    let mut req = conn.bulk_insert(&table).await?;
+    for (id, time) in [(1, Time::new(123_456, 4)), (2, Time::new(123, 1))] {
+        let mut row = TokenRow::new();
+        row.push(id.into_sql());
+        for cell in cells(time) {
+            row.push(cell);
+        }
+        req.send(row).await?;
+    }
+    req.finalize().await?;
+
+    let rows = conn
+        .query(format!("SELECT t, dto FROM {table} ORDER BY id"), &[])
+        .await?
+        .into_first_result()
+        .await?;
+    assert_eq!(rows.len(), 2);
+    for (row, expected) in rows.into_iter().zip([12_345, 12_300]) {
+        assert_eq!(
+            row.into_iter().collect::<Vec<_>>(),
+            cells(Time::new(expected, 3))
+        );
+    }
+    Ok(())
+}
+
 // Regression test for the ColumnFlag::Updateable/UpdateableUnknown bit
 // values (MS-TDS 2.2.7.4 COLMETADATA Flags, `usUpdateable`): identity and
 // computed columns must be excluded from a wildcard bulk_insert's generated

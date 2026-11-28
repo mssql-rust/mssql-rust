@@ -258,6 +258,18 @@ fn rescale_increments(increments: u64, from: u8, to: u8) -> crate::Result<u64> {
     .ok_or_else(|| overflow("time_increments"))
 }
 
+#[cfg(feature = "tds73")]
+fn time_at_column_scale(time: Time, column_scale: usize) -> crate::Result<Time> {
+    let scale = convert(column_scale, "time_scale")?;
+    if scale == time.scale() {
+        return Ok(time);
+    }
+    // Validate the source scale before replacing it with the column scale.
+    time.len()?;
+    let increments = rescale_increments(time.increments(), time.scale(), scale)?;
+    Ok(Time::new(increments, scale))
+}
+
 /// Fails with the first [`ColumnData::Invalid`] message among `values`.
 pub(crate) fn reject_invalid_values<'v, 'a: 'v>(
     values: impl IntoIterator<Item = &'v ColumnData<'a>>,
@@ -834,6 +846,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 if vlc.r#type() == VarLenType::Timen =>
             {
                 if let Some(time) = opt {
+                    let time = time_at_column_scale(time, vlc.len())?;
                     dst.put_u8(time.len()?);
                     time.encode(dst)?;
                 } else {
@@ -899,16 +912,14 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             (ColumnData::DateTime2(opt), Some(TypeInfo::VarLenSized(vlc)))
                 if vlc.r#type() == VarLenType::Datetime2 =>
             {
-                if let Some(mut dt2) = opt {
-                    let target_scale: u8 = convert(vlc.len(), "time_scale")?;
-                    if dt2.time().scale() != target_scale {
-                        let time = dt2.time();
-                        let increments =
-                            rescale_increments(time.increments(), time.scale(), target_scale)?;
-                        dt2 = DateTime2::new(dt2.date(), Time::new(increments, target_scale));
-                    }
-                    dst.put_u8(dt2.time().len()? + 3);
-                    dt2.encode(dst)?;
+                if let Some(dt2) = opt {
+                    let time = time_at_column_scale(dt2.time(), vlc.len())?;
+                    let len = time
+                        .len()?
+                        .checked_add(3)
+                        .ok_or_else(|| overflow("datetime2_length"))?;
+                    dst.put_u8(len);
+                    DateTime2::new(dt2.date(), time).encode(dst)?;
                 } else {
                     dst.put_u8(0);
                 }
@@ -924,8 +935,15 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 if vlc.r#type() == VarLenType::DatetimeOffsetn =>
             {
                 if let Some(dto) = opt {
-                    dst.put_u8(dto.datetime2().time().len()? + 5);
-                    dto.encode(dst)?;
+                    let dt2 = dto.datetime2();
+                    let time = time_at_column_scale(dt2.time(), vlc.len())?;
+                    let len = time
+                        .len()?
+                        .checked_add(5)
+                        .ok_or_else(|| overflow("datetimeoffset_length"))?;
+                    dst.put_u8(len);
+                    DateTimeOffset::new(DateTime2::new(dt2.date(), time), dto.offset())
+                        .encode(dst)?;
                 } else {
                     dst.put_u8(0);
                 }
@@ -1385,6 +1403,28 @@ mod tests {
         let value = DateTime2::new(Date::new(700_000), Time::new(12_345, 7));
         let bytes = encode_with(ColumnData::DateTime2(Some(value)), &ty).unwrap();
         assert_eq!(bytes[0], Time::new(0, 3).len().unwrap() + 3);
+    }
+
+    #[cfg(feature = "tds73")]
+    #[test]
+    fn bulk_time_rejects_invalid_scales_before_writing_the_value() {
+        for (source, target, error) in [
+            (8, 7, Error::Protocol("timen: invalid scale 8".into())),
+            (7, 8, Error::Protocol("timen: invalid scale 8".into())),
+            (
+                7,
+                256,
+                Error::Conversion("time_scale: value does not fit the target type".into()),
+            ),
+        ] {
+            let ty = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Timen, target, None));
+            let mut bytes = BytesMut::new();
+            let value = ColumnData::Time(Some(Time::new(0, source)));
+            let result =
+                value.encode(&mut BytesMutWithTypeInfo::new(&mut bytes).with_type_info(&ty));
+            assert_eq!(result.unwrap_err(), error);
+            assert!(bytes.is_empty());
+        }
     }
 
     #[test]
