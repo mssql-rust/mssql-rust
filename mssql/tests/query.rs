@@ -2142,10 +2142,41 @@ mod rust_decimal {
     }
 }
 
-#[cfg(feature = "bigdecimal")]
+#[cfg(all(feature = "bigdecimal", feature = "tds73"))]
 #[cfg(test)]
 mod bigdecimal {
     use super::*;
+
+    #[test_on_runtimes]
+    async fn bigdecimal_rejection_preserves_the_connection<S>(
+        mut conn: mssql::Client<S>,
+    ) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        use mssql::numeric::{BigDecimal, BigInt};
+
+        let invalid = BigDecimal::new(BigInt::from(1), 39);
+        assert!(matches!(conn.query("SELECT @P1", &[&invalid]).await,
+            Err(mssql::error::Error::Conversion(message)) if message == "BigDecimal scale exceeds 38"));
+
+        let mut query = Query::new("SELECT @P1");
+        query.bind(BigDecimal::new(BigInt::from(1), -38));
+        assert!(matches!(query.query(&mut conn).await,
+            Err(mssql::error::Error::Conversion(message)) if message == "BigDecimal precision exceeds 38 digits"));
+
+        let limit = 10_i128.pow(38) - 1;
+        let valid = BigDecimal::new(BigInt::from(-limit), 38);
+        let row = conn
+            .query("SELECT @P1", &[&valid])
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        let received: Numeric = row.get(0).unwrap();
+        assert_eq!((received.value(), received.scale()), (-limit, 38));
+        Ok(())
+    }
 
     #[test_on_runtimes]
     async fn bigdecimal_type_u32_presentation<S>(mut conn: mssql::Client<S>) -> Result<()>

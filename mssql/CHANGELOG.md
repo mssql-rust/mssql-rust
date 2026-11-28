@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Binding a `BigDecimal` whose precision or scale exceeds 38 now returns
+  `Error::Conversion` before sending the parameter. Negative scales still
+  expand exactly to scale zero when the result fits.
 - Bulk inserts into `TIME(n)` and `DATETIMEOFFSET(n)` now use the column's
   fractional-second scale in both the SQL declaration and each row. Widening
   preserves the time exactly. Narrowing drops excess fractional digits, as

@@ -420,68 +420,55 @@ mod decimal {
     );
 }
 
-#[cfg(feature = "bigdecimal")]
+#[cfg(all(feature = "bigdecimal", feature = "tds73"))]
 mod bigdecimal_ {
     use super::{BigDecimal, BigInt, Numeric};
     use crate::ColumnData;
     use num_traits::ToPrimitive;
-    use std::convert::TryFrom;
 
-    #[cfg(feature = "tds73")]
     from_sql!(BigDecimal: ColumnData::Numeric(ref num) => num.map(|num| {
         let int = BigInt::from(num.value());
 
         BigDecimal::new(int, i64::from(num.scale()))
     }));
 
-    #[cfg(feature = "tds73")]
-    to_sql!(self_,
-            BigDecimal: (ColumnData::Numeric, {
-                let (int, exp) = self_.as_bigint_and_exponent();
-                // SQL Server cannot store negative scales, so we have
-                // to convert the number to the correct exponent
-                // before storing.
-                //
-                // E.g. `Decimal(9, -3)` would be stored as
-                // `Decimal(9000, 0)`.
-                let (int, exp) = if exp < 0 {
-                    self_.with_scale(0).into_bigint_and_exponent()
-                } else {
-                    (int, exp)
+    fn numeric_parameter(parts: Option<(BigInt, i64)>) -> ColumnData<'static> {
+        let Some((coefficient, scale)) = parts else {
+            return ColumnData::Numeric(None);
+        };
+        let precision_error =
+            || ColumnData::Invalid("BigDecimal precision exceeds 38 digits".into());
+        let Some(mut value) = coefficient.to_i128() else {
+            return precision_error();
+        };
+        let wire_scale = if scale < 0 {
+            // SQL decimals have nonnegative scales. Expand the coefficient
+            // at scale zero with bounded arithmetic, including for i64::MIN.
+            if value != 0 {
+                let Some(expanded) = u32::try_from(scale.unsigned_abs())
+                    .ok()
+                    .and_then(|power| 10_i128.checked_pow(power))
+                    .and_then(|factor| value.checked_mul(factor))
+                else {
+                    return precision_error();
                 };
+                value = expanded;
+            }
+            0
+        } else {
+            match u8::try_from(scale) {
+                Ok(scale @ 0..=38) => scale,
+                _ => return ColumnData::Invalid("BigDecimal scale exceeds 38".into()),
+            }
+        };
+        if value.unsigned_abs() >= 10_u128.pow(38) {
+            return precision_error();
+        }
+        ColumnData::Numeric(Some(Numeric::new_with_scale(value, wire_scale)))
+    }
 
-                let value = int.to_i128().expect("Given BigDecimal overflowing the maximum accepted value.");
-
-                let scale = u8::try_from(std::cmp::max(exp, 0))
-                    .expect("Given BigDecimal exponent overflowing the maximum accepted scale (255).");
-
-                Numeric::new_with_scale(value, scale)
-            });
-    );
-
-    #[cfg(feature = "tds73")]
-    into_sql!(self_,
-            BigDecimal: (ColumnData::Numeric, {
-                let (int, exp) = self_.as_bigint_and_exponent();
-                // SQL Server cannot store negative scales, so we have
-                // to convert the number to the correct exponent
-                // before storing.
-                //
-                // E.g. `Decimal(9, -3)` would be stored as
-                // `Decimal(9000, 0)`.
-                let (int, exp) = if exp < 0 {
-                    self_.with_scale(0).into_bigint_and_exponent()
-                } else {
-                    (int, exp)
-                };
-                let value = int.to_i128().expect("Given BigDecimal overflowing the maximum accepted value.");
-
-                let scale = u8::try_from(std::cmp::max(exp, 0))
-                    .expect("Given BigDecimal exponent overflowing the maximum accepted scale (255).");
-
-                Numeric::new_with_scale(value, scale)
-            });
-    );
+    to_sql!(self_, BigDecimal: (numeric_parameter, self_.as_bigint_and_exponent()););
+    into_sql!(self_, BigDecimal: (numeric_parameter, self_.into_bigint_and_exponent()););
 }
 
 #[cfg(test)]
@@ -715,19 +702,68 @@ mod tests {
         assert_eq!(n.try_rescale(37), None);
     }
 
+    #[cfg(all(feature = "bigdecimal", feature = "tds73"))]
     #[test]
-    #[cfg(feature = "bigdecimal")]
-    fn no_overflowing_pow() {
-        use crate::{ColumnData, ToSql};
-        use bigdecimal::FromPrimitive;
+    fn bigdecimal_parameters_preserve_supported_values_and_scale() {
+        use crate::{ColumnData, IntoSql, ToSql};
+        let max = 10_i128.pow(38) - 1;
+        for (coefficient, scale, expected, expected_scale) in [
+            (1, -20, 10_i128.pow(20), 0),
+            (-9, -37, -9 * 10_i128.pow(37), 0),
+            (0, i64::MIN, 0, 0),
+            (1200, 3, 1200, 3),
+            (0, 38, 0, 38),
+            (-max, 38, -max, 38),
+            (max, 0, max, 0),
+        ] {
+            let decimal = BigDecimal::new(BigInt::from(coefficient), scale);
+            for data in [decimal.to_sql(), Some(decimal.clone()).into_sql()] {
+                let ColumnData::Numeric(Some(num)) = data else {
+                    panic!("expected numeric parameter")
+                };
+                assert_eq!((num.value(), num.scale()), (expected, expected_scale));
+            }
+        }
+        assert_eq!(None::<BigDecimal>.to_sql(), ColumnData::Numeric(None));
+        assert_eq!(None::<BigDecimal>.into_sql(), ColumnData::Numeric(None));
+    }
 
-        let dec = BigDecimal::new(BigInt::from_i8(1).unwrap(), -20);
-        let res = dec.to_sql();
-
-        assert_eq!(
-            ColumnData::Numeric(Some(Numeric::new_with_scale(100000000000000000000i128, 0))),
-            res
-        );
+    #[cfg(all(feature = "bigdecimal", feature = "tds73"))]
+    #[test]
+    fn bigdecimal_parameters_report_precision_and_scale_errors() {
+        use crate::{IntoSql, ToSql};
+        let limit = BigInt::from(10_i128.pow(38));
+        for (coefficient, scale, message) in [
+            (BigInt::from(1), 39, "BigDecimal scale exceeds 38"),
+            (BigInt::from(1), i64::MAX, "BigDecimal scale exceeds 38"),
+            (limit.clone(), 0, "BigDecimal precision exceeds 38 digits"),
+            (-limit, 38, "BigDecimal precision exceeds 38 digits"),
+            (
+                BigInt::from(i128::MAX) + 1,
+                0,
+                "BigDecimal precision exceeds 38 digits",
+            ),
+            (
+                BigInt::from(1),
+                -38,
+                "BigDecimal precision exceeds 38 digits",
+            ),
+            (
+                BigInt::from(-2),
+                -38,
+                "BigDecimal precision exceeds 38 digits",
+            ),
+            (
+                BigInt::from(1),
+                i64::MIN,
+                "BigDecimal precision exceeds 38 digits",
+            ),
+        ] {
+            let decimal = Some(BigDecimal::new(coefficient, scale));
+            let expected = Error::Conversion(message.into());
+            assert_eq!(decimal.to_sql().reject_invalid().unwrap_err(), expected);
+            assert_eq!(decimal.into_sql().reject_invalid().unwrap_err(), expected);
+        }
     }
 
     // Hardening tests ported/adapted from upstream Tiberius (7906d55,
