@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- TRACE events for query rows and stored-procedure output parameters now
+  record the token kind and column count or parameter ordinal. Previously
+  these events included the returned data values.
 - Binding a `BigDecimal` whose precision or scale exceeds 38 now returns
   `Error::Conversion` before sending the parameter. Negative scales still
   expand exactly to scale zero when the result fits.

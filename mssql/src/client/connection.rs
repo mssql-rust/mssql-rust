@@ -1732,8 +1732,7 @@ mod timeout_tests {
             .is_err());
     }
 
-    #[tokio::test]
-    async fn token_stream_decodes_return_value_info_and_login_ack() {
+    fn int_return_value(value: i32) -> Vec<u8> {
         let mut payload = vec![TokenType::ReturnValue as u8];
         payload.extend_from_slice(&1u16.to_le_bytes()); // ordinal
         payload.push(2);
@@ -1742,7 +1741,70 @@ mod timeout_tests {
         payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&0u16.to_le_bytes());
         payload.push(0x38);
-        payload.extend_from_slice(&5i32.to_le_bytes());
+        payload.extend_from_slice(&value.to_le_bytes());
+        payload
+    }
+
+    #[tokio::test]
+    async fn result_token_traces_omit_data_values() {
+        use std::sync::Mutex;
+        use tracing::{span, Event, Metadata, Subscriber};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<String>>);
+
+        impl Subscriber for Capture {
+            fn enabled(&self, meta: &Metadata<'_>) -> bool {
+                meta.is_event()
+            }
+            fn event(&self, event: &Event<'_>) {
+                let mut fields = self.0.lock().unwrap();
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        fields.push(format!("{}={value:?}", field.name()));
+                    },
+                );
+            }
+            fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+                unreachable!()
+            }
+            fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+            fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+            fn enter(&self, _: &span::Id) {}
+            fn exit(&self, _: &span::Id) {}
+        }
+
+        let capture = Arc::new(Capture::default());
+        let _guard = tracing::subscriber::set_default(capture.clone());
+        let mut payload = int_column_metadata();
+        payload.push(TokenType::Row as u8);
+        payload.extend_from_slice(&5432101_i32.to_le_bytes());
+        payload.extend_from_slice(&[TokenType::NbcRow as u8, 0]); // non-NULL column
+        payload.extend_from_slice(&5432102_i32.to_le_bytes());
+        payload.extend(int_return_value(5432103));
+
+        let mut connection = incoming_connection(&payload);
+        let tokens = TokenStream::new(&mut connection)
+            .try_unfold()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        assert_eq!(tokens.len(), 4);
+        let fields = capture.0.lock().unwrap();
+        for value in ["5432101", "5432102", "5432103"] {
+            assert!(
+                !fields.iter().any(|field| field.contains(value)),
+                "logged result value {value}"
+            );
+        }
+        for token in ["ROW", "NBCROW", "RETURNVALUE"] {
+            assert!(fields.contains(&format!("token={token:?}")));
+        }
+    }
+
+    #[tokio::test]
+    async fn token_stream_decodes_return_value_info_and_login_ack() {
+        let mut payload = int_return_value(5);
 
         let mut info = Vec::new();
         info.extend_from_slice(&5701u32.to_le_bytes());

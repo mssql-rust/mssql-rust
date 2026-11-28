@@ -112,22 +112,26 @@ where
     }
 
     async fn get_row(&mut self) -> crate::Result<ReceivedToken> {
-        let return_value = TokenRow::decode(self.conn).await?;
+        let row = TokenRow::decode(self.conn).await?;
 
-        event!(Level::TRACE, message = ?return_value);
-        Ok(ReceivedToken::Row(return_value))
+        event!(Level::TRACE, token = "ROW", column_count = row.len());
+        Ok(ReceivedToken::Row(row))
     }
 
     async fn get_nbc_row(&mut self) -> crate::Result<ReceivedToken> {
-        let return_value = TokenRow::decode_nbc(self.conn).await?;
+        let row = TokenRow::decode_nbc(self.conn).await?;
 
-        event!(Level::TRACE, message = ?return_value);
-        Ok(ReceivedToken::Row(return_value))
+        event!(Level::TRACE, token = "NBCROW", column_count = row.len());
+        Ok(ReceivedToken::Row(row))
     }
 
     async fn get_return_value(&mut self) -> crate::Result<ReceivedToken> {
         let return_value = TokenReturnValue::decode(self.conn).await?;
-        event!(Level::TRACE, message = ?return_value);
+        event!(
+            Level::TRACE,
+            token = "RETURNVALUE",
+            param_ordinal = return_value.param_ordinal
+        );
         Ok(ReceivedToken::ReturnValue(return_value))
     }
 
