@@ -1774,6 +1774,10 @@ mod timeout_tests {
             fn exit(&self, _: &span::Id) {}
         }
 
+        // Other tests can register these same callsites on threads without a
+        // subscriber. Keep both dispatchers alive so tracing considers both
+        // when it caches interest in a newly registered callsite.
+        let _silent_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let capture = Arc::new(Capture::default());
         let _guard = tracing::subscriber::set_default(capture.clone());
         let mut payload = int_column_metadata();
@@ -1798,7 +1802,10 @@ mod timeout_tests {
             );
         }
         for token in ["ROW", "NBCROW", "RETURNVALUE"] {
-            assert!(fields.contains(&format!("token={token:?}")));
+            assert!(
+                fields.contains(&format!("token={token:?}")),
+                "missing {token} in {fields:?}"
+            );
         }
     }
 
