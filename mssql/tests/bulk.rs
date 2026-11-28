@@ -158,6 +158,42 @@ test_bulk_type!(varchar_limited(
     vec!["aaaaaaaaaaaaaaaaaaaaaaa"; 1000].into_iter()
 ));
 
+#[test_on_runtimes]
+async fn bulk_unicode_column_widths<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let table = format!("##{}", random_table().await);
+    conn.execute(
+        format!("CREATE TABLE {table} (fixed_text NCHAR(4000), variable_text NVARCHAR(3000))"),
+        &[],
+    )
+    .await?;
+
+    // Each supplementary character occupies two UTF-16 code units.
+    let fixed = "😀".repeat(2000);
+    let variable = "😀".repeat(1500);
+    let mut req = conn.bulk_insert(&table).await?;
+    let mut row = TokenRow::new();
+    row.push(fixed.as_str().into_sql());
+    row.push(variable.as_str().into_sql());
+    req.send(row).await?;
+    req.finalize().await?;
+
+    let row = conn
+        .query(
+            format!("SELECT fixed_text, variable_text FROM {table}"),
+            &[],
+        )
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(row.get::<&str, _>(0), Some(fixed.as_str()));
+    assert_eq!(row.get::<&str, _>(1), Some(variable.as_str()));
+    Ok(())
+}
+
 // Regression test for prisma/tiberius#376: `Decimal` had `ToSql` (borrowed)
 // but no `IntoSql` (owned) impl, so it couldn't be bulk-inserted via
 // `row.push(value.into_sql())` the way every other supported type can.

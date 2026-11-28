@@ -78,6 +78,11 @@ impl VarLenContext {
         self.len
     }
 
+    /// Both the wire marker and the driver's in-memory MAX declaration.
+    pub(crate) fn is_max_length(&self) -> bool {
+        self.len == usize::from(MAX_LENGTH_MARKER) || self.len == MAX_LENGTH_DECLARED
+    }
+
     /// Get the var len context's collation.
     pub fn collation(&self) -> Option<Collation> {
         self.collation
@@ -125,7 +130,7 @@ impl Encode<BytesMut> for VarLenContext {
                 // passes `u32::MAX` for `VARCHAR(MAX)`) selects that form; any
                 // other length that does not fit the field is rejected, not
                 // replaced by `(max)` (RCA-IN-2).
-                let field = if self.len() == MAX_LENGTH_DECLARED {
+                let field = if self.is_max_length() {
                     MAX_LENGTH_MARKER
                 } else {
                     convert(self.len(), "type_length")?

@@ -84,14 +84,22 @@ impl<'a> Display for MetaDataColumn<'a> {
                 }
                 VarLenType::BigBinary => write!(f, "binary({})", ctx.len())?,
                 VarLenType::BigChar => write!(f, "char({})", ctx.len())?,
-                VarLenType::NVarchar => {
-                    if ctx.len() <= 4000 {
-                        write!(f, "nvarchar({})", ctx.len())?
-                    } else {
-                        write!(f, "nvarchar(max)")?
+                VarLenType::NVarchar if ctx.is_max_length() => write!(f, "nvarchar(max)")?,
+                ty @ (VarLenType::NChar | VarLenType::NVarchar) => {
+                    // TDS supplies bytes. NCHAR(n) and NVARCHAR(n) declare
+                    // 1..=4000 UTF-16 code units of two bytes each.
+                    let bytes = ctx.len();
+                    if !(2..=8000).contains(&bytes) || !bytes.is_multiple_of(2) {
+                        return Err(std::fmt::Error);
                     }
+                    let units = bytes.checked_div(2).ok_or(std::fmt::Error)?;
+                    let name = if ty == VarLenType::NChar {
+                        "nchar"
+                    } else {
+                        "nvarchar"
+                    };
+                    write!(f, "{name}({units})")?
                 }
-                VarLenType::NChar => write!(f, "nchar({})", ctx.len())?,
                 VarLenType::Text => write!(f, "text")?,
                 VarLenType::Image => write!(f, "image")?,
                 VarLenType::NText => write!(f, "ntext")?,
@@ -500,9 +508,13 @@ mod tests {
             (VarLenType::BigVarChar, 8001, "varchar(max)"),
             (VarLenType::BigBinary, 12, "binary(12)"),
             (VarLenType::BigChar, 12, "char(12)"),
-            (VarLenType::NVarchar, 12, "nvarchar(12)"),
-            (VarLenType::NVarchar, 4001, "nvarchar(max)"),
-            (VarLenType::NChar, 12, "nchar(12)"),
+            (VarLenType::NVarchar, 2, "nvarchar(1)"),
+            (VarLenType::NVarchar, 4002, "nvarchar(2001)"),
+            (VarLenType::NVarchar, 8000, "nvarchar(4000)"),
+            (VarLenType::NVarchar, 0xffff, "nvarchar(max)"),
+            (VarLenType::NVarchar, 0xffff_ffff, "nvarchar(max)"),
+            (VarLenType::NChar, 2, "nchar(1)"),
+            (VarLenType::NChar, 8000, "nchar(4000)"),
             (VarLenType::Text, 0, "text"),
             (VarLenType::Image, 0, "image"),
             (VarLenType::NText, 0, "ntext"),
@@ -757,6 +769,10 @@ mod tests {
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Intn, 3, None)),
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Floatn, 5, None)),
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 2, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::NVarchar, 0, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::NChar, 3, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::NVarchar, 8002, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::NChar, 0xffff, None)),
         ] {
             let col = MetaDataColumn {
                 base: BaseMetaDataColumn {

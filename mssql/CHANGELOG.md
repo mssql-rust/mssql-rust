@@ -16,6 +16,10 @@ forward.
 
 ### Fixed
 
+- Bulk inserts now declare `NCHAR(n)` and `NVARCHAR(n)` widths in UTF-16
+  code units. Previously, `NCHAR(4000)` was declared as `NCHAR(8000)`,
+  which SQL Server rejected, and bounded `NVARCHAR` columns wider than
+  2,000 code units were declared as `NVARCHAR(MAX)`.
 - Stable Rust can now build the crate with `--all-features`. The nightly
   attributes for documentation badges are enabled only in docs.rs builds.
 - TRACE events for query rows and stored-procedure output parameters now

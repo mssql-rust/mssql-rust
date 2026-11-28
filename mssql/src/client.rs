@@ -1552,8 +1552,8 @@ mod bulk_collation_tests {
              [v] varchar(20) COLLATE Cyrillic_General_CI_AS, \
              [vmax] varchar(max) COLLATE Chinese_PRC_CI_AS, \
              [t] text COLLATE Cyrillic_General_CI_AS, \
-             [nc] nchar(12) COLLATE Latin1_General_100_CI_AS_SC, \
-             [nv] nvarchar(40) COLLATE Latin1_General_100_CI_AS_SC, \
+             [nc] nchar(6) COLLATE Latin1_General_100_CI_AS_SC, \
+             [nv] nvarchar(20) COLLATE Latin1_General_100_CI_AS_SC, \
              [nt] ntext COLLATE Latin1_General_100_CI_AS_SC, \
              [b] varbinary(16), \
              [img] image"
