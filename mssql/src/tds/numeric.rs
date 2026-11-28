@@ -70,7 +70,7 @@ impl Numeric {
         self.value
     }
 
-    /// The precision of the `Number` as a number of digits.
+    /// The smallest precision that holds the value at its current scale.
     pub fn precision(self) -> u8 {
         let mut result = 0;
         let mut n = self.int_part();
@@ -80,8 +80,8 @@ impl Numeric {
             result += 1;
         }
 
-        if result == 0 {
-            1 + self.scale()
+        if result == 0 && self.scale() == 0 {
+            1 // SQL precision starts at one, including for integer zero.
         } else {
             result + self.scale()
         }
@@ -330,21 +330,28 @@ mod decimal {
 
     // `Decimal::from_i128_with_scale` panics for a scale above 28 or a value
     // wider than 96 bits, both of which a legitimate `DECIMAL(38, s)` column
-    // can hold. Convert fallibly instead, first narrowing the scale to 28
-    // when that loses nothing (e.g. trailing zeros of a `DECIMAL(38,38)`).
+    // can hold. Preserve as much scale as fits by dropping only trailing zeros.
     #[cfg(feature = "tds73")]
     fn numeric_to_decimal(num: Numeric) -> crate::Result<Decimal> {
-        let num = if num.scale() > 28 {
-            num.try_rescale(28).unwrap_or(num)
-        } else {
-            num
-        };
-
-        Decimal::try_from_i128_with_scale(num.value(), u32::from(num.scale())).map_err(|e| {
-            crate::Error::Conversion(
-                format!("{num} does not fit in a rust_decimal::Decimal: {e}").into(),
-            )
-        })
+        let mut candidate = num;
+        loop {
+            match Decimal::try_from_i128_with_scale(candidate.value(), u32::from(candidate.scale()))
+            {
+                Ok(decimal) => return Ok(decimal),
+                Err(e) => {
+                    candidate = candidate
+                        .scale()
+                        .checked_sub(1)
+                        .and_then(|scale| candidate.try_rescale(scale))
+                        .ok_or_else(|| {
+                            crate::Error::Conversion(
+                                format!("{num} does not fit in a rust_decimal::Decimal: {e}")
+                                    .into(),
+                            )
+                        })?;
+                }
+            }
+        }
     }
 
     #[cfg(feature = "tds73")]
@@ -661,8 +668,18 @@ mod tests {
 
     #[test]
     fn calculates_precision_correctly() {
-        let n = Numeric::new_with_scale(57705, 2);
-        assert_eq!(5, n.precision());
+        for (value, scale, precision) in [
+            (57705, 2, 5),
+            (0, 0, 1),
+            (0, 38, 38),
+            (1, 9, 9),
+            (-1, 19, 19),
+            (1, 28, 28),
+            (10_i128.pow(38) - 1, 38, 38),
+            (1 - 10_i128.pow(38), 38, 38),
+        ] {
+            assert_eq!(Numeric::new_with_scale(value, scale).precision(), precision);
+        }
     }
 
     #[test]
@@ -863,6 +880,26 @@ mod tests {
             "-123.45"
         );
         assert_eq!(Decimal::from_sql(&ColumnData::Numeric(None)).unwrap(), None);
+    }
+
+    #[cfg(all(feature = "rust_decimal", feature = "tds73"))]
+    #[test]
+    fn rust_decimal_from_wide_coefficient_is_exact() {
+        use crate::{ColumnData, FromSql};
+        for sign in [-1, 1] {
+            let coefficient = sign * Decimal::MAX.mantissa();
+            let data = ColumnData::Numeric(Some(Numeric::new_with_scale(coefficient * 100, 4)));
+            let decimal = Decimal::from_sql(&data).unwrap().unwrap();
+            assert_eq!((decimal.mantissa(), decimal.scale()), (coefficient, 2));
+
+            for (value, scale) in [(coefficient * 100 + sign, 4), (coefficient + sign, 0)] {
+                let data = ColumnData::Numeric(Some(Numeric::new_with_scale(value, scale)));
+                assert!(matches!(
+                    Decimal::from_sql(&data),
+                    Err(Error::Conversion(_))
+                ));
+            }
+        }
     }
 
     #[cfg(all(feature = "bigdecimal", feature = "tds73"))]

@@ -14,6 +14,14 @@ forward.
 
 ## Unreleased
 
+### Fixed
+
+- Decimal parameter precision now counts fractional places without adding a
+  digit for the leading zero. SQL Server now accepts `DECIMAL(38,38)` parameters.
+- Reading a SQL decimal into `rust_decimal::Decimal` now removes trailing
+  fractional zeros when needed to fit the 96-bit coefficient. Values that
+  would require rounding still return a conversion error.
+
 ## Version 3.0.0
 
 Released 2026-11-24.

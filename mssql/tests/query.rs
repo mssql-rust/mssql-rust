@@ -2037,6 +2037,25 @@ where
     Ok(())
 }
 
+#[test_on_runtimes]
+async fn bind_decimal_38_38<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    for value in [1 - 10_i128.pow(38), 0, 10_i128.pow(38) - 1] {
+        let num = Numeric::new_with_scale(value, 38);
+        let row = conn
+            .query("SELECT @P1", &[&num])
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        let result: Numeric = row.get(0).unwrap();
+        assert_eq!((result.value(), result.scale()), (value, 38));
+    }
+    Ok(())
+}
+
 #[cfg(feature = "rust_decimal")]
 #[cfg(test)]
 mod rust_decimal {
