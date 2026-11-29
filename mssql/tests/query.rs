@@ -966,6 +966,31 @@ where
     Ok(())
 }
 
+// Upstream issue #125: `COUNT(*)` is an `int`, and reading it as `i64` used
+// to fail. Narrower integers now widen losslessly to `i64`.
+#[test_on_runtimes]
+async fn narrower_integers_read_as_i64<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let row = conn
+        .simple_query(
+            "SELECT (SELECT COUNT(*) FROM (VALUES (1), (2), (3)) AS v(x)), \
+             CAST(255 AS tinyint), CAST(-32768 AS smallint), CAST(-2147483648 AS int)",
+        )
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+
+    assert_eq!(Some(3i64), row.get(0));
+    assert_eq!(Some(255i64), row.get(1));
+    assert_eq!(Some(-32768i64), row.get(2));
+    assert_eq!(Some(-2147483648i64), row.get(3));
+
+    Ok(())
+}
+
 // Regression test for #263: a NULL column always decodes to whichever
 // ColumnData variant matches its own declared width (e.g. a NULL
 // `smallint` is always `I16(None)`, never `I32(None)`), but reading it

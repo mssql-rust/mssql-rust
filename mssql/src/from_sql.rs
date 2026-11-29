@@ -80,9 +80,11 @@ from_sql!(
 from_sql!(
     i64:
         ColumnData::I64(val) => (*val, val),
-        ColumnData::U8(None) => (None, None),
-        ColumnData::I16(None) => (None, None),
-        ColumnData::I32(None) => (None, None)
+        // Lossless widening of `tinyint`/`smallint`/`int`, so that e.g.
+        // `COUNT(*)` (an `int`) reads as `i64` (upstream issue #125).
+        ColumnData::U8(val) => (val.map(i64::from), val.map(i64::from)),
+        ColumnData::I16(val) => (val.map(i64::from), val.map(i64::from)),
+        ColumnData::I32(val) => (val.map(i64::from), val.map(i64::from))
 );
 // Same reasoning for the two floating-point widths: a NULL `float(24)` is
 // always `F32(None)`, a NULL `float(53)` always `F64(None)`.
@@ -172,6 +174,23 @@ mod widening_tests {
             i32::from_sql_owned(ColumnData::I16(Some(-8))).unwrap()
         );
         assert_eq!(None, i32::from_sql(&ColumnData::I16(None)).unwrap());
+    }
+
+    #[test]
+    fn narrower_integers_read_as_i64() {
+        // COUNT(*) is an `int`; upstream issue #125.
+        let cases = [
+            (ColumnData::U8(Some(u8::MAX)), i64::from(u8::MAX)),
+            (ColumnData::I16(Some(i16::MIN)), i64::from(i16::MIN)),
+            (ColumnData::I32(Some(i32::MIN)), i64::from(i32::MIN)),
+            (ColumnData::I32(Some(i32::MAX)), i64::from(i32::MAX)),
+        ];
+        for (data, expected) in cases {
+            assert_eq!(Some(expected), i64::from_sql(&data).unwrap());
+            assert_eq!(Some(expected), i64::from_sql_owned(data).unwrap());
+        }
+        // Narrowing is still an error, never a truncation.
+        assert!(i32::from_sql(&ColumnData::I64(Some(1))).is_err());
     }
 
     #[test]
