@@ -991,6 +991,19 @@ pub(crate) trait ConfigString {
                     };
                 } else if #[cfg(all(unix, feature = "integrated-auth-gssapi"))] {
                     return Ok(AuthMethod::Integrated);
+                } else if #[cfg(all(
+                    windows,
+                    any(feature = "integrated-auth-gssapi", feature = "sspi-rs")
+                ))] {
+                    // An integrated-auth feature is on, but neither backend
+                    // runs on Windows, where only `winauth` does. Falling
+                    // back to SQL auth would hide that the requested
+                    // authentication can't happen.
+                    return Err(crate::Error::Conversion(
+                        "IntegratedSecurity on Windows needs the `winauth` feature; \
+                         `integrated-auth-gssapi` and `sspi-rs` work only on Unix"
+                            .into(),
+                    ));
                 }
             }
         }
@@ -1451,6 +1464,20 @@ mod tests {
     // regardless of backend, and which this fork's version of the feature
     // deduplicates into a single guard-condition check (see `authentication`
     // above) rather than repeating it per enabled backend.
+
+    #[cfg(all(
+        windows,
+        not(feature = "winauth"),
+        any(feature = "integrated-auth-gssapi", feature = "sspi-rs")
+    ))]
+    #[test]
+    fn integrated_security_without_winauth_on_windows_is_an_error() {
+        let err = Config::from_ado_string(
+            "server=tcp:localhost,1433;IntegratedSecurity=true;uid=SA;password=p",
+        )
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::Conversion(_)), "{err:?}");
+    }
 
     #[cfg(all(unix, feature = "sspi-rs"))]
     #[test]

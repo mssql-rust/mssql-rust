@@ -45,6 +45,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+          targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4  # v2.9.1
         with:
           workspaces: "mssql -> target"
@@ -55,6 +56,13 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo clippy --workspace --all-targets --features=all -- -D warnings
           cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # Windows builds with a Unix-only auth backend and no `winauth`. Only
+      # the library: the test targets' dev-dependencies need a Windows C
+      # toolchain to cross-compile.
+      - name: Clippy (Windows target, Unix-only auth features)
+        run: |
+          cargo clippy --lib --target x86_64-pc-windows-msvc --no-default-features --features=tds73,integrated-auth-gssapi -- -D warnings
+          cargo clippy --lib --target x86_64-pc-windows-msvc --no-default-features --features=tds73,sspi-rs -- -D warnings
 
   format:
     runs-on: ubuntu-latest

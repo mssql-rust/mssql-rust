@@ -18,7 +18,10 @@ use crate::{
 };
 use asynchronous_codec::Framed;
 use bytes::BytesMut;
-#[cfg(any(windows, feature = "integrated-auth-gssapi", feature = "sspi-rs"))]
+#[cfg(any(
+    all(windows, feature = "winauth"),
+    all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
+))]
 use codec::TokenSspi;
 use futures_util::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use futures_util::ready;
@@ -275,7 +278,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.poisoned = false;
     }
 
-    #[cfg(any(windows, feature = "integrated-auth-gssapi", feature = "sspi-rs"))]
+    #[cfg(any(
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
+    ))]
     /// Flush the incoming token stream until receiving `SSPI` token.
     async fn flush_sspi(&mut self) -> crate::Result<TokenSspi> {
         TokenStream::new(self).flush_sspi().await
@@ -1603,7 +1609,10 @@ mod timeout_tests {
         assert!(matches!(error, crate::Error::Protocol(_)));
     }
 
-    #[cfg(any(windows, feature = "integrated-auth-gssapi", feature = "sspi-rs"))]
+    #[cfg(any(
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
+    ))]
     #[tokio::test]
     async fn flush_sspi_handles_success_server_error_and_missing_token() {
         let success = [

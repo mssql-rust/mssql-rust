@@ -224,8 +224,8 @@ impl<'a> LoginMessage<'a> {
     }
 
     #[cfg(any(
-        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs")),
-        windows
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
     ))]
     pub fn integrated_security(&mut self, bytes: Option<Vec<u8>>) {
         if bytes.is_some() {
@@ -854,8 +854,8 @@ mod tests {
         let mut login = LoginMessage::new();
 
         #[cfg(any(
-            all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs")),
-            windows
+            all(windows, feature = "winauth"),
+            all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
         ))]
         {
             login.integrated_security(Some(vec![1, 2, 3]));
@@ -890,8 +890,8 @@ mod tests {
     }
 
     #[cfg(any(
-        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs")),
-        windows
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
     ))]
     #[test]
     fn an_sspi_token_is_carried_in_the_login_data() {

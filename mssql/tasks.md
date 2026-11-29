@@ -696,7 +696,13 @@ findings are in [`issues.md`](issues.md)'s matching section.
   come from over-broad gates (`connection.rs:21,271,1395`, `token.rs:83`),
   and `IntegratedSecurity=true` silently falls back to SQL auth with empty
   credentials (`config.rs:973`). It should return an error. Tracked in
-  [`plan.md`](plan.md).
+  [`plan.md`](plan.md). Done: see commit "Reject integrated security on
+  Windows without winauth". The gates now name the platforms with a
+  backend; CI's clippy job checks the library for the Windows target with
+  `integrated-auth-gssapi` and with `sspi-rs`. The new error's unit test
+  runs only on Windows, so it was checked by inspection here. On Unix,
+  `IntegratedSecurity=true` with no usable backend still falls back to SQL
+  auth: the test connection string and existing users rely on it.
 - **#460 / #469 (+ issue #459)** — re-checked. #460's 2026-11-22 update is
   only a comment; its head is still `f177f879`. The fork has no
   `cancel_query`, and `flush_stream` (`connection.rs:461-513`) loops until a

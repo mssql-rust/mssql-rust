@@ -53,6 +53,13 @@ forward.
 
 ### Fixed
 
+- On Windows without the `winauth` feature, `IntegratedSecurity=true` (or
+  `SSPI`) in a connection string with `integrated-auth-gssapi` or `sspi-rs`
+  enabled is now an error. Before, it silently fell back to SQL Server
+  authentication, with empty credentials if none were given. Those two
+  backends work only on Unix. The same build no longer has 5 `dead_code`
+  warnings from SSPI code compiled with no backend to call it.
+
 - Cleaning up after an abandoned query is more robust. This happens on the
   next request, which sends Attention and drains the rest of the old
   response.

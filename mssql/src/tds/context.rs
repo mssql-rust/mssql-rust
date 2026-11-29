@@ -123,7 +123,7 @@ impl Context {
     }
 
     #[cfg(any(
-        windows,
+        all(windows, feature = "winauth"),
         all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
     ))]
     pub fn spn(&self) -> &str {

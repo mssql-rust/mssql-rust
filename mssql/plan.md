@@ -40,7 +40,8 @@ first.
    - put a deadline on the drain.
 
    Add a server-free mock test of the two-message drain.
-8. [ ] **Windows gssapi-without-winauth** (tasks.md #474 entry):
+8. [x] **Windows gssapi-without-winauth** (tasks.md #474 entry). Done: see
+   commit "Reject integrated security on Windows without winauth":
    - narrow the over-broad cfg gates that cause 5 `dead_code` warnings;
    - make `IntegratedSecurity=true` an error, not a silent fallback to SQL
      auth.
