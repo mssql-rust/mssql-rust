@@ -1,4 +1,4 @@
-use super::split_pem_certs;
+use super::{load_ca_certs, CaCertEncoding};
 use crate::{
     client::{
         config::{ClientCertSource, Config},
@@ -36,7 +36,10 @@ pub(crate) async fn create_tls_stream<S: AsyncRead + AsyncWrite + Unpin + Send>(
     config: &Config,
     stream: S,
 ) -> crate::Result<TlsStream<S>> {
-    let mut builder = TlsConnector::new();
+    // Configure opentls's synchronous builder: only it exposes
+    // `disable_built_in_roots`, which `trust_cert_ca*_only` needs
+    // (upstream Tiberius issue #471). The async connector converts from it.
+    let mut builder = opentls::sync_io::TlsConnector::builder();
 
     if config.encryption == crate::EncryptionLevel::Strict {
         // Not fatal: SQL Server infers TDS 8.0 purely from the TLS
@@ -48,68 +51,39 @@ pub(crate) async fn create_tls_stream<S: AsyncRead + AsyncWrite + Unpin + Send>(
         );
     }
 
+    if let Some(ca) = load_ca_certs(&config.trust)? {
+        for block in &ca.blocks {
+            let cert = match ca.encoding {
+                CaCertEncoding::Pem => Certificate::from_pem(block)?,
+                CaCertEncoding::Der => Certificate::from_der(block)?,
+            };
+            builder.add_root_certificate(cert);
+        }
+        if ca.only {
+            // Only the configured CA(s): no system roots.
+            event!(
+                Level::DEBUG,
+                "Trusting only the configured CA certificates."
+            );
+            builder.disable_built_in_roots(true);
+        }
+    }
+
     match &config.trust {
-        TrustConfig::CaCertificateLocation(path) => {
-            // Added to the system trust store. Every certificate in a PEM
-            // file is used (this used to take only the first), and a file
-            // with none is an error rather than silently trusting nothing
-            // extra.
-            let buf = fs::read(path).map_err(|e| Error::Io {
-                kind: IoErrorKind::InvalidData,
-                message: format!("Could not read CA certificate {}: {e}", path.display()),
-            })?;
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            match ext.as_str() {
-                "pem" | "crt" => {
-                    let mut any = false;
-                    for cert in split_pem_certs(&buf) {
-                        builder = builder.add_root_certificate(Certificate::from_pem(cert)?);
-                        any = true;
-                    }
-                    if !any {
-                        return Err(Error::Io {
-                            kind: IoErrorKind::InvalidInput,
-                            message: format!("CA certificate file {} contains no certificates", path.display()),
-                        });
-                    }
-                }
-                "der" => builder = builder.add_root_certificate(Certificate::from_der(&buf)?),
-                _ => {
-                    return Err(Error::Io {
-                        kind: IoErrorKind::InvalidInput,
-                        message: "Provided CA certificate with unsupported file-extension! Supported types are pem, crt and der.".to_string(),
-                    })
-                }
-            }
-        }
-        TrustConfig::CaCertificateBundle(bundle) => {
-            if split_pem_certs(bundle).next().is_none() {
-                return Err(Error::Io {
-                    kind: IoErrorKind::InvalidInput,
-                    message: "Provided CA certificate bundle contains no certificates".to_string(),
-                });
-            }
-            for cert in split_pem_certs(bundle) {
-                builder = builder.add_root_certificate(Certificate::from_pem(cert)?);
-            }
-        }
         TrustConfig::TrustAll => {
             event!(
                 Level::WARN,
                 "Trusting the server certificate without validation."
             );
 
-            builder = builder.danger_accept_invalid_certs(true);
-            builder = builder.danger_accept_invalid_hostnames(true);
-            builder = builder.use_sni(false);
+            builder.danger_accept_invalid_certs(true);
+            builder.danger_accept_invalid_hostnames(true);
+            builder.use_sni(false);
         }
         TrustConfig::Default => {
             event!(Level::INFO, "Using default trust configuration.");
         }
+        _ => (),
     }
 
     let domain = config
@@ -122,10 +96,10 @@ pub(crate) async fn create_tls_stream<S: AsyncRead + AsyncWrite + Unpin + Send>(
             Level::DEBUG,
             "Presenting a client certificate for mutual TLS."
         );
-        builder = builder.identity(load_identity(source)?);
+        builder.identity(load_identity(source)?);
     }
 
-    Ok(builder.connect(domain, stream).await?)
+    Ok(TlsConnector::from(builder).connect(domain, stream).await?)
 }
 
 #[cfg(test)]

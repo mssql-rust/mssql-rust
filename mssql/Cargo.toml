@@ -110,6 +110,18 @@ version = "0.6"
 features = ["runtime-smol"]
 optional = true
 
+# native-tls itself, which async-native-tls already depends on (same
+# version, nothing new in the graph). Only its builder exposes
+# `disable_built_in_roots`, which `Config::trust_cert_ca_only` needs to
+# trust the configured CA without the system roots (upstream Tiberius
+# issue #471). Renamed so the dependency doesn't collide with this
+# crate's own `native-tls` feature name.
+[dependencies.native-tls-crate]
+package = "native-tls"
+version = "0.2.18"
+features = ["alpn"]
+optional = true
+
 [dependencies.tokio]
 version = "1.54"
 optional = true
@@ -260,7 +272,7 @@ rustls = [
     "rustls-native-certs",
     "rustls-webpki",
 ]
-native-tls = ["async-native-tls"]
+native-tls = ["async-native-tls", "dep:native-tls-crate"]
 vendored-openssl = ["opentls"]
 # Pure-Rust NTLM (via the `sspi` crate) for Windows/Integrated auth on Unix,
 # without needing a real Kerberos ticket cache (unlike

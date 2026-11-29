@@ -209,7 +209,9 @@ only), while `Config::trust_cert_ca()` and `Config::trust_cert_ca_bundle()`
 trust specific CA certificates — from a file or from bytes already in
 memory (see [`examples/ca_certificate_bundle.rs`](examples/ca_certificate_bundle.rs))
 — in addition to the system store, on every TLS backend. To trust *only* a
-given CA (certificate pinning), use `Config::trust_cert_ca_only()` (rustls). With the `rustls-webpki-roots` feature,
+given CA (certificate pinning), use `Config::trust_cert_ca_only()`, or
+`Config::trust_cert_ca_bundle_only()` for bytes in memory, on every TLS
+backend. With the `rustls-webpki-roots` feature,
 `Config::trust_webpki_roots()` validates against Mozilla's bundled root CA
 list instead (see [`examples/webpki_roots.rs`](examples/webpki_roots.rs)),
 which is useful in minimal containers that don't ship one.

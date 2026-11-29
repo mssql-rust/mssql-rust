@@ -14,6 +14,21 @@ forward.
 
 ## Unreleased
 
+### Added
+
+- `Config::trust_cert_ca_only` now works on the native-tls and
+  vendored-openssl backends, not only rustls. It trusts the given CA
+  certificate(s) and not the system trust store, so a server certificate
+  from any other CA is rejected, even a publicly trusted one. Before, those
+  two backends always added the system roots to `trust_cert_ca`, so CA
+  pinning wasn't possible on them (upstream Tiberius issue #471).
+- `Config::trust_cert_ca_bundle_only` (and `ConfigBuilder`'s), the
+  in-memory form of `trust_cert_ca_only`, on every TLS backend. An empty
+  bundle is an error.
+- The `native-tls` feature now also depends on `native-tls` directly. It is
+  the same crate and version that `async-native-tls` already pulled in;
+  only its builder exposes the setting that drops the system roots.
+
 ### Changed
 
 - `ExecuteResult::rows_affected()` now lists only statements for which SQL

@@ -109,9 +109,12 @@ pub(crate) enum TrustConfig {
     CaCertificateLocation(PathBuf),
     #[allow(dead_code)]
     CaCertificateBundle(Vec<u8>),
-    /// Only this CA, without the system roots (rustls only).
-    #[cfg(feature = "rustls")]
+    /// Only this CA file, without the system roots.
+    #[allow(dead_code)]
     CaCertificateOnly(PathBuf),
+    /// Only this in-memory PEM bundle, without the system roots.
+    #[allow(dead_code)]
+    CaCertificateBundleOnly(Vec<u8>),
     #[cfg(feature = "rustls-webpki-roots")]
     WebPkiRoots,
     TrustAll,
@@ -248,7 +251,7 @@ impl Config {
     pub fn trust_cert(&mut self) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
             )
         }
         self.trust = TrustConfig::TrustAll;
@@ -258,7 +261,7 @@ impl Config {
     /// addition to the system-truststore, on every TLS backend. Every certificate in a
     /// `.pem`/`.crt` file is trusted; a `.der` file holds one.
     /// Useful when using self-signed certificates on the server without having to disable the
-    /// trust-chain. With rustls, use `Config::trust_cert_ca_only` for CA pinning.
+    /// trust-chain. Use `Config::trust_cert_ca_only` to trust only this CA (pinning).
     ///
     /// On rustls this used to replace the system roots rather than add to
     /// them, unlike the other backends and these docs.
@@ -270,7 +273,7 @@ impl Config {
     pub fn trust_cert_ca(&mut self, path: impl Into<PathBuf>) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
             )
         } else {
             self.trust = TrustConfig::CaCertificateLocation(path.into())
@@ -279,20 +282,36 @@ impl Config {
 
     /// Trusts *only* the CA certificate(s) in `path`, not the system trust
     /// store: a server certificate that any other CA issued is rejected,
-    /// even a publicly trusted one. This is the pinning behaviour rustls's
-    /// `trust_cert_ca` used to have. rustls only.
+    /// even a publicly trusted one. Use it to pin a private CA. Supported on
+    /// every TLS backend (rustls, native-tls and vendored-openssl). File
+    /// types and errors are as for [`trust_cert_ca`](Config::trust_cert_ca).
     ///
     /// # Panics
     /// Will panic if another trust setting was set before.
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
     pub fn trust_cert_ca_only(&mut self, path: impl Into<PathBuf>) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
             )
         }
         self.trust = TrustConfig::CaCertificateOnly(path.into());
+    }
+
+    /// Like [`trust_cert_ca_only`](Config::trust_cert_ca_only), but takes the
+    /// PEM-encoded CA bundle's bytes directly, as
+    /// [`trust_cert_ca_bundle`](Config::trust_cert_ca_bundle) does. Only these
+    /// certificates are trusted, not the system trust store. A bundle with
+    /// no certificates is an error.
+    ///
+    /// # Panics
+    /// Will panic if another trust setting was set before.
+    pub fn trust_cert_ca_bundle_only(&mut self, bundle: impl Into<Vec<u8>>) {
+        if !matches!(&self.trust, TrustConfig::Default) {
+            panic!(
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+            )
+        }
+        self.trust = TrustConfig::CaCertificateBundleOnly(bundle.into());
     }
 
     /// Like [`trust_cert_ca`](Config::trust_cert_ca), but takes the CA
@@ -310,7 +329,7 @@ impl Config {
     pub fn trust_cert_ca_bundle(&mut self, bundle: impl Into<Vec<u8>>) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
             )
         } else {
             self.trust = TrustConfig::CaCertificateBundle(bundle.into())
@@ -337,7 +356,7 @@ impl Config {
     pub fn trust_webpki_roots(&mut self) {
         if !matches!(&self.trust, TrustConfig::Default) {
             panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
+                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
             )
         } else {
             self.trust = TrustConfig::WebPkiRoots;
@@ -784,9 +803,14 @@ impl ConfigBuilder {
     }
 
     /// See [`Config::trust_cert_ca_only`].
-    #[cfg(feature = "rustls")]
     pub fn trust_cert_ca_only(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.inner.trust_cert_ca_only(path);
+        self
+    }
+
+    /// See [`Config::trust_cert_ca_bundle_only`].
+    pub fn trust_cert_ca_bundle_only(&mut self, bundle: impl Into<Vec<u8>>) -> &mut Self {
+        self.inner.trust_cert_ca_bundle_only(bundle);
         self
     }
 
@@ -1221,10 +1245,17 @@ mod tests {
                 config.trust_cert_ca("ca.pem");
                 config.trust_cert_ca_bundle(Vec::new());
             },
-            #[cfg(feature = "rustls")]
             |config| {
                 config.trust_cert();
                 config.trust_cert_ca_only("ca.pem");
+            },
+            |config| {
+                config.trust_cert_ca_only("ca.pem");
+                config.trust_cert_ca_bundle_only(Vec::new());
+            },
+            |config| {
+                config.trust_cert_ca_bundle_only(Vec::new());
+                config.trust_cert_ca("ca.pem");
             },
         ] {
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

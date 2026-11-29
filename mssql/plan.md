@@ -28,8 +28,9 @@ first.
 4. [x] **#125 — `i64` widening from `I32`/`I16`/`U8`.** Done: `430e3ed`.
 5. [x] **#175 — remove `trust_cert()` from `examples/aad-auth.rs`.** Done:
    `424f2ce`.
-6. [ ] **#471 — `trust_cert_ca_only` on native-tls and vendored-openssl,
-   plus an in-memory bundle-only variant.** Brings all three backends into
+6. [x] **#471 — `trust_cert_ca_only` on native-tls and vendored-openssl,
+   plus an in-memory bundle-only variant.** Done: see commit "Pin CA trust
+   on every TLS backend". Brings all three backends into
    line with
    [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
 7. [ ] **`flush_stream` hardening** (tasks.md #460/#469 entry):
@@ -47,6 +48,10 @@ first.
 9. [ ] **#198 — `Client::is_broken()`.**
 10. [ ] *(optional)* Client-side check that a raw `Numeric` has at most 38
     digits (issues.md #477 note).
+11. [ ] **Short-lived test certificates**, so native-tls tests run on macOS
+    (issues.md, found 2026-11-29).
+12. [ ] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
+    found 2026-11-29).
 
 ### 3.2 — new additive APIs
 

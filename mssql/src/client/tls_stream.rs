@@ -74,6 +74,104 @@ pub(crate) fn split_pem_certs(bundle: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// How a [`CaCerts`] block is encoded.
+#[cfg(all(
+    not(feature = "rustls"),
+    any(feature = "native-tls", feature = "vendored-openssl")
+))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaCertEncoding {
+    Pem,
+    Der,
+}
+
+/// The CA certificates a `trust_cert_ca*` setting names, read and split
+/// once for the native-tls and vendored-openssl backends.
+#[cfg(all(
+    not(feature = "rustls"),
+    any(feature = "native-tls", feature = "vendored-openssl")
+))]
+#[derive(Debug)]
+pub(crate) struct CaCerts {
+    /// One certificate per block, never empty.
+    pub(crate) blocks: Vec<Vec<u8>>,
+    pub(crate) encoding: CaCertEncoding,
+    /// `true` for the `_only` settings: trust these certificates and not
+    /// the system roots (spec/tls-trust-configuration TLS-TRUST-3).
+    pub(crate) only: bool,
+}
+
+/// Reads the CA certificates for `trust`, or `None` when the setting names
+/// none (`Default`, `TrustAll`). A file or bundle holding no certificate is
+/// an error, not an empty trust set (TLS-TRUST-3).
+#[cfg(all(
+    not(feature = "rustls"),
+    any(feature = "native-tls", feature = "vendored-openssl")
+))]
+pub(crate) fn load_ca_certs(trust: &crate::client::TrustConfig) -> crate::Result<Option<CaCerts>> {
+    use crate::client::TrustConfig;
+    use crate::error::{Error, IoErrorKind};
+
+    let pem_blocks =
+        |buf: &[u8]| -> Vec<Vec<u8>> { split_pem_certs(buf).map(<[u8]>::to_vec).collect() };
+
+    let (path, only) = match trust {
+        TrustConfig::CaCertificateLocation(path) => (path, false),
+        TrustConfig::CaCertificateOnly(path) => (path, true),
+        TrustConfig::CaCertificateBundle(bundle) | TrustConfig::CaCertificateBundleOnly(bundle) => {
+            let blocks = pem_blocks(bundle);
+            if blocks.is_empty() {
+                return Err(Error::Io {
+                    kind: IoErrorKind::InvalidInput,
+                    message: "Provided CA certificate bundle contains no certificates".to_string(),
+                });
+            }
+            return Ok(Some(CaCerts {
+                blocks,
+                encoding: CaCertEncoding::Pem,
+                only: matches!(trust, TrustConfig::CaCertificateBundleOnly(_)),
+            }));
+        }
+        TrustConfig::TrustAll | TrustConfig::Default => return Ok(None),
+    };
+
+    let buf = std::fs::read(path).map_err(|e| Error::Io {
+        kind: IoErrorKind::InvalidData,
+        message: format!("Could not read CA certificate {}: {e}", path.display()),
+    })?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let (blocks, encoding) = match ext.as_str() {
+        // Every certificate in a PEM file is used.
+        "pem" | "crt" => (pem_blocks(&buf), CaCertEncoding::Pem),
+        // A DER file holds exactly one certificate.
+        "der" => (vec![buf], CaCertEncoding::Der),
+        _ => {
+            return Err(Error::Io {
+                kind: IoErrorKind::InvalidInput,
+                message: "Provided CA certificate with unsupported file-extension! Supported types are pem, crt and der.".to_string(),
+            })
+        }
+    };
+    if blocks.is_empty() {
+        return Err(Error::Io {
+            kind: IoErrorKind::InvalidInput,
+            message: format!(
+                "CA certificate file {} contains no certificates",
+                path.display()
+            ),
+        });
+    }
+    Ok(Some(CaCerts {
+        blocks,
+        encoding,
+        only,
+    }))
+}
+
 #[cfg(all(
     test,
     not(feature = "rustls"),

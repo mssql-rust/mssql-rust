@@ -58,8 +58,21 @@ Requirements are cited by ID (for example `TLS-TRUST-3`).
 
 Known gaps, each tracked as work rather than accepted:
 
-- TLS-TRUST-2/3: `trust_cert_ca_only` exists for rustls only. native-tls and
-  vendored-openssl have no pinned mode (issues.md #471, plan.md 3.1).
+- TLS-TRUST-2/3: conform. `trust_cert_ca_only` and
+  `trust_cert_ca_bundle_only` work on every backend. Before, pinning was
+  rustls-only (issues.md #471).
+- TLS-TRUST-8: partial. The pinned settings are tested on rustls
+  (`tests/tls_local.rs`) and on vendored-openssl, including rejection of a
+  system-trusted certificate (`tests/tls_trust_native.rs`). native-tls
+  runs that test only where it uses OpenSSL (Linux CI). Its accept test
+  is ignored on macOS (long-lived test certificates, issues.md), and
+  SChannel cannot be pointed at a test system store, so on Windows only
+  the rejection tests run.
+- TLS-TRUST-4: the native-tls and vendored-openssl backends set no TLS
+  version cap. TLS 1.3 on the TDS 7.x path is therefore up to the library
+  and server. Capping vendored-openssl at 1.2 did not change the
+  `custom-cert` flake (issues.md). Bringing both backends into line with
+  rustls's explicit cap is still open.
 - TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
   against Azure SQL until `424f2ce` (issues.md #175).
 - TLS-TRUST-5: upstream PR #463 takes a whole `ClientConfig` and would

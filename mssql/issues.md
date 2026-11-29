@@ -503,7 +503,7 @@ build order is in [`plan.md`](plan.md).
 
 ## Build with modifications
 
-- [ ] **#471** — trust only the configured CA(s), without the system roots.
+- [x] **#471** — trust only the configured CA(s), without the system roots.
   **Covered for rustls only.** `trust_cert_ca_only` (`config.rs:287`) is
   `#[cfg(feature = "rustls")]`, and the native-tls and vendored-openssl
   backends have no `CaCertificateOnly` arm
@@ -521,6 +521,43 @@ build order is in [`plan.md`](plan.md).
   Security.framework and OpenSSL each reject a system-trusted cert and accept
   the pinned CA. Check schannel in Windows CI. Required by
   [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
+  Done: see commit "Pin CA trust on every TLS backend". Both backends now
+  configure their library's synchronous builder, which has
+  `disable_built_in_roots`. A shared `load_ca_certs` replaces their
+  duplicated file/bundle code. Verified with `tests/tls_trust_native.rs`
+  (a local TLS server, no SQL Server):
+  - **vendored-openssl:** all 4 tests pass, including the decisive one.
+    With `SSL_CERT_FILE` pointing at the test CA, default and additive trust
+    accept the server, and pinning to an unrelated CA rejects it. That test
+    fails when `disable_built_in_roots(true)` is removed.
+  - **native-tls on macOS:** only the rejection and empty-bundle tests can
+    run; the accept test is ignored (see the next entry).
+  - **Not run here:** native-tls on Linux (OpenSSL) and Windows (SChannel).
+    CI's default-feature lanes run it.
+  - **rustls:** a new bundle-only test in `tests/tls_local.rs`.
+  - **Live:** the full suite passes over vendored-openssl (972) and rustls
+    (983).
+- [ ] **macOS native-tls rejects the test certificates** (found 2026-11-29;
+  root cause of the "native-tls fails the TLS handshake on macOS" note at
+  the end of the August section). Probed with `openssl s_server`:
+  Security.framework fails with "The validity period in the certificate
+  exceeds the maximum allowed". `docker/certs/mtls/` runs to 2036, and the
+  SQL Server test certificate (`docker/certs/server.crt`) is also
+  long-lived. Apple caps TLS server certificates far shorter. Fix: issue
+  short-lived test certificates (≤ 398 days) from a kept test CA, and
+  document a renewal step. Not a driver bug. Until then
+  `tests/tls_trust_native.rs`'s accept test is ignored on macOS
+  native-tls.
+- [ ] **`tests/custom-cert.rs` is flaky over vendored-openssl** (found
+  2026-11-29; pre-existing). Against Azure SQL Edge it failed 5 of 20 runs
+  on `655ab77` and 10 of 20 with the #471 change. The same file failed 0 of
+  20 runs over rustls. It fails even with `--test-threads=1`, on a
+  different test each time. Each failure shows a successful TLS handshake,
+  then `UnexpectedEof` after the login is sent, so trust configuration
+  isn't involved. Capping vendored-openssl at TLS 1.2, as rustls does for
+  the TDS 7.x path, did not help (11 of 30). That was reverted. Next step:
+  a packet capture of a failing login, and a check against a full SQL
+  Server image rather than Azure SQL Edge.
 - [ ] **#198** — check whether a connection is still usable. A general
   liveness check without I/O isn't possible on a generic
   `AsyncRead + AsyncWrite`. The fork already tracks `poisoned` and

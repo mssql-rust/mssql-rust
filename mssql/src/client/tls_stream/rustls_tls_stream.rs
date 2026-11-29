@@ -338,7 +338,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
             TrustConfig::CaCertificateOnly(path) => {
                 builder.with_root_certificates(ca_root_store(read_ca_file(path)?, false)?)
             }
-            TrustConfig::CaCertificateBundle(bundle) => {
+            TrustConfig::CaCertificateBundle(bundle)
+            | TrustConfig::CaCertificateBundleOnly(bundle) => {
+                let with_native_roots =
+                    matches!(&config.trust, TrustConfig::CaCertificateBundle(_));
                 let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(bundle)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|e| crate::Error::Io {
@@ -352,7 +355,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
                             .to_string(),
                     });
                 }
-                builder.with_root_certificates(ca_root_store(certs, true)?)
+                builder.with_root_certificates(ca_root_store(certs, with_native_roots)?)
             }
             TrustConfig::TrustAll => {
                 event!(

@@ -166,6 +166,7 @@ async fn unreadable_client_certificate_files_are_errors() {
 enum Trust {
     Ca(String),
     CaOnly(String),
+    BundleOnly(Vec<u8>),
 }
 
 async fn handshake_with(trust: Trust) -> Seen {
@@ -178,6 +179,7 @@ async fn handshake_with(trust: Trust) -> Seen {
     match trust {
         Trust::Ca(path) => config.trust_cert_ca(path),
         Trust::CaOnly(path) => config.trust_cert_ca_only(path),
+        Trust::BundleOnly(bundle) => config.trust_cert_ca_bundle_only(bundle),
     }
     let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
@@ -219,5 +221,20 @@ async fn every_certificate_in_a_ca_file_is_trusted() {
 async fn pinning_to_a_different_ca_rejects_the_server() {
     let other = concat!(env!("CARGO_MANIFEST_DIR"), "/docker/certs/customCA.crt");
     let seen = handshake_with(Trust::CaOnly(other.to_string())).await;
+    assert!(seen.handshake.is_err(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_pinned_in_memory_bundle_accepts_only_its_own_ca() {
+    let right = std::fs::read(format!("{DIR}/ca.pem")).unwrap();
+    let seen = handshake_with(Trust::BundleOnly(right)).await;
+    assert_eq!(seen.handshake, Ok(()), "{seen:?}");
+
+    let other = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/docker/certs/customCA.crt"
+    ))
+    .unwrap();
+    let seen = handshake_with(Trust::BundleOnly(other)).await;
     assert!(seen.handshake.is_err(), "{seen:?}");
 }
