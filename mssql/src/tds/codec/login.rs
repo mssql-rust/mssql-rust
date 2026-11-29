@@ -135,6 +135,9 @@ pub enum LoginTypeFlag {
 }
 
 pub(crate) const FEA_EXT_FEDAUTH: u8 = 0x02u8;
+/// UTF8_SUPPORT (MS-TDS 2.2.6.4): one byte of feature data, bit 0 set when
+/// the client handles UTF-8 encoded `char`/`varchar` data.
+pub(crate) const FEA_EXT_UTF8_SUPPORT: u8 = 0x0Au8;
 pub(crate) const FEA_EXT_TERMINATOR: u8 = 0xFFu8;
 pub(crate) const FED_AUTH_LIBRARYSECURITYTOKEN: u8 = 0x01;
 
@@ -188,6 +191,8 @@ pub struct LoginMessage<'a> {
     /// the default database to connect to
     db_name: Cow<'a, str>,
     fed_auth_ext: Option<FedAuthExt<'a>>,
+    /// Request the UTF8_SUPPORT feature extension.
+    utf8_support: bool,
 }
 
 // Hand-written so the password and AAD token are never printed.
@@ -207,6 +212,7 @@ impl std::fmt::Debug for LoginMessage<'_> {
             .field("server_name", &self.server_name)
             .field("db_name", &self.db_name)
             .field("fed_auth_ext", &self.fed_auth_ext)
+            .field("utf8_support", &self.utf8_support)
             .finish_non_exhaustive()
     }
 }
@@ -281,6 +287,18 @@ impl<'a> LoginMessage<'a> {
         })
     }
 
+    /// Requests the UTF8_SUPPORT feature extension, so a server that
+    /// acknowledges it sends `char`/`varchar` data in a `*_UTF8` collation
+    /// as UTF-8 instead of converting it to `nvarchar`.
+    pub(crate) fn utf8_support(&mut self, enabled: bool) {
+        self.utf8_support = enabled;
+        if enabled {
+            self.option_flags_3.insert(OptionFlag3::ExtensionUsed);
+        } else if self.fed_auth_ext.is_none() {
+            self.option_flags_3.remove(OptionFlag3::ExtensionUsed);
+        }
+    }
+
     pub fn readonly(&mut self, readonly: bool) {
         if readonly {
             self.type_flags.insert(LoginTypeFlag::ReadOnlyIntent);
@@ -298,8 +316,9 @@ impl<'a> LoginMessage<'a> {
 
     /// An upper bound on the encoded length. Every `&str` field encodes as
     /// UTF-16, which never takes more than 2 bytes per UTF-8 byte; the fixed
-    /// part is 94 bytes and the FedAuth FeatureExt adds at most 51 bytes of
-    /// framing plus the token. Reserving this up front means the buffer that
+    /// part is 94 bytes, and a FeatureExt block adds at most 53 bytes of
+    /// framing (the extension pointer, the FedAuth entry without its token,
+    /// the 6-byte UTF8_SUPPORT entry and the terminator) plus the token. Reserving this up front means the buffer that
     /// holds the (obfuscated) password and the AAD token never reallocates,
     /// so no unzeroized copy of a credential is left behind in freed heap.
     /// Same goal as upstream Tiberius 35f2fe6/d290aea, which compute the exact
@@ -327,21 +346,32 @@ impl<'a> LoginMessage<'a> {
 
         let sspi = self.integrated_security.as_ref().map_or(0, Vec::len);
 
-        let fed_auth = match self.fed_auth_ext.as_ref() {
+        let token = match self.fed_auth_ext.as_ref() {
             Some(ext) => ext
                 .fed_auth_token
                 .len()
                 .checked_mul(2)
-                .and_then(|token| FEATURE_EXT_FRAMING.checked_add(token))
                 .ok_or_else(too_large)?,
             None => 0,
+        };
+        let feature_ext = if self.has_feature_ext() {
+            FEATURE_EXT_FRAMING
+                .checked_add(token)
+                .ok_or_else(too_large)?
+        } else {
+            0
         };
 
         FIXED_PART
             .checked_add(strings)
             .and_then(|total| total.checked_add(sspi))
-            .and_then(|total| total.checked_add(fed_auth))
+            .and_then(|total| total.checked_add(feature_ext))
             .ok_or_else(too_large)
+    }
+
+    /// Whether LOGIN7 carries a FeatureExt block.
+    fn has_feature_ext(&self) -> bool {
+        self.fed_auth_ext.is_some() || self.utf8_support
     }
 
     pub(crate) fn encode_to_vec(self) -> crate::Result<Zeroizing<Vec<u8>>> {
@@ -470,9 +500,10 @@ impl<'a> LoginMessage<'a> {
         // cbSSPILong
         cursor.write_u32::<LittleEndian>(0)?;
 
-        // FeatureExt
-        if let Some(fed_auth_ext) = self.fed_auth_ext {
-            // update fea_ext_offset
+        // FeatureExt: the ibExtension pointer, then every requested entry,
+        // then one terminator.
+        let has_feature_ext = self.has_feature_ext();
+        if has_feature_ext {
             cursor.set_position(fea_ext_offset);
             cursor.write_u16::<LittleEndian>(convert(data_offset, "login_offset")?)?;
             cursor.write_u16::<LittleEndian>(4)?;
@@ -480,7 +511,9 @@ impl<'a> LoginMessage<'a> {
             cursor.set_position(convert(data_offset, "login_offset")?);
             data_offset = data_offset.checked_add(4).ok_or_else(login_too_large)?;
             cursor.write_u32::<LittleEndian>(convert(data_offset, "login_offset")?)?;
+        }
 
+        if let Some(fed_auth_ext) = self.fed_auth_ext {
             cursor.write_u8(FEA_EXT_FEDAUTH)?;
 
             // Pre-sized for the same reason as the outer buffer: growing it
@@ -518,7 +551,15 @@ impl<'a> LoginMessage<'a> {
             if let Some(nonce) = fed_auth_ext.nonce {
                 cursor.write_all(nonce.as_ref())?;
             }
+        }
 
+        if self.utf8_support {
+            cursor.write_u8(FEA_EXT_UTF8_SUPPORT)?;
+            cursor.write_u32::<LittleEndian>(1)?;
+            cursor.write_u8(1)?;
+        }
+
+        if has_feature_ext {
             cursor.write_u8(FEA_EXT_TERMINATOR)?;
         }
 
@@ -754,6 +795,10 @@ mod tests {
                             nonce,
                         };
                         ret.fed_auth_ext = Some(fed_auth_ext);
+                    } else if fe == FEA_EXT_UTF8_SUPPORT {
+                        assert_eq!(cursor.read_u32::<LittleEndian>()?, 1);
+                        assert_eq!(cursor.read_u8()?, 1);
+                        ret.utf8_support = true;
                     } else {
                         unimplemented!("unsupported feature ext {:?}", fe);
                     }
@@ -820,6 +865,90 @@ mod tests {
         assert_eq!(login, decoded);
     }
 
+    /// The FeatureExt block of an encoded LOGIN7: `ibExtension` (at byte 56)
+    /// points to a 4-byte offset of the block, which runs to the end.
+    fn feature_ext_block(wire: &[u8]) -> &[u8] {
+        let ib = usize::from(u16::from_le_bytes([wire[56], wire[57]]));
+        assert_eq!(u16::from_le_bytes([wire[58], wire[59]]), 4, "cbExtension");
+        let start = u32::from_le_bytes(wire[ib..ib + 4].try_into().unwrap());
+        &wire[usize::try_from(start).unwrap()..]
+    }
+
+    const OPTION_FLAGS_3: usize = 27;
+    const UTF8_ENTRY: [u8; 6] = [FEA_EXT_UTF8_SUPPORT, 1, 0, 0, 0, 1];
+
+    #[test]
+    fn utf8_support_is_off_by_default() {
+        let login = LoginMessage::new();
+        let wire = login.encode_to_vec().unwrap();
+        assert_eq!(wire[OPTION_FLAGS_3] & 0x10, 0, "fExtension");
+        assert_eq!(u16::from_le_bytes([wire[58], wire[59]]), 0, "cbExtension");
+    }
+
+    #[test]
+    fn utf8_support_alone_writes_one_entry_and_the_terminator() {
+        let mut login = LoginMessage::new();
+        login.user_name("user");
+        login.utf8_support(true);
+        let bound = login.encoded_len_upper_bound().unwrap();
+        let wire = login.clone().encode_to_vec().unwrap();
+        assert!(bound >= wire.len());
+        assert_eq!(wire[OPTION_FLAGS_3] & 0x10, 0x10, "fExtension");
+
+        let mut block = UTF8_ENTRY.to_vec();
+        block.push(FEA_EXT_TERMINATOR);
+        assert_eq!(feature_ext_block(&wire), &block[..]);
+
+        let decoded = LoginMessage::decode(&mut BytesMut::from(&wire[..])).unwrap();
+        assert_eq!(login, decoded);
+    }
+
+    #[test]
+    fn utf8_support_and_fed_auth_share_one_block() {
+        let mut login = LoginMessage::new();
+        login.aad_token("fake-aad-token", true, Some([9u8; 32]));
+        login.utf8_support(true);
+        let bound = login.encoded_len_upper_bound().unwrap();
+        let wire = login.clone().encode_to_vec().unwrap();
+        assert!(bound >= wire.len());
+
+        // FEDAUTH: id, length, options, token length, token, nonce.
+        let token: Vec<u8> = "fake-aad-token"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let fed_auth_len = 1 + 4 + token.len() + 32;
+        let block = feature_ext_block(&wire);
+        assert_eq!(block[0], FEA_EXT_FEDAUTH);
+        assert_eq!(
+            u32::from_le_bytes(block[1..5].try_into().unwrap()),
+            u32::try_from(fed_auth_len).unwrap()
+        );
+        let rest = &block[5 + fed_auth_len..];
+        let mut tail = UTF8_ENTRY.to_vec();
+        tail.push(FEA_EXT_TERMINATOR);
+        assert_eq!(
+            rest,
+            &tail[..],
+            "one UTF8_SUPPORT entry, then one terminator"
+        );
+
+        let decoded = LoginMessage::decode(&mut BytesMut::from(&wire[..])).unwrap();
+        assert_eq!(login, decoded);
+    }
+
+    #[test]
+    fn turning_utf8_support_off_keeps_fed_auths_extension_flag() {
+        let mut login = LoginMessage::new();
+        login.utf8_support(true);
+        login.utf8_support(false);
+        assert!(!login.option_flags_3.contains(OptionFlag3::ExtensionUsed));
+
+        login.aad_token("t", false, None);
+        login.utf8_support(false);
+        assert!(login.option_flags_3.contains(OptionFlag3::ExtensionUsed));
+    }
+
     // The debug_assert in `encode_to_vec` fails if the buffer holding the
     // credentials ever reallocates; exercise it with fields far larger than
     // the old fixed 512-byte reservation, including multi-byte characters.
@@ -835,6 +964,7 @@ mod tests {
 
         let mut aad = LoginMessage::new();
         aad.aad_token("t".repeat(20_000), true, Some([7u8; 32]));
+        aad.utf8_support(true);
         let encoded = aad.encode_to_vec().unwrap();
         assert!(encoded.len() > 40_000);
     }

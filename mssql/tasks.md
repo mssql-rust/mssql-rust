@@ -509,7 +509,17 @@ findings are in [`issues.md`](issues.md)'s matching section.
 
 ## Build with modifications
 
-- [ ] **#475 — opt-in UTF8_SUPPORT FeatureExt (0x0A).** Land it after #473.
+- [x] **#475 — opt-in UTF8_SUPPORT FeatureExt (0x0A).** Done: see commit
+  "Add opt-in UTF8_SUPPORT". Reimplemented: LOGIN7 now writes one
+  FeatureExt block (the pointer, the FedAuth and UTF8_SUPPORT entries, one
+  terminator), `encoded_len_upper_bound` reserves the framing whenever
+  either is requested, and the FEATUREEXTACK decoder accepts 0x0A (length
+  must be 1). Wire format re-checked against MS-TDS 2.2.6.4 (FeatureData is
+  one byte, bit 0). Verified live on Azure SQL Edge (2019 engine): the
+  column type is `NVarchar` with the option off and `BigVarChar` with it
+  on; values and bulk-inserted values read back unchanged, stored as
+  UTF-8. FedAuth together with UTF8_SUPPORT is checked at byte level only
+  (no Entra ID server). Land it after #473.
   The PR includes #473's commit. The wire format matches MS-TDS §2.2.6.4:
   id 0x0A, length 1, value 0x01. Reimplement rather than port, because the
   fork's LOGIN7 encoder has moved on. FeatureExt is written only inside the

@@ -16,6 +16,16 @@ forward.
 
 ### Added
 
+- `Config::utf8_support` (and `ConfigBuilder`'s, plus
+  `Config::get_utf8_support`) requests the UTF8_SUPPORT feature extension
+  at login. With it, a server that supports it (SQL Server 2019 and later)
+  sends `char`/`varchar` columns in a `*_UTF8` collation as
+  `ColumnType::BigVarChar` holding UTF-8, instead of converting them to
+  `NVarchar`. Values read back the same either way. Off by default,
+  because it changes the column types existing code sees. FedAuth and
+  UTF8_SUPPORT now share one FeatureExt block in LOGIN7 (upstream Tiberius
+  #475).
+
 - `Client::is_broken()` returns `true` once the connection is known to be
   unusable: a request cancelled mid-write, or a command timeout or an
   unacknowledged cancel that left the response out of sync. It does no I/O,

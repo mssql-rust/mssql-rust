@@ -66,8 +66,9 @@ first.
 
 ### 3.2 — new additive APIs
 
-1. [ ] **#475 — opt-in UTF8_SUPPORT.** Needs #473. Its single FeatureExt
-   writer is the base #472 builds on later.
+1. [x] **#475 — opt-in UTF8_SUPPORT.** Needs #473. Its single FeatureExt
+   writer is the base #472 builds on later. Done: see commit "Add opt-in
+   UTF8_SUPPORT". Verified live on Azure SQL Edge (2019 engine).
 2. [ ] **#468 — `Client::simple_batch` / `BatchStream`**, with the changes
    listed in tasks.md. `BatchItem` is `#[non_exhaustive]` from the start.
 3. [ ] **#479 — raw query-result streaming** (`copy_raw_into`). This is the

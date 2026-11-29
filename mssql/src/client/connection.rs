@@ -200,6 +200,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 config.application_name,
                 config.client_name,
                 config.readonly,
+                config.utf8_support,
                 config.packet_size,
                 prelogin,
             )
@@ -604,6 +605,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         application_name: Option<String>,
         client_name: Option<String>,
         readonly: bool,
+        utf8_support: bool,
         packet_size: Option<u32>,
         prelogin: PreloginMessage,
     ) -> crate::Result<Self> {
@@ -626,6 +628,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         }
 
         login_message.readonly(readonly);
+        login_message.utf8_support(utf8_support);
 
         if let Some(size) = packet_size {
             login_message.packet_size(size);
@@ -1845,6 +1848,7 @@ mod timeout_tests {
                 Some("app".into()),
                 Some("client".into()),
                 true,
+                false,
                 Some(8192),
                 PreloginMessage::new(),
             )
@@ -1864,6 +1868,7 @@ mod timeout_tests {
                 None,
                 None,
                 false,
+                true,
                 None,
                 prelogin,
             )

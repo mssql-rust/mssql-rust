@@ -1,4 +1,4 @@
-use crate::{Error, SqlReadBytes, FEA_EXT_FEDAUTH, FEA_EXT_TERMINATOR};
+use crate::{Error, SqlReadBytes, FEA_EXT_FEDAUTH, FEA_EXT_TERMINATOR, FEA_EXT_UTF8_SUPPORT};
 use futures_util::AsyncReadExt;
 
 #[derive(Debug)]
@@ -16,6 +16,9 @@ pub enum FedAuthAck {
 #[allow(dead_code)]
 pub enum FeatureAck {
     FedAuth(FedAuthAck),
+    /// The server's UTF8_SUPPORT answer: whether it sends and receives
+    /// UTF-8 encoded data on this connection.
+    Utf8Support(bool),
 }
 
 impl TokenFeatureExtAck {
@@ -46,6 +49,16 @@ impl TokenFeatureExtAck {
                 };
 
                 features.push(FeatureAck::FedAuth(FedAuthAck::SecurityToken { nonce }))
+            } else if feature_id == FEA_EXT_UTF8_SUPPORT {
+                // One byte; bit 0 says whether UTF-8 is supported.
+                let data_len = src.read_u32_le().await?;
+                if data_len != 1 {
+                    return Err(Error::Protocol(
+                        format!("invalid UTF8_SUPPORT data length: {}", data_len).into(),
+                    ));
+                }
+                let flags = src.read_u8().await?;
+                features.push(FeatureAck::Utf8Support(flags & 1 == 1));
             } else {
                 return Err(Error::Protocol(
                     format!("unsupported FEATUREEXTACK feature: {}", feature_id).into(),
@@ -80,9 +93,13 @@ mod tests {
 
         let ack = decode(&bytes).await.unwrap();
         assert_eq!(ack.features.len(), 2);
-        let FeatureAck::FedAuth(FedAuthAck::SecurityToken { nonce }) = &ack.features[0];
+        let FeatureAck::FedAuth(FedAuthAck::SecurityToken { nonce }) = &ack.features[0] else {
+            panic!("{:?}", ack.features[0]);
+        };
         assert_eq!(*nonce, Some([7u8; 32]));
-        let FeatureAck::FedAuth(FedAuthAck::SecurityToken { nonce }) = &ack.features[1];
+        let FeatureAck::FedAuth(FedAuthAck::SecurityToken { nonce }) = &ack.features[1] else {
+            panic!("{:?}", ack.features[1]);
+        };
         assert_eq!(*nonce, None);
 
         assert!(decode(&[FEA_EXT_TERMINATOR])
@@ -90,6 +107,38 @@ mod tests {
             .unwrap()
             .features
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn utf8_support_ack_supported_and_not() {
+        let mut bytes = vec![FEA_EXT_UTF8_SUPPORT];
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(1);
+        bytes.push(FEA_EXT_UTF8_SUPPORT);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(0);
+        bytes.push(FEA_EXT_TERMINATOR);
+
+        let ack = decode(&bytes).await.unwrap();
+        assert!(matches!(
+            ack.features[..],
+            [
+                FeatureAck::Utf8Support(true),
+                FeatureAck::Utf8Support(false)
+            ]
+        ));
+    }
+
+    #[tokio::test]
+    async fn invalid_utf8_support_data_length_is_protocol_error() {
+        let mut bytes = vec![FEA_EXT_UTF8_SUPPORT];
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        match decode(&bytes).await.unwrap_err() {
+            Error::Protocol(msg) => {
+                assert!(msg.contains("invalid UTF8_SUPPORT data length"), "{msg}")
+            }
+            other => panic!("expected Error::Protocol, got {other:?}"),
+        }
     }
 
     #[tokio::test]

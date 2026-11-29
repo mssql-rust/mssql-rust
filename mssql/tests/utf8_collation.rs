@@ -2,7 +2,8 @@
 //! mark it with the collation's fUTF8 bit. Ported from upstream Tiberius
 //! #473 (by forzen-dev), renamed to this crate's `MSSQL_TEST_*` setup.
 
-use mssql::{Config, IntoSql, TokenRow};
+use futures_util::TryStreamExt;
+use mssql::{ColumnType, Config, IntoSql, QueryItem, TokenRow};
 use once_cell::sync::Lazy;
 use std::env;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -19,7 +20,12 @@ const UTF8_COLLATION: &str = "Latin1_General_100_CI_AS_SC_UTF8";
 const SAMPLE: &str = "中文 café";
 
 async fn connect() -> mssql::Result<Client> {
-    let config = Config::from_ado_string(&CONN_STR)?;
+    connect_with_utf8_support(false).await
+}
+
+async fn connect_with_utf8_support(enabled: bool) -> mssql::Result<Client> {
+    let mut config = Config::from_ado_string(&CONN_STR)?;
+    config.utf8_support(enabled);
     let tcp = tokio::net::TcpStream::connect(config.get_addr()).await?;
     tcp.set_nodelay(true)?;
     mssql::Client::connect(config, tcp.compat_write()).await
@@ -91,5 +97,64 @@ async fn utf8_collation_bulk_insert_round_trip() -> mssql::Result<()> {
     assert_eq!(Some(SAMPLE), row.try_get::<&str, _>(0)?);
     // The stored bytes are UTF-8, not a code-page approximation.
     assert_eq!(Some(SAMPLE.as_bytes()), row.try_get::<&[u8], _>(1)?);
+    Ok(())
+}
+
+/// Upstream Tiberius #475. Without UTF8_SUPPORT the server converts a
+/// `*_UTF8` `varchar` column to `nvarchar`; with it, the column arrives as
+/// `varchar` holding UTF-8. Either way the value, and a bulk-inserted value,
+/// read back unchanged.
+#[tokio::test]
+async fn utf8_support_changes_only_the_column_type() -> mssql::Result<()> {
+    for (enabled, expected) in [
+        (false, ColumnType::NVarchar),
+        (true, ColumnType::BigVarChar),
+    ] {
+        let mut conn = connect_with_utf8_support(enabled).await?;
+        conn.simple_query(format!(
+            "CREATE TABLE #u8_support (c varchar(50) COLLATE {UTF8_COLLATION} NULL)"
+        ))
+        .await?
+        .into_results()
+        .await?;
+        conn.execute("INSERT INTO #u8_support (c) VALUES (@P1)", &[&SAMPLE])
+            .await?;
+
+        let mut req = conn.bulk_insert("#u8_support").await?;
+        let mut row = TokenRow::new();
+        row.push(SAMPLE.into_sql());
+        req.send(row).await?;
+        req.finalize().await?;
+
+        let mut stream = conn
+            .simple_query("SELECT c, CAST(c AS varbinary(50)) FROM #u8_support")
+            .await?;
+        let mut rows = Vec::new();
+        while let Some(item) = stream.try_next().await? {
+            match item {
+                QueryItem::Metadata(meta) => {
+                    assert_eq!(
+                        meta.columns()[0].column_type(),
+                        expected,
+                        "utf8_support={enabled}"
+                    );
+                }
+                QueryItem::Row(row) => rows.push(row),
+            }
+        }
+        assert_eq!(rows.len(), 2, "utf8_support={enabled}");
+        for row in rows {
+            assert_eq!(
+                Some(SAMPLE),
+                row.try_get::<&str, _>(0)?,
+                "utf8_support={enabled}"
+            );
+            assert_eq!(
+                Some(SAMPLE.as_bytes()),
+                row.try_get::<&[u8], _>(1)?,
+                "stored as UTF-8"
+            );
+        }
+    }
     Ok(())
 }

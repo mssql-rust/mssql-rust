@@ -87,6 +87,7 @@ pub struct Config {
     pub(crate) readonly: bool,
     pub(crate) send_string_parameters_as_unicode: bool,
     pub(crate) lossy_codepage_decoding: bool,
+    pub(crate) utf8_support: bool,
     pub(crate) handshake_timeout: Option<std::time::Duration>,
     pub(crate) command_timeout: Option<std::time::Duration>,
     pub(crate) multi_subnet_failover: bool,
@@ -154,6 +155,7 @@ impl Default for Config {
             readonly: false,
             send_string_parameters_as_unicode: true,
             lossy_codepage_decoding: false,
+            utf8_support: false,
             handshake_timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
             command_timeout: Some(DEFAULT_COMMAND_TIMEOUT),
             multi_subnet_failover: false,
@@ -462,6 +464,32 @@ impl Config {
     /// Whether [`lossy_codepage_decoding`](Self::lossy_codepage_decoding) is on.
     pub fn get_lossy_codepage_decoding(&self) -> bool {
         self.lossy_codepage_decoding
+    }
+
+    /// Tells the server this client handles UTF-8 encoded text (the
+    /// UTF8_SUPPORT feature extension, MS-TDS 2.2.6.4).
+    ///
+    /// It affects `char`/`varchar` columns in a `*_UTF8` collation (SQL
+    /// Server 2019 and later). By default the server converts them and they
+    /// arrive as [`ColumnType::NVarchar`](crate::ColumnType::NVarchar). With
+    /// this on, a server that supports it sends them unconverted, as
+    /// [`ColumnType::BigVarChar`](crate::ColumnType::BigVarChar) holding
+    /// UTF-8. The values read back the same either way. A server that does
+    /// not support it ignores the request.
+    ///
+    /// Off by default, because turning it on changes the column types that
+    /// existing code sees.
+    ///
+    /// - Defaults to `false`.
+    ///
+    /// Upstream Tiberius #475.
+    pub fn utf8_support(&mut self, enabled: bool) {
+        self.utf8_support = enabled;
+    }
+
+    /// Whether [`utf8_support`](Self::utf8_support) is requested.
+    pub fn get_utf8_support(&self) -> bool {
+        self.utf8_support
     }
 
     /// Bounds the whole connection handshake after the TCP connect: PRELOGIN,
@@ -892,6 +920,12 @@ impl ConfigBuilder {
     /// See [`Config::command_timeout`].
     pub fn command_timeout(&mut self, timeout: Option<std::time::Duration>) -> &mut Self {
         self.inner.command_timeout(timeout);
+        self
+    }
+
+    /// See [`Config::utf8_support`].
+    pub fn utf8_support(&mut self, enabled: bool) -> &mut Self {
+        self.inner.utf8_support(enabled);
         self
     }
 
