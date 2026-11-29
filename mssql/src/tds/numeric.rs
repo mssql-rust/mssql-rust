@@ -87,6 +87,20 @@ impl Numeric {
         }
     }
 
+    /// [`precision`](Self::precision), or an error when it exceeds SQL
+    /// Server's 38 digits. `new_with_scale` caps only the scale, so an
+    /// `i128` can still hold up to 39 digits. The server would reject such
+    /// a value (error 8017, "invalid precision or scale"); this rejects it
+    /// before anything is sent.
+    pub(crate) fn checked_precision(self) -> crate::Result<u8> {
+        match self.precision() {
+            p @ 0..=38 => Ok(p),
+            p => Err(Error::Conversion(
+                format!("Numeric precision {p} exceeds SQL Server's maximum of 38 digits").into(),
+            )),
+        }
+    }
+
     /// Rescale to `target_scale`, without losing precision.
     ///
     /// Widening the scale (more decimal places) is always exact — it's just
@@ -224,6 +238,7 @@ impl Numeric {
 
 impl Encode<BytesMut> for Numeric {
     fn encode(self, dst: &mut BytesMut) -> crate::Result<()> {
+        self.checked_precision()?;
         dst.put_u8(self.len());
 
         if self.value < 0 {
@@ -529,6 +544,33 @@ mod tests {
     }
 
     #[test]
+    fn encode_rejects_more_than_38_digits() {
+        let max = 10_i128.pow(38) - 1;
+        for (value, scale) in [(max, 0), (-max, 0), (max, 38), (1, 38)] {
+            let mut buf = BytesMut::new();
+            Numeric::new_with_scale(value, scale)
+                .encode(&mut buf)
+                .unwrap();
+        }
+        // 39 digits: 10^38 itself, i128's extremes, and 39 digits at the
+        // largest scale (integer part 1.7, plus 38 decimal places).
+        for (value, scale) in [
+            (10_i128.pow(38), 0),
+            (-10_i128.pow(38), 0),
+            (i128::MAX, 0),
+            (i128::MIN, 0),
+            (i128::MAX, 38),
+        ] {
+            let mut buf = BytesMut::new();
+            let err = Numeric::new_with_scale(value, scale)
+                .encode(&mut buf)
+                .unwrap_err();
+            assert!(matches!(err, Error::Conversion(_)), "{err:?}");
+            assert!(buf.is_empty(), "nothing is written for {value}");
+        }
+    }
+
+    #[test]
     fn encode_writes_the_width_len_calls_for() {
         for (value, scale, expected) in [
             (1_i128, 0_u8, vec![5_u8, 1, 1, 0, 0, 0]),
@@ -784,10 +826,11 @@ mod tests {
 
     #[test]
     fn encode_does_not_panic_on_i128_min() {
+        // 39 digits, so it is an error rather than a panic.
         let mut buf = BytesMut::new();
-        Numeric::new_with_scale(i128::MIN, 0)
+        assert!(Numeric::new_with_scale(i128::MIN, 0)
             .encode(&mut buf)
-            .unwrap();
+            .is_err());
     }
 
     async fn decode_bytes(bytes: Vec<u8>, scale: u8) -> crate::Result<Option<Numeric>> {

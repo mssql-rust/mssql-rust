@@ -596,7 +596,10 @@ digits plus scale, with a minimum of 1. Unit tests cover (0,38) and
 ±(10^38−1, 38). Live tests cover `Numeric` (`tests/query.rs:2041`) and
 `BigDecimal` (`:2168-2177`). A 39-digit raw `Numeric` is still sent and
 rejected by the server; only `BigDecimal` is checked on the client. That
-optional check is in `plan.md`. #459 is superseded: the fork has no
+optional check is in `plan.md`. Done: see commit "Reject Numeric values
+over 38 digits before sending". Verified live: without it the server
+returns error 8017; with it the client returns `Error::Conversion` and the
+connection stays usable. #459 is superseded: the fork has no
 `cancel_query` (see `tasks.md`). #457 is moot because the fork never built
 AWS-LC (see `tasks.md` #456). #462 doesn't apply: there is no chrono
 backend, and the jiff decode (`jiff.rs:119-151`) and time decode

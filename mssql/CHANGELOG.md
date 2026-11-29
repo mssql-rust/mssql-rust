@@ -53,6 +53,12 @@ forward.
 
 ### Fixed
 
+- A `Numeric` parameter with more than 38 digits is now a
+  `Error::Conversion` before anything is sent. `Numeric::new_with_scale`
+  limits only the scale, so an `i128` value such as `10^38` or `i128::MAX`
+  gave 39 digits, which SQL Server rejects with error 8017 ("invalid
+  precision or scale"). `BigDecimal` values were already checked.
+
 - On Windows without the `winauth` feature, `IntegratedSecurity=true` (or
   `SSPI`) in a connection string with `integrated-auth-gssapi` or `sspi-rs`
   enabled is now an error. Before, it silently fell back to SQL Server

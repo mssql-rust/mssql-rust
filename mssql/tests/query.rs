@@ -2033,6 +2033,34 @@ where
     Ok(())
 }
 
+// A raw `Numeric` can hold 39 digits, one more than SQL Server allows. It is
+// rejected before sending (the server returns error 8017), and the
+// connection stays usable. Upstream Tiberius issue #477 follow-up.
+#[test_on_runtimes]
+async fn numeric_over_38_digits_is_rejected_before_sending<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let too_wide = Numeric::new_with_scale(10i128.pow(38), 0);
+    let Err(err) = conn.query("SELECT @P1", &[&too_wide]).await else {
+        panic!("a 39-digit Numeric must be rejected");
+    };
+    assert!(matches!(err, mssql::error::Error::Conversion(_)), "{err:?}");
+
+    let widest = Numeric::new_with_scale(10i128.pow(38) - 1, 0);
+    let row = conn
+        .query("SELECT @P1", &[&widest])
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some(widest), row.get(0));
+
+    Ok(())
+}
+
 // DECIMAL(38,38) is legitimate SQL Server data; reading it used to panic
 // (`Numeric::new_with_scale` asserted scale < 38). Ported from upstream
 // Tiberius 7d13e22.

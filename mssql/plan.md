@@ -49,8 +49,9 @@ first.
    Add that feature combination to the clippy matrix.
 9. [x] **#198 — `Client::is_broken()`.** Done: see commit "Add
    Client::is_broken for connection pools".
-10. [ ] *(optional)* Client-side check that a raw `Numeric` has at most 38
-    digits (issues.md #477 note).
+10. [x] *(optional)* Client-side check that a raw `Numeric` has at most 38
+    digits (issues.md #477 note). Done: see commit "Reject Numeric values
+    over 38 digits before sending".
 11. [ ] **Short-lived test certificates**, so native-tls tests run on macOS
     (issues.md, found 2026-11-29).
 12. [ ] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,

@@ -999,7 +999,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 let headers = &[
                     u8::from(VarLenType::Numericn),
                     num.len(),
-                    num.precision(),
+                    num.checked_precision()?,
                     num.scale(),
                 ];
 
