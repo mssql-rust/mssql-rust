@@ -31,6 +31,9 @@ pub(crate) enum ClientCertSource {
         #[cfg_attr(feature = "rustls", allow(dead_code))]
         password: zeroize::Zeroizing<String>,
     },
+    /// A caller's rustls resolver; see [`Config::rustls_client_cert_resolver`].
+    #[cfg(feature = "rustls")]
+    RustlsResolver(std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>),
 }
 
 // Hand-written so the PKCS#12 password is never printed by `{:?}` on Config.
@@ -53,6 +56,10 @@ impl std::fmt::Debug for ClientCertSource {
                 .field("path", path)
                 .field("password", &"<HIDDEN>")
                 .finish(),
+            #[cfg(feature = "rustls")]
+            Self::RustlsResolver(resolver) => {
+                f.debug_tuple("RustlsResolver").field(resolver).finish()
+            }
         }
     }
 }
@@ -82,6 +89,9 @@ pub struct Config {
         feature = "vendored-openssl"
     ))]
     pub(crate) client_cert: Option<ClientCertSource>,
+    #[cfg(feature = "rustls")]
+    pub(crate) rustls_crypto_provider:
+        Option<std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>>,
     pub(crate) host_name_in_certificate: Option<String>,
     pub(crate) auth: AuthMethod,
     pub(crate) readonly: bool,
@@ -118,9 +128,20 @@ pub(crate) enum TrustConfig {
     CaCertificateBundleOnly(Vec<u8>),
     #[cfg(feature = "rustls-webpki-roots")]
     WebPkiRoots,
+    /// A caller's rustls verifier; see [`Config::rustls_server_cert_verifier`].
+    #[cfg(feature = "rustls")]
+    RustlsVerifier(std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>),
     TrustAll,
     Default,
 }
+
+const TRUST_CONFLICT: &str = "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', \
+    'trust_cert_ca_only', 'trust_cert_ca_bundle_only', 'trust_webpki_roots' and \
+    'rustls_server_cert_verifier' are mutually exclusive! Only use one.";
+
+#[cfg(feature = "rustls")]
+const CLIENT_CERT_CONFLICT: &str = "'client_certificate' and 'rustls_client_cert_resolver' \
+    are mutually exclusive! Only use one.";
 
 impl Default for Config {
     fn default() -> Self {
@@ -150,6 +171,8 @@ impl Default for Config {
                 feature = "vendored-openssl"
             ))]
             client_cert: None,
+            #[cfg(feature = "rustls")]
+            rustls_crypto_provider: None,
             host_name_in_certificate: None,
             auth: AuthMethod::None,
             readonly: false,
@@ -240,6 +263,14 @@ impl Config {
         self.encryption = encryption;
     }
 
+    /// Sets the one trust source (TLS-TRUST-1).
+    fn set_trust(&mut self, trust: TrustConfig) {
+        if !matches!(&self.trust, TrustConfig::Default) {
+            panic!("{TRUST_CONFLICT}");
+        }
+        self.trust = trust;
+    }
+
     /// If set, the server certificate will not be validated and it is accepted
     /// as-is.
     ///
@@ -251,12 +282,7 @@ impl Config {
     ///
     /// - Defaults to `default`, meaning server certificate is validated against system-truststore.
     pub fn trust_cert(&mut self) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        }
-        self.trust = TrustConfig::TrustAll;
+        self.set_trust(TrustConfig::TrustAll);
     }
 
     /// If set, the server certificate will be validated against the given CA certificate file, in
@@ -273,13 +299,7 @@ impl Config {
     ///
     /// - Defaults to validating the server certificate is validated against system's certificate storage.
     pub fn trust_cert_ca(&mut self, path: impl Into<PathBuf>) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        } else {
-            self.trust = TrustConfig::CaCertificateLocation(path.into())
-        }
+        self.set_trust(TrustConfig::CaCertificateLocation(path.into()));
     }
 
     /// Trusts *only* the CA certificate(s) in `path`, not the system trust
@@ -291,12 +311,7 @@ impl Config {
     /// # Panics
     /// Will panic if another trust setting was set before.
     pub fn trust_cert_ca_only(&mut self, path: impl Into<PathBuf>) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        }
-        self.trust = TrustConfig::CaCertificateOnly(path.into());
+        self.set_trust(TrustConfig::CaCertificateOnly(path.into()));
     }
 
     /// Like [`trust_cert_ca_only`](Config::trust_cert_ca_only), but takes the
@@ -308,12 +323,7 @@ impl Config {
     /// # Panics
     /// Will panic if another trust setting was set before.
     pub fn trust_cert_ca_bundle_only(&mut self, bundle: impl Into<Vec<u8>>) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        }
-        self.trust = TrustConfig::CaCertificateBundleOnly(bundle.into());
+        self.set_trust(TrustConfig::CaCertificateBundleOnly(bundle.into()));
     }
 
     /// Like [`trust_cert_ca`](Config::trust_cert_ca), but takes the CA
@@ -329,13 +339,7 @@ impl Config {
     ///
     /// - Defaults to validating the server certificate is validated against system's certificate storage.
     pub fn trust_cert_ca_bundle(&mut self, bundle: impl Into<Vec<u8>>) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        } else {
-            self.trust = TrustConfig::CaCertificateBundle(bundle.into())
-        }
+        self.set_trust(TrustConfig::CaCertificateBundle(bundle.into()));
     }
 
     /// If set, the server certificate will be validated against Mozilla's
@@ -356,13 +360,7 @@ impl Config {
         doc(cfg(feature = "rustls-webpki-roots"))
     )]
     pub fn trust_webpki_roots(&mut self) {
-        if !matches!(&self.trust, TrustConfig::Default) {
-            panic!(
-                "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bundle', 'trust_cert_ca_only', 'trust_cert_ca_bundle_only' and 'trust_webpki_roots' are mutually exclusive! Only use one."
-            )
-        } else {
-            self.trust = TrustConfig::WebPkiRoots;
-        }
+        self.set_trust(TrustConfig::WebPkiRoots);
     }
 
     /// Presents a client certificate during the TLS handshake (mutual TLS),
@@ -384,6 +382,10 @@ impl Config {
         feature = "vendored-openssl"
     ))]
     pub fn client_certificate(&mut self, cert: impl Into<PathBuf>, key: impl Into<PathBuf>) {
+        #[cfg(feature = "rustls")]
+        if matches!(self.client_cert, Some(ClientCertSource::RustlsResolver(_))) {
+            panic!("{CLIENT_CERT_CONFLICT}");
+        }
         self.client_cert = Some(ClientCertSource::CertAndKey {
             cert: cert.into(),
             key: key.into(),
@@ -399,10 +401,96 @@ impl Config {
         path: impl Into<PathBuf>,
         password: impl Into<String>,
     ) {
+        #[cfg(feature = "rustls")]
+        if matches!(self.client_cert, Some(ClientCertSource::RustlsResolver(_))) {
+            panic!("{CLIENT_CERT_CONFLICT}");
+        }
         self.client_cert = Some(ClientCertSource::Pkcs12 {
             path: path.into(),
             password: zeroize::Zeroizing::new(password.into()),
         });
+    }
+
+    /// Verifies the server's certificate with a caller's rustls
+    /// [`ServerCertVerifier`] instead of a root store: for example to pin a
+    /// certificate, check a revocation list, or accept a certificate that
+    /// `webpki` rejects. This is a trust source, so it can't be combined with
+    /// [`trust_cert`](Self::trust_cert), the `trust_cert_ca*` setters,
+    /// `trust_webpki_roots` or a connection string's
+    /// `TrustServerCertificate*` keys. The verifier also checks the server's
+    /// handshake signatures, so it must not skip them. rustls's helpers for
+    /// that (`rustls::crypto::verify_tls12_signature` and
+    /// `verify_tls13_signature`) parse the certificate with webpki, which
+    /// rejects X.509 v1 certificates such as the one SQL Server generates
+    /// for itself.
+    ///
+    /// The crate still builds the rustls `ClientConfig`, so it keeps control
+    /// of the TLS versions (1.3 only for [`EncryptionLevel::Strict`]) and the
+    /// `tds/8.0` ALPN protocol. [`host_name_in_certificate`] still sets the
+    /// name passed to the verifier.
+    ///
+    /// rustls backend only. The rustls types are re-exported as
+    /// [`mssql::rustls`](crate::rustls). They are part of this API, so a
+    /// rustls major release will need an `mssql` major release.
+    ///
+    /// [`ServerCertVerifier`]: tokio_rustls::rustls::client::danger::ServerCertVerifier
+    /// [`host_name_in_certificate`]: Self::host_name_in_certificate
+    ///
+    /// # Panics
+    /// If another trust setting was set before.
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_server_cert_verifier(
+        &mut self,
+        verifier: std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>,
+    ) {
+        self.set_trust(TrustConfig::RustlsVerifier(verifier));
+    }
+
+    /// Chooses the client certificate with a caller's rustls
+    /// [`ResolvesClientCert`], for example one whose key lives in an HSM or
+    /// is rotated while the process runs. It replaces
+    /// [`client_certificate`](Self::client_certificate), which can't be
+    /// combined with it.
+    ///
+    /// rustls backend only; see
+    /// [`rustls_server_cert_verifier`](Self::rustls_server_cert_verifier) for
+    /// what the crate keeps control of.
+    ///
+    /// [`ResolvesClientCert`]: tokio_rustls::rustls::client::ResolvesClientCert
+    ///
+    /// # Panics
+    /// If `client_certificate` or this was called before.
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_client_cert_resolver(
+        &mut self,
+        resolver: std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>,
+    ) {
+        if self.client_cert.is_some() {
+            panic!("{CLIENT_CERT_CONFLICT}");
+        }
+        self.client_cert = Some(ClientCertSource::RustlsResolver(resolver));
+    }
+
+    /// The rustls [`CryptoProvider`] for this connection's TLS: its cipher
+    /// suites, key exchange groups and signature algorithms, for example
+    /// aws-lc-rs or a FIPS provider. It doesn't change the trust settings.
+    ///
+    /// - Defaults to the process-wide provider, if the application installed
+    ///   one with `CryptoProvider::install_default`, and otherwise to ring.
+    ///
+    /// The provider must support TLS 1.2, or connecting at any encryption
+    /// level but `Strict` fails. rustls backend only.
+    ///
+    /// [`CryptoProvider`]: tokio_rustls::rustls::crypto::CryptoProvider
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_crypto_provider(
+        &mut self,
+        provider: std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>,
+    ) {
+        self.rustls_crypto_provider = Some(provider);
     }
 
     /// Overrides the hostname used to validate the server's TLS certificate,
@@ -890,6 +978,39 @@ impl ConfigBuilder {
         password: impl Into<String>,
     ) -> &mut Self {
         self.inner.client_certificate_pkcs12(path, password);
+        self
+    }
+
+    /// See [`Config::rustls_server_cert_verifier`].
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_server_cert_verifier(
+        &mut self,
+        verifier: std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>,
+    ) -> &mut Self {
+        self.inner.rustls_server_cert_verifier(verifier);
+        self
+    }
+
+    /// See [`Config::rustls_client_cert_resolver`].
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_client_cert_resolver(
+        &mut self,
+        resolver: std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>,
+    ) -> &mut Self {
+        self.inner.rustls_client_cert_resolver(resolver);
+        self
+    }
+
+    /// See [`Config::rustls_crypto_provider`].
+    #[cfg(feature = "rustls")]
+    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    pub fn rustls_crypto_provider(
+        &mut self,
+        provider: std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>,
+    ) -> &mut Self {
+        self.inner.rustls_crypto_provider(provider);
         self
     }
 

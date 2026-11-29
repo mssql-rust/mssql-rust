@@ -249,3 +249,64 @@ async fn a_pinned_in_memory_bundle_accepts_only_its_own_ca() {
     let seen = handshake_with(Trust::BundleOnly(other)).await;
     assert!(seen.handshake.is_err(), "{seen:?}");
 }
+
+// --- Caller-supplied rustls components (upstream #463, redesigned),
+// through the public `mssql::rustls` re-export.
+
+/// Always offers the test client certificate.
+#[derive(Debug)]
+struct FixedResolver(Arc<mssql::rustls::sign::CertifiedKey>);
+
+impl mssql::rustls::client::ResolvesClientCert for FixedResolver {
+    fn resolve(
+        &self,
+        _: &[&[u8]],
+        _: &[mssql::rustls::SignatureScheme],
+    ) -> Option<Arc<mssql::rustls::sign::CertifiedKey>> {
+        Some(Arc::clone(&self.0))
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn a_callers_verifier_and_resolver_are_used_on_strict() {
+    let chain: Vec<_> = CertificateDer::pem_file_iter(format!("{DIR}/client.pem"))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let key = PrivateKeyDer::from_pem_file(format!("{DIR}/client.key")).unwrap();
+    let certified = mssql::rustls::sign::CertifiedKey::from_der(chain, key, &provider()).unwrap();
+
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_file(format!("{DIR}/ca.pem")).unwrap())
+        .unwrap();
+    let verifier = mssql::rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider(),
+    )
+    .build()
+    .unwrap();
+
+    let (port, seen) = serve_once(true).await;
+    let mut config = Config::new();
+    config.host("localhost");
+    config.port(port);
+    config.encryption(EncryptionLevel::Strict);
+    config.handshake_timeout(Some(Duration::from_secs(5)));
+    config.rustls_server_cert_verifier(verifier);
+    config.rustls_client_cert_resolver(Arc::new(FixedResolver(Arc::new(certified))));
+    config.rustls_crypto_provider(provider());
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let _ = mssql::Client::connect(config, tcp.compat_write()).await;
+
+    let seen = seen.await.unwrap();
+    assert_eq!(seen.handshake, Ok(()), "{seen:?}");
+    assert_eq!(seen.alpn.as_deref(), Some(&b"tds/8.0"[..]));
+    assert!(seen.client_cert.as_ref().is_some_and(|c| cn(c)), "{seen:?}");
+}

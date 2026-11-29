@@ -16,6 +16,22 @@ forward.
 
 ### Added
 
+- `Config::rustls_server_cert_verifier`, `Config::rustls_client_cert_resolver`
+  and `Config::rustls_crypto_provider` (and `ConfigBuilder`'s) take a
+  caller's rustls certificate verifier, client-certificate resolver and
+  crypto provider. The rustls crate is re-exported as `mssql::rustls` for
+  their types. The crate still builds the `ClientConfig`, so TLS 1.3 is
+  still offered only for `EncryptionLevel::Strict` and Strict still sends
+  the `tds/8.0` ALPN protocol. A verifier is a trust source: combining it
+  with `trust_cert`, a `trust_cert_ca*` setter, `trust_webpki_roots` or a
+  connection string's `TrustServerCertificate*` key panics, as those do
+  with each other. A resolver and `client_certificate` panic the same way.
+  This is a redesign of upstream Tiberius #463, which took a whole
+  `ClientConfig` and could enable TLS 1.3 on the TDS 7.x handshake, which
+  breaks it. rustls backend only. The rustls types are now part of the
+  public API, so a rustls major release will need an `mssql` major
+  release.
+
 - `QueryStream::copy_raw_into` writes a one-column result's values to an
   `AsyncWrite` as their raw payload bytes: UTF-16LE for `nchar`/`nvarchar`/
   `ntext`, unchanged for `binary`/`varbinary`. SQL Server can split `FOR

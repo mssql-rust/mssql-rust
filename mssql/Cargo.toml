@@ -48,6 +48,13 @@ path = "tests/tls_local.rs"
 name = "tls_local"
 required-features = ["rustls"]
 
+# `Config::rustls_server_cert_verifier` and `mssql::rustls` only exist
+# with the rustls feature.
+[[test]]
+path = "tests/rustls_components.rs"
+name = "rustls_components"
+required-features = ["rustls"]
+
 [[test]]
 path = "tests/named-instance-tokio.rs"
 name = "named-instance-tokio"

@@ -75,11 +75,12 @@ first.
 3. [x] **#479 — raw query-result streaming** (`copy_raw_into`). This is the
    fix for #476 corruption that requires no breaking change. Done: see
    commit "Add QueryStream::copy_raw_into".
-4. [ ] **#463, redesigned — custom rustls verifier / provider / client-cert
+4. [x] **#463, redesigned — custom rustls verifier / provider / client-cert
    resolver.** It must meet
    [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md):
    mutually exclusive with the `trust_*` setters, and the crate keeps
-   control of TLS versions and ALPN.
+   control of TLS versions and ALPN. Done: see commit "Add caller-supplied
+   rustls verifier, resolver and provider".
 5. [ ] **#458 SPN override — `Config::service_principal_name`.** API only,
    with no connection-string key.
 

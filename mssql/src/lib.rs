@@ -224,7 +224,10 @@
 //! memory, respectively — in addition to the system store. With the
 //! `rustls-webpki-roots` feature, `Config::trust_webpki_roots` validates
 //! against Mozilla's bundled root CA list instead of the OS store, which is
-//! useful in minimal containers that don't ship one.
+//! useful in minimal containers that don't ship one. On rustls,
+//! `Config::rustls_server_cert_verifier`, `rustls_client_cert_resolver` and
+//! `rustls_crypto_provider` take a caller's own rustls components; the crate
+//! still chooses the TLS versions and ALPN.
 //!
 //! [`EncryptionLevel::Strict`] additionally implements TDS 8.0's mandatory
 //! encryption: the TLS handshake happens *before* any TDS bytes at all
@@ -369,6 +372,16 @@ pub use tds::{
 };
 pub use to_sql::{IntoSql, ToSql};
 pub use uuid::Uuid;
+
+/// The rustls crate this build uses, for the types that
+/// [`Config::rustls_server_cert_verifier`],
+/// [`Config::rustls_client_cert_resolver`] and
+/// [`Config::rustls_crypto_provider`] take. Use it rather than a direct
+/// `rustls` dependency, so the versions can't drift apart. A rustls major
+/// release will need an `mssql` major release.
+#[cfg(feature = "rustls")]
+#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+pub use tokio_rustls::rustls;
 
 use sql_read_bytes::*;
 use tds::codec::*;

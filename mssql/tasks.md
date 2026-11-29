@@ -441,7 +441,8 @@ entries stay here unchecked as the record of the first pass.
   whole diff still needs a clean pass. The default-off approach avoids changing
   existing `f64` reads; verify every fixed/nullable null placeholder and live
   round-trips at both range extremes before building.
-- [ ] **#463 — caller-supplied rustls `ClientConfig`.** Full diff read. Additive
+- [x] **#463 — caller-supplied rustls `ClientConfig`.** Done as the redesign
+  below. Full diff read. Additive
   and useful, but explicitly bypasses this crate's trust/client-certificate
   settings. Document that precedence prominently and verify Required + Strict
   handshakes (including injected `tds/8.0` ALPN) before landing.
@@ -614,7 +615,10 @@ findings are in [`issues.md`](issues.md)'s matching section.
   **Verify live:** the #476 JSON/XML reproductions, byte-exact; NULL and
   second-result-set rejection, then connection reuse; command timeout with a
   slow writer. Semver: additive, so minor.
-- [ ] **#463 — caller-supplied rustls `ClientConfig`.** Don't take the API
+- [x] **#463 — caller-supplied rustls `ClientConfig`.** Done: see commit
+  "Add caller-supplied rustls verifier, resolver and provider". The live
+  run is on SQL Server 2022 (Required, TDS 7.x); Strict is verified against
+  the local rustls server only. Don't take the API
   as written. Two blocking defects:
   - **TLS versions.** A caller's `ClientConfig::builder()` enables TLS 1.3,
     which breaks the TDS 7.x PRELOGIN-wrapped handshake. That was verified

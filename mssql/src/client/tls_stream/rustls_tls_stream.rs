@@ -129,6 +129,12 @@ fn load_client_auth(
 ) -> crate::Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
     let (cert, key) = match source {
         ClientCertSource::CertAndKey { cert, key } => (cert, key),
+        // `client_config` hands a resolver to rustls without calling this.
+        ClientCertSource::RustlsResolver(_) => {
+            return Err(Error::Tls(
+                "a client certificate resolver has no files to read".into(),
+            ))
+        }
         #[cfg(any(feature = "native-tls", feature = "vendored-openssl"))]
         ClientCertSource::Pkcs12 { .. } => {
             return Err(Error::Tls(
@@ -200,8 +206,13 @@ fn load_client_auth(
 /// Every other I/O error passes through unchanged. Ported from upstream
 /// Tiberius (tiberius-rs/tiberius 610154f).
 fn map_handshake_error(err: io::Error, trust: &TrustConfig) -> Error {
-    // Under TrustAll the verifier never rejects a certificate.
-    if !matches!(trust, TrustConfig::TrustAll) {
+    // Under TrustAll the verifier never rejects a certificate. A caller's
+    // verifier made its own decision, and the hint's remedies would conflict
+    // with it.
+    if !matches!(
+        trust,
+        TrustConfig::TrustAll | TrustConfig::RustlsVerifier(_)
+    ) {
         if let Some(RustlsError::InvalidCertificate(cert_err)) =
             err.get_ref().and_then(|e| e.downcast_ref::<RustlsError>())
         {
@@ -298,106 +309,126 @@ fn get_server_name(config: &Config) -> crate::Result<ServerName<'static>> {
     }
 }
 
+/// The rustls `ClientConfig` for `config`. The crate always builds it, also
+/// from a caller's verifier, resolver or provider, so the TLS versions and
+/// ALPN stay under its control (TLS-TRUST-4/5).
+fn client_config(config: &Config) -> crate::Result<ClientConfig> {
+    // `Config::rustls_crypto_provider`, else a process-wide provider if
+    // the application installed one (`CryptoProvider::install_default`),
+    // e.g. aws-lc-rs or a FIPS provider; otherwise this crate's default,
+    // ring. Ported from upstream Tiberius 7235f4c, with the fallback kept
+    // at ring.
+    let provider = config
+        .rustls_crypto_provider
+        .clone()
+        .or_else(|| CryptoProvider::get_default().cloned())
+        .unwrap_or_else(|| Arc::new(ring::default_provider()));
+
+    // TDS 8.0 Strict (TLS directly on TCP) may negotiate TLS 1.2 or 1.3.
+    // The older TDS 7.x handshake (TLS records wrapped in PRELOGIN
+    // packets, for every other encryption level) supports TLS only up to
+    // 1.2, per Microsoft's TDS 8.0 compatibility table. Verified live: a
+    // SQL Server 2022 allowing TLS 1.3 negotiates it on the TDS 7.x path
+    // and the connection then breaks with "received corrupt message of
+    // type InvalidContentType". So offer 1.3 only for Strict.
+    let versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion] =
+        if config.encryption == crate::EncryptionLevel::Strict {
+            tokio_rustls::rustls::DEFAULT_VERSIONS
+        } else {
+            &[&tokio_rustls::rustls::version::TLS12]
+        };
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|e| crate::Error::Tls(e.to_string()))?;
+
+    let wants_client_cert: ConfigBuilder<ClientConfig, WantsClientCert> = match &config.trust {
+        // trust_cert_ca / trust_cert_ca_bundle add to the system roots,
+        // as on native-tls and vendored-openssl (and as documented).
+        // They used to *replace* them here. trust_cert_ca_only keeps
+        // that pinning behaviour, explicitly.
+        TrustConfig::CaCertificateLocation(path) => {
+            builder.with_root_certificates(ca_root_store(read_ca_file(path)?, true)?)
+        }
+        TrustConfig::CaCertificateOnly(path) => {
+            builder.with_root_certificates(ca_root_store(read_ca_file(path)?, false)?)
+        }
+        TrustConfig::CaCertificateBundle(bundle) | TrustConfig::CaCertificateBundleOnly(bundle) => {
+            let with_native_roots = matches!(&config.trust, TrustConfig::CaCertificateBundle(_));
+            let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(bundle)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| crate::Error::Io {
+                    kind: IoErrorKind::InvalidData,
+                    message: format!("Failed to parse PEM certificate bundle: {e}"),
+                })?;
+            if certs.is_empty() {
+                return Err(crate::Error::Io {
+                    kind: IoErrorKind::InvalidInput,
+                    message: "Provided CA certificate bundle contains no certificates".to_string(),
+                });
+            }
+            builder.with_root_certificates(ca_root_store(certs, with_native_roots)?)
+        }
+        TrustConfig::TrustAll => {
+            event!(
+                Level::WARN,
+                "Trusting the server certificate without validation."
+            );
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
+        }
+        TrustConfig::RustlsVerifier(verifier) => {
+            event!(Level::INFO, "Using the caller's certificate verifier.");
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::clone(verifier))
+        }
+        TrustConfig::Default => {
+            event!(Level::INFO, "Using default trust configuration.");
+            builder.with_native_roots()?
+        }
+        #[cfg(feature = "rustls-webpki-roots")]
+        TrustConfig::WebPkiRoots => {
+            event!(Level::INFO, "Using webpki-roots trust configuration.");
+            builder.with_webpki_roots()
+        }
+    };
+
+    let mut client_config = match &config.client_cert {
+        Some(ClientCertSource::RustlsResolver(resolver)) => {
+            event!(
+                Level::DEBUG,
+                "Using the caller's client certificate resolver for mutual TLS."
+            );
+            wants_client_cert.with_client_cert_resolver(Arc::clone(resolver))
+        }
+        Some(source) => {
+            event!(
+                Level::DEBUG,
+                "Presenting a client certificate for mutual TLS."
+            );
+            let (chain, key) = load_client_auth(source)?;
+            wants_client_cert
+                .with_client_auth_cert(chain, key)
+                .map_err(|e| crate::Error::Tls(e.to_string()))?
+        }
+        None => wants_client_cert.with_no_client_auth(),
+    };
+
+    if config.encryption == crate::EncryptionLevel::Strict {
+        client_config
+            .alpn_protocols
+            .push(super::TDS_ALPN_PROTOCOL_NAME.as_bytes().to_vec());
+    }
+
+    Ok(client_config)
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
     pub(super) async fn new(config: &Config, stream: S) -> crate::Result<Self> {
         event!(Level::INFO, "Performing a TLS handshake");
 
-        // Honor a process-wide CryptoProvider if the application installed one
-        // (`CryptoProvider::install_default`), e.g. aws-lc-rs or a FIPS
-        // provider; otherwise use this crate's default, ring. Ported from
-        // upstream Tiberius 7235f4c, with the fallback kept at ring.
-        let provider = CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(ring::default_provider()));
-
-        // TDS 8.0 Strict (TLS directly on TCP) may negotiate TLS 1.2 or 1.3.
-        // The older TDS 7.x handshake (TLS records wrapped in PRELOGIN
-        // packets, for every other encryption level) supports TLS only up to
-        // 1.2, per Microsoft's TDS 8.0 compatibility table. Verified live: a
-        // SQL Server 2022 allowing TLS 1.3 negotiates it on the TDS 7.x path
-        // and the connection then breaks with "received corrupt message of
-        // type InvalidContentType". So offer 1.3 only for Strict.
-        let versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion] =
-            if config.encryption == crate::EncryptionLevel::Strict {
-                tokio_rustls::rustls::DEFAULT_VERSIONS
-            } else {
-                &[&tokio_rustls::rustls::version::TLS12]
-            };
-        let builder = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(versions)
-            .map_err(|e| crate::Error::Tls(e.to_string()))?;
-
-        let wants_client_cert: ConfigBuilder<ClientConfig, WantsClientCert> = match &config.trust {
-            // trust_cert_ca / trust_cert_ca_bundle add to the system roots,
-            // as on native-tls and vendored-openssl (and as documented).
-            // They used to *replace* them here. trust_cert_ca_only keeps
-            // that pinning behaviour, explicitly.
-            TrustConfig::CaCertificateLocation(path) => {
-                builder.with_root_certificates(ca_root_store(read_ca_file(path)?, true)?)
-            }
-            TrustConfig::CaCertificateOnly(path) => {
-                builder.with_root_certificates(ca_root_store(read_ca_file(path)?, false)?)
-            }
-            TrustConfig::CaCertificateBundle(bundle)
-            | TrustConfig::CaCertificateBundleOnly(bundle) => {
-                let with_native_roots =
-                    matches!(&config.trust, TrustConfig::CaCertificateBundle(_));
-                let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(bundle)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|e| crate::Error::Io {
-                        kind: IoErrorKind::InvalidData,
-                        message: format!("Failed to parse PEM certificate bundle: {e}"),
-                    })?;
-                if certs.is_empty() {
-                    return Err(crate::Error::Io {
-                        kind: IoErrorKind::InvalidInput,
-                        message: "Provided CA certificate bundle contains no certificates"
-                            .to_string(),
-                    });
-                }
-                builder.with_root_certificates(ca_root_store(certs, with_native_roots)?)
-            }
-            TrustConfig::TrustAll => {
-                event!(
-                    Level::WARN,
-                    "Trusting the server certificate without validation."
-                );
-                builder
-                    .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
-            }
-            TrustConfig::Default => {
-                event!(Level::INFO, "Using default trust configuration.");
-                builder.with_native_roots()?
-            }
-            #[cfg(feature = "rustls-webpki-roots")]
-            TrustConfig::WebPkiRoots => {
-                event!(Level::INFO, "Using webpki-roots trust configuration.");
-                builder.with_webpki_roots()
-            }
-        };
-
-        let mut client_config = match &config.client_cert {
-            Some(source) => {
-                event!(
-                    Level::DEBUG,
-                    "Presenting a client certificate for mutual TLS."
-                );
-                let (chain, key) = load_client_auth(source)?;
-                wants_client_cert
-                    .with_client_auth_cert(chain, key)
-                    .map_err(|e| crate::Error::Tls(e.to_string()))?
-            }
-            None => wants_client_cert.with_no_client_auth(),
-        };
-
-        if config.encryption == crate::EncryptionLevel::Strict {
-            client_config
-                .alpn_protocols
-                .push(super::TDS_ALPN_PROTOCOL_NAME.as_bytes().to_vec());
-        }
-
-        let connector = TlsConnector::from(Arc::new(client_config));
+        let connector = TlsConnector::from(Arc::new(client_config(config)?));
 
         let tls_stream = connector
             .connect(get_server_name(config)?, stream.compat())
@@ -737,5 +768,338 @@ mod handshake_error_tests {
                 Error::Io { kind, .. } if kind == expected_kind
             ));
         }
+    }
+}
+
+/// The caller-supplied rustls components (upstream #463, redesigned). The
+/// crate still builds the `ClientConfig`, so the TLS versions and ALPN stay
+/// its own (TLS-TRUST-4/5). Each handshake runs in memory against a rustls
+/// server that allows TLS 1.2 and 1.3 and offers `tds/8.0`.
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio_rustls::rustls::{
+        client::{ResolvesClientCert, WebPkiServerVerifier},
+        server::WebPkiClientVerifier,
+        sign::CertifiedKey,
+        CertificateError, ClientConnection, ProtocolVersion, ServerConfig, ServerConnection,
+    };
+
+    const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docker/certs/mtls");
+
+    fn chain(name: &str) -> Vec<CertificateDer<'static>> {
+        CertificateDer::pem_file_iter(format!("{DIR}/{name}.pem"))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn key(name: &str) -> PrivateKeyDer<'static> {
+        PrivateKeyDer::from_pem_file(format!("{DIR}/{name}.key")).unwrap()
+    }
+
+    fn test_roots() -> Arc<RootCertStore> {
+        let mut roots = RootCertStore::empty();
+        roots.add(chain("ca").remove(0)).unwrap();
+        Arc::new(roots)
+    }
+
+    fn ring_provider() -> Arc<CryptoProvider> {
+        Arc::new(ring::default_provider())
+    }
+
+    /// Verifies against the test CA, as `trust_cert_ca_only` would, and
+    /// counts the certificates it was asked about.
+    #[derive(Debug)]
+    struct CountingVerifier {
+        inner: Arc<WebPkiServerVerifier>,
+        calls: AtomicUsize,
+        reject: bool,
+    }
+
+    impl CountingVerifier {
+        fn new(reject: bool) -> Arc<Self> {
+            let inner = WebPkiServerVerifier::builder_with_provider(test_roots(), ring_provider())
+                .build()
+                .unwrap();
+            Arc::new(Self {
+                inner,
+                calls: AtomicUsize::new(0),
+                reject,
+            })
+        }
+    }
+
+    impl ServerCertVerifier for CountingVerifier {
+        fn verify_server_cert(
+            &self,
+            end_entity: &CertificateDer<'_>,
+            intermediates: &[CertificateDer<'_>],
+            server_name: &ServerName<'_>,
+            ocsp_response: &[u8],
+            now: UnixTime,
+        ) -> Result<ServerCertVerified, RustlsError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.reject {
+                return Err(RustlsError::InvalidCertificate(
+                    CertificateError::ApplicationVerificationFailure,
+                ));
+            }
+            self.inner.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            )
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, RustlsError> {
+            self.inner.verify_tls12_signature(message, cert, dss)
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, RustlsError> {
+            self.inner.verify_tls13_signature(message, cert, dss)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.inner.supported_verify_schemes()
+        }
+    }
+
+    /// Always offers the test client certificate.
+    #[derive(Debug)]
+    struct FixedResolver(Arc<CertifiedKey>);
+
+    impl FixedResolver {
+        fn new() -> Arc<Self> {
+            let key = CertifiedKey::from_der(chain("client"), key("client"), &ring_provider());
+            Arc::new(Self(Arc::new(key.unwrap())))
+        }
+    }
+
+    impl ResolvesClientCert for FixedResolver {
+        fn resolve(&self, _: &[&[u8]], _: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+            Some(Arc::clone(&self.0))
+        }
+
+        fn has_certs(&self) -> bool {
+            true
+        }
+    }
+
+    fn server() -> ServerConnection {
+        let client_verifier =
+            WebPkiClientVerifier::builder_with_provider(test_roots(), ring_provider())
+                .allow_unauthenticated()
+                .build()
+                .unwrap();
+        let mut config = ServerConfig::builder_with_provider(ring_provider())
+            .with_protocol_versions(tokio_rustls::rustls::ALL_VERSIONS)
+            .unwrap()
+            .with_client_cert_verifier(client_verifier)
+            .with_single_cert(chain("server"), key("server"))
+            .unwrap();
+        config.alpn_protocols = vec![b"tds/8.0".to_vec()];
+        ServerConnection::new(Arc::new(config)).unwrap()
+    }
+
+    /// Moves every pending TLS record one way.
+    fn transfer(
+        from: &mut impl std::ops::DerefMut<Target = tokio_rustls::rustls::ConnectionCommon<impl Sized>>,
+        to: &mut impl std::ops::DerefMut<Target = tokio_rustls::rustls::ConnectionCommon<impl Sized>>,
+    ) -> Result<bool, RustlsError> {
+        let mut records = Vec::new();
+        while from.wants_write() {
+            from.write_tls(&mut records).unwrap();
+        }
+        let mut pending = &records[..];
+        while !pending.is_empty() {
+            to.read_tls(&mut pending).unwrap();
+            to.process_new_packets()?;
+        }
+        Ok(!records.is_empty())
+    }
+
+    /// The handshake between `config`'s client and [`server`]: the server's
+    /// view, or the first error either side hit.
+    fn handshake(config: &Config) -> Result<ServerConnection, RustlsError> {
+        let client_config =
+            client_config(config).map_err(|e| RustlsError::General(e.to_string()))?;
+        let mut client =
+            ClientConnection::new(Arc::new(client_config), get_server_name(config).unwrap())?;
+        let mut server = server();
+        while client.is_handshaking() || server.is_handshaking() {
+            let sent = transfer(&mut client, &mut server)?;
+            let answered = transfer(&mut server, &mut client)?;
+            assert!(sent || answered, "the handshake stalled");
+        }
+        Ok(server)
+    }
+
+    fn config(encryption: crate::EncryptionLevel) -> Config {
+        let mut config = Config::new();
+        config.host("localhost");
+        config.encryption(encryption);
+        config
+    }
+
+    #[test]
+    fn tls_versions_and_alpn_stay_the_crates() {
+        for (encryption, version, alpn) in [
+            (
+                crate::EncryptionLevel::Required,
+                ProtocolVersion::TLSv1_2,
+                None,
+            ),
+            (
+                crate::EncryptionLevel::Strict,
+                ProtocolVersion::TLSv1_3,
+                Some(&b"tds/8.0"[..]),
+            ),
+        ] {
+            let verifier = CountingVerifier::new(false);
+            let mut config = config(encryption);
+            config.rustls_server_cert_verifier(verifier.clone());
+            config.rustls_client_cert_resolver(FixedResolver::new());
+            config.rustls_crypto_provider(ring_provider());
+
+            let server = handshake(&config).unwrap();
+            assert_eq!(server.protocol_version(), Some(version), "{encryption:?}");
+            assert_eq!(server.alpn_protocol(), alpn, "{encryption:?}");
+            assert_eq!(verifier.calls.load(Ordering::SeqCst), 1, "{encryption:?}");
+            let presented = server.peer_certificates().and_then(|c| c.first());
+            assert_eq!(presented, chain("client").first(), "{encryption:?}");
+        }
+    }
+
+    #[test]
+    fn a_rejecting_verifier_fails_the_handshake() {
+        let verifier = CountingVerifier::new(true);
+        let mut config = config(crate::EncryptionLevel::Strict);
+        config.rustls_server_cert_verifier(verifier.clone());
+        let err = handshake(&config).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RustlsError::InvalidCertificate(CertificateError::ApplicationVerificationFailure)
+            ),
+            "{err:?}"
+        );
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// The handshake error isn't rewritten with remedies that would
+    /// conflict with the caller's verifier.
+    #[test]
+    fn a_verifier_rejection_gets_no_trust_hint() {
+        let verifier: Arc<dyn ServerCertVerifier> = CountingVerifier::new(true);
+        let err = io::Error::new(
+            io::ErrorKind::InvalidData,
+            RustlsError::InvalidCertificate(CertificateError::ApplicationVerificationFailure),
+        );
+        let msg = map_handshake_error(err, &TrustConfig::RustlsVerifier(verifier)).to_string();
+        assert!(!msg.contains("trust_cert"), "{msg}");
+    }
+
+    #[test]
+    fn the_configured_provider_is_used() {
+        use tokio_rustls::rustls::crypto::ring::cipher_suite;
+        let only_chacha = CryptoProvider {
+            cipher_suites: vec![
+                cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+                cipher_suite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+                cipher_suite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+            ],
+            ..ring::default_provider()
+        };
+        for encryption in [
+            crate::EncryptionLevel::Required,
+            crate::EncryptionLevel::Strict,
+        ] {
+            let mut config = config(encryption);
+            config.rustls_server_cert_verifier(CountingVerifier::new(false));
+            config.rustls_crypto_provider(Arc::new(only_chacha.clone()));
+            let server = handshake(&config).unwrap();
+            let suite = server.negotiated_cipher_suite().unwrap().suite();
+            assert!(
+                format!("{suite:?}").contains("CHACHA20"),
+                "{encryption:?}: {suite:?}"
+            );
+        }
+    }
+
+    /// A provider without TLS 1.2 can't serve the TDS 7.x handshake. The
+    /// crate doesn't fall back to 1.3 for it.
+    #[test]
+    fn a_tls13_only_provider_is_an_error_below_strict() {
+        use tokio_rustls::rustls::crypto::ring::cipher_suite;
+        let tls13_only = CryptoProvider {
+            cipher_suites: vec![cipher_suite::TLS13_AES_128_GCM_SHA256],
+            ..ring::default_provider()
+        };
+        let mut config = config(crate::EncryptionLevel::Required);
+        config.rustls_crypto_provider(Arc::new(tls13_only));
+        assert!(matches!(client_config(&config), Err(Error::Tls(_))));
+    }
+
+    #[test]
+    #[should_panic(expected = "mutually exclusive")]
+    fn a_verifier_after_trust_cert_panics() {
+        let mut config = Config::new();
+        config.trust_cert();
+        config.rustls_server_cert_verifier(Arc::new(NoCertVerifier));
+    }
+
+    #[test]
+    #[should_panic(expected = "mutually exclusive")]
+    fn trust_cert_ca_after_a_verifier_panics() {
+        let mut config = Config::new();
+        config.rustls_server_cert_verifier(Arc::new(NoCertVerifier));
+        config.trust_cert_ca("ca.pem");
+    }
+
+    #[test]
+    #[should_panic(expected = "mutually exclusive")]
+    fn a_verifier_after_a_connection_string_trust_key_panics() {
+        let mut config =
+            Config::from_ado_string("server=tcp:localhost;TrustServerCertificate=true").unwrap();
+        config.rustls_server_cert_verifier(Arc::new(NoCertVerifier));
+    }
+
+    #[test]
+    #[should_panic(expected = "mutually exclusive")]
+    fn a_resolver_after_client_certificate_panics() {
+        let mut config = Config::new();
+        config.client_certificate("client.pem", "client.key");
+        config.rustls_client_cert_resolver(FixedResolver::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "mutually exclusive")]
+    fn client_certificate_after_a_resolver_panics() {
+        let mut config = Config::new();
+        config.rustls_client_cert_resolver(FixedResolver::new());
+        config.client_certificate("client.pem", "client.key");
+    }
+
+    #[test]
+    fn a_connection_string_without_trust_keys_takes_a_verifier() {
+        let mut config =
+            Config::from_ado_string("server=tcp:localhost;TrustServerCertificate=false").unwrap();
+        config.rustls_server_cert_verifier(CountingVerifier::new(false));
+        assert!(matches!(config.trust, TrustConfig::RustlsVerifier(_)));
+        assert!(format!("{config:?}").contains("RustlsVerifier"));
     }
 }

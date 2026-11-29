@@ -75,5 +75,11 @@ Known gaps, each tracked as work rather than accepted:
   rustls's explicit cap is still open.
 - TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
   against Azure SQL until `424f2ce` (issues.md #175).
-- TLS-TRUST-5: upstream PR #463 takes a whole `ClientConfig` and would
-  violate TLS-TRUST-4/5. Its redesign is in tasks.md.
+- TLS-TRUST-5: conforms. `Config::rustls_server_cert_verifier`,
+  `rustls_client_cert_resolver` and `rustls_crypto_provider` take the
+  components, and the crate builds the `ClientConfig` from them. The
+  verifier is a trust source under TLS-TRUST-1, and a resolver conflicts
+  with `client_certificate`. In-memory handshakes check that Required
+  negotiates TLS 1.2 without ALPN and Strict negotiates TLS 1.3 with
+  `tds/8.0`. This redesigns upstream PR #463, which took a whole
+  `ClientConfig`.
