@@ -30,6 +30,7 @@ async fn connect() -> mssql::Result<Client> {
 #[tokio::test]
 async fn a_query_cancelled_mid_write_poisons_the_connection() -> mssql::Result<()> {
     let mut conn = connect().await?;
+    assert!(!conn.is_broken(), "a fresh connection is usable");
     let huge = format!("SELECT 1 --{}", "x".repeat(20 * 1024 * 1024));
 
     let still_writing = conn.simple_query(huge).now_or_never().is_none();
@@ -37,6 +38,7 @@ async fn a_query_cancelled_mid_write_poisons_the_connection() -> mssql::Result<(
         still_writing,
         "expected the 20 MB write to be still in progress after one poll"
     );
+    assert!(conn.is_broken(), "a pool can see the poisoning without I/O");
 
     let next = tokio::time::timeout(Duration::from_secs(10), async {
         conn.query("SELECT 1", &[]).await?.into_row().await
@@ -84,5 +86,6 @@ async fn dropping_a_bulk_load_between_rows_leaves_the_connection_usable() -> mss
         .await?
         .unwrap();
     assert_eq!(Some(1i32), row.get(0));
+    assert!(!conn.is_broken());
     Ok(())
 }

@@ -83,6 +83,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         })
     }
 
+    /// Returns `true` if this connection is known to be unusable, so a
+    /// connection pool should discard it rather than hand it out again:
+    /// for example bb8's `ManageConnection::has_broken` or deadpool's
+    /// `recycle`. Every further request on a broken connection fails with
+    /// `Error::Protocol`; open a new one.
+    ///
+    /// A connection is broken when a request was cancelled part-way through
+    /// being written (its future dropped mid-write), when
+    /// [`Config::command_timeout`] fired before the response was fully read,
+    /// or when the server didn't acknowledge the cancel of an abandoned
+    /// request in time.
+    ///
+    /// This does no I/O. A `false` result doesn't prove the server is still
+    /// reachable (the TCP connection may have closed since), so still handle
+    /// errors from the next request, or check liveness with a cheap query
+    /// such as [`reset`](Self::reset) before reuse. Upstream Tiberius issue
+    /// #198.
+    pub fn is_broken(&self) -> bool {
+        self.connection.is_broken()
+    }
+
     /// Reset this connection to its login-time state for reuse by a pool.
     ///
     /// The next SQL batch carries the TDS `RESETCONNECTION` status bit. SQL

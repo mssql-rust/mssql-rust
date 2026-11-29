@@ -16,6 +16,13 @@ forward.
 
 ### Added
 
+- `Client::is_broken()` returns `true` once the connection is known to be
+  unusable: a request cancelled mid-write, or a command timeout or an
+  unacknowledged cancel that left the response out of sync. It does no I/O,
+  so a connection pool can call it from bb8's `has_broken` or deadpool's
+  `recycle` to discard the connection instead of handing it out again
+  (upstream Tiberius issue #198).
+
 - `Config::trust_cert_ca_only` now works on the native-tls and
   vendored-openssl backends, not only rustls. It trusts the given CA
   certificate(s) and not the system trust store, so a server certificate

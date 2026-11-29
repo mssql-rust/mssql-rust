@@ -184,6 +184,11 @@ one borrowing `&mut Client`, use `Client::into_query` / `into_simple_query`.
 `OwnedQueryStream::query` also accepts pool checkout types that dereference to
 `Client`; dropping the stream returns that checkout to its pool.
 
+A pool's broken-connection check (bb8's `has_broken`, deadpool's `recycle`)
+can call `Client::is_broken()`. It returns `true`, without any I/O, once a
+cancelled write or a command timeout has left the connection unusable.
+`Client::reset()` clears session state between checkouts.
+
 ## Encryption (TLS/SSL)
 
 `mssql` can be set to use three different implementations of TLS connection encryption. By default it uses `native-tls`, linking to the TLS library provided by the operating system. This is a good practice and in case of security vulnerabilities, upgrading the system libraries fixes the vulnerability in `mssql` without a recompilation. On Linux we link against OpenSSL, on Windows against schannel and on macOS against Security Framework.

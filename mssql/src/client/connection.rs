@@ -253,6 +253,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(())
     }
 
+    /// Whether this connection is known to be unusable: a write was left
+    /// half-finished, or a command timeout (or a bounded post-cancel drain)
+    /// left the response out of sync. No I/O; see `Client::is_broken`.
+    pub(crate) fn is_broken(&self) -> bool {
+        self.ensure_not_poisoned().is_err()
+    }
+
     /// The shared command-timeout desync flag; see the `command_desync` field.
     pub(crate) fn command_desync_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.command_desync)
@@ -1217,13 +1224,16 @@ mod timeout_tests {
         let shown = format!("{connection:?}");
         assert!(shown.contains("Connection"));
 
+        assert!(!connection.is_broken());
         connection.poison();
         assert!(matches!(
             connection.ensure_not_poisoned(),
             Err(crate::Error::Protocol(_))
         ));
+        assert!(connection.is_broken());
         connection.unpoison();
         assert!(connection.ensure_not_poisoned().is_ok());
+        assert!(!connection.is_broken());
 
         let flag = connection.command_desync_flag();
         flag.store(true, Ordering::Release);
@@ -1231,6 +1241,7 @@ mod timeout_tests {
             connection.ensure_not_poisoned(),
             Err(crate::Error::Protocol(_))
         ));
+        assert!(connection.is_broken());
         flag.store(false, Ordering::Release);
 
         connection.context_mut().set_packet_size(512);

@@ -558,12 +558,15 @@ build order is in [`plan.md`](plan.md).
   the TDS 7.x path, did not help (11 of 30). That was reverted. Next step:
   a packet capture of a failing login, and a check against a full SQL
   Server image rather than Azure SQL Edge.
-- [ ] **#198** — check whether a connection is still usable. A general
+- [x] **#198** — check whether a connection is still usable. A general
   liveness check without I/O isn't possible on a generic
   `AsyncRead + AsyncWrite`. The fork already tracks `poisoned` and
   `command_desync` (`connection.rs:66-80,236-255`). Expose them as
   `Client::is_broken()` for bb8/deadpool `has_broken`. Additive. Covered by
-  the existing `tests/poisoned.rs` scenarios.
+  the existing `tests/poisoned.rs` scenarios. Done: see commit "Add
+  Client::is_broken for connection pools". Verified live: true after a
+  cancelled mid-write and after a command timeout, false on a fresh
+  connection and after a recoverable dropped bulk load.
 
 ## Defer
 

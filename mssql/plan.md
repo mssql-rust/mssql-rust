@@ -46,7 +46,8 @@ first.
      auth.
 
    Add that feature combination to the clippy matrix.
-9. [ ] **#198 — `Client::is_broken()`.**
+9. [x] **#198 — `Client::is_broken()`.** Done: see commit "Add
+   Client::is_broken for connection pools".
 10. [ ] *(optional)* Client-side check that a raw `Numeric` has at most 38
     digits (issues.md #477 note).
 11. [ ] **Short-lived test certificates**, so native-tls tests run on macOS

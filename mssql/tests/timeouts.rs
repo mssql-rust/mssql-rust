@@ -47,6 +47,7 @@ async fn a_stalled_command_times_out_and_desyncs_the_connection() -> mssql::Resu
     .await
     .unwrap_err();
     assert!(is_timed_out(&err), "{err:?}");
+    assert!(conn.is_broken(), "a pool can see the desync without I/O");
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "{:?}",
