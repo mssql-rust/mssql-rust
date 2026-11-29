@@ -72,8 +72,9 @@ first.
 2. [x] **#468 — `Client::simple_batch` / `BatchStream`**, with the changes
    listed in tasks.md. `BatchItem` is `#[non_exhaustive]` from the start.
    Done: see commit "Add Client::simple_batch".
-3. [ ] **#479 — raw query-result streaming** (`copy_raw_into`). This is the
-   fix for #476 corruption that requires no breaking change.
+3. [x] **#479 — raw query-result streaming** (`copy_raw_into`). This is the
+   fix for #476 corruption that requires no breaking change. Done: see
+   commit "Add QueryStream::copy_raw_into".
 4. [ ] **#463, redesigned — custom rustls verifier / provider / client-cert
    resolver.** It must meet
    [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md):

@@ -566,7 +566,30 @@ findings are in [`issues.md`](issues.md)'s matching section.
   a batch-aborting severity-16+ error, `SET NOCOUNT ON`, a trigger, drop
   part-way through (Attention plus drain), and connection reuse after each.
   Semver: additive, so minor.
-- [ ] **#479 (+ issue #478) — raw query-result streaming.** The fork needs
+- [x] **#479 (+ issue #478) — raw query-result streaming.** Done: see
+  commit "Add QueryStream::copy_raw_into". Every port issue below is
+  handled:
+  - checked arithmetic, no `as` casts;
+  - wired into `query`, `simple_query`, `Query::query` and
+    `call_procedure`;
+  - no reference to `cancel_query`, and no ALTROW guard;
+  - named `copy_raw_into`;
+  - the #476 test asserts U+FFFD on the normal path.
+
+  `char`/`varchar` are not accepted: their bytes are in a code page the
+  API doesn't report. Adding them, with the collation, is a later minor
+  change. `OwnedQueryStream` doesn't offer it, since it builds a new token
+  stream per read. Verified live on SQL Server 2022 CU28 (not on Azure SQL
+  Edge):
+  - both #476 reproductions, byte-exact;
+  - text and binary payloads, including `ntext`, `nchar` padding and
+    empty values;
+  - NULL, a second result set, `varchar`, two columns, no result set, a
+    mid-stream server error and an already-read stream, each rejected,
+    then connection reuse;
+  - a writer slower than the command timeout, which doesn't trip it.
+
+  The tests fail with raw mode disabled. Original entry: the fork needs
   this more than upstream does. It decodes NVARCHAR/NTEXT/`sql_variant`
   lossily with no opt-out (`string.rs:41`, `text.rs:54`). A `FOR JSON`/`FOR
   XML` document split mid-surrogate-pair across rows (#476) is therefore

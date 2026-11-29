@@ -16,6 +16,16 @@ forward.
 
 ### Added
 
+- `QueryStream::copy_raw_into` writes a one-column result's values to an
+  `AsyncWrite` as their raw payload bytes: UTF-16LE for `nchar`/`nvarchar`/
+  `ntext`, unchanged for `binary`/`varbinary`. SQL Server can split `FOR
+  JSON`/`FOR XML` output across rows between the halves of a surrogate
+  pair; decoded row by row, each half becomes U+FFFD with no error, so the
+  document is silently corrupted. Copied raw, it is byte-exact (upstream
+  Tiberius #479, the fix for issue #476). `char`/`varchar` columns, NULLs
+  and more than one result set are errors. One value is held in memory at
+  a time.
+
 - `Client::simple_batch` runs a SQL batch and returns a `BatchStream` of
   everything the server sends back, in order: result sets and rows,
   `PRINT` and other informational messages (`BatchItem::Info`), the end

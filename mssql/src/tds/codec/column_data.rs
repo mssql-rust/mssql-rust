@@ -23,7 +23,7 @@ mod time;
 mod var_len;
 mod xml;
 
-use super::{Encode, FixedLenType, TypeInfo, VarLenType};
+use super::{Encode, FixedLenType, TypeInfo, VarLenContext, VarLenType};
 use crate::num::{convert, overflow};
 #[cfg(feature = "tds73")]
 use crate::tds::time::{Date, DateTime2, DateTimeOffset, Time};
@@ -218,6 +218,46 @@ impl<'a> ColumnData<'a> {
             #[cfg(feature = "tds73")]
             ColumnData::DateTimeOffset(v) => v.is_none(),
             ColumnData::Invalid(_) => false,
+        }
+    }
+
+    /// Checks that a column can be copied raw by
+    /// [`QueryStream::copy_raw_into`](crate::QueryStream::copy_raw_into):
+    /// UTF-16 text (`nchar`, `nvarchar`, `ntext`) or binary (`binary`,
+    /// `varbinary`). `char`/`varchar` are left out because their bytes are
+    /// in the column's code page, which the copy does not report.
+    pub(crate) fn check_raw_copy_type(ty: &TypeInfo) -> crate::Result<&VarLenContext> {
+        match ty {
+            TypeInfo::VarLenSized(ctx)
+                if matches!(
+                    ctx.r#type(),
+                    VarLenType::NChar
+                        | VarLenType::NVarchar
+                        | VarLenType::NText
+                        | VarLenType::BigBinary
+                        | VarLenType::BigVarBin
+                ) =>
+            {
+                Ok(ctx)
+            }
+            _ => Err(crate::Error::Conversion(
+                "copy_raw_into supports only nchar, nvarchar, ntext, binary and varbinary columns"
+                    .into(),
+            )),
+        }
+    }
+
+    /// Reads one value's payload bytes without decoding them: UTF-16LE for
+    /// text, unchanged for binary. `None` is NULL. The type must have passed
+    /// [`check_raw_copy_type`](Self::check_raw_copy_type).
+    pub(crate) async fn decode_raw<R>(src: &mut R, ty: &TypeInfo) -> crate::Result<Option<Vec<u8>>>
+    where
+        R: SqlReadBytes + Unpin,
+    {
+        let ctx = Self::check_raw_copy_type(ty)?;
+        match ctx.r#type() {
+            VarLenType::NText => text::decode_raw(src).await,
+            _ => plp::decode(src, ctx.len()).await,
         }
     }
 

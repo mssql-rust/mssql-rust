@@ -119,6 +119,29 @@ impl TokenRow<'static> {
         Ok(row)
     }
 
+    /// A one-column ROW (or NBCROW, `nbc`) read for
+    /// [`QueryStream::copy_raw_into`](crate::QueryStream::copy_raw_into): the
+    /// value's payload bytes, undecoded. `None` is NULL.
+    pub(crate) async fn decode_raw<R>(src: &mut R, nbc: bool) -> crate::Result<Option<Vec<u8>>>
+    where
+        R: SqlReadBytes + Unpin,
+    {
+        let Some(col_meta) = src.context().last_meta() else {
+            return Err(Error::Protocol(
+                "received a ROW token before any COLMETADATA".into(),
+            ));
+        };
+        let [column] = &col_meta.columns[..] else {
+            return Err(Error::Conversion(
+                "copy_raw_into requires exactly one column".into(),
+            ));
+        };
+        if nbc && RowBitmap::decode(src, 1).await?.is_null(0) {
+            return Ok(None);
+        }
+        ColumnData::decode_raw(src, &column.base.ty).await
+    }
+
     /// SQL Server has packed nulls on this row type. We'll read what columns
     /// are null from the bitmap.
     pub(crate) async fn decode_nbc<R>(src: &mut R) -> crate::Result<Self>

@@ -36,11 +36,17 @@ pub enum ReceivedToken {
     Sspi(TokenSspi),
     FeatureExtAck(TokenFeatureExtAck),
     Error(TokenError),
+    /// A one-column row read undecoded, for `QueryStream::copy_raw_into`.
+    /// `None` is NULL.
+    RawRow(Option<Vec<u8>>),
 }
 
 pub(crate) struct TokenStream<'a, S: AsyncRead + AsyncWrite + Unpin + Send> {
     conn: &'a mut Connection<S>,
     last_error: Option<Error>,
+    /// When set, ROW and NBCROW are read undecoded (`ReceivedToken::RawRow`).
+    /// Owned by one `QueryStream`, which turns it on in `copy_raw_into`.
+    raw_rows: Option<Arc<AtomicBool>>,
 }
 
 impl<'a, S> TokenStream<'a, S>
@@ -51,7 +57,16 @@ where
         Self {
             conn,
             last_error: None,
+            raw_rows: None,
         }
+    }
+
+    /// The `QueryStream` over this token stream, able to switch it to raw
+    /// rows for `copy_raw_into`.
+    pub(crate) fn into_query_stream(mut self) -> crate::QueryStream<'a> {
+        let raw_rows = Arc::new(AtomicBool::new(false));
+        self.raw_rows = Some(raw_rows.clone());
+        crate::QueryStream::with_raw_rows(self.try_unfold(), raw_rows)
     }
 
     pub(crate) async fn flush_done(self) -> crate::Result<TokenDone> {
@@ -283,7 +298,15 @@ where
                 }
             };
 
+            let raw_rows = this
+                .raw_rows
+                .as_ref()
+                .is_some_and(|raw| raw.load(Ordering::Acquire));
+
             let token = match ty {
+                TokenType::Row | TokenType::NbcRow if raw_rows => ReceivedToken::RawRow(
+                    TokenRow::decode_raw(this.conn, ty == TokenType::NbcRow).await?,
+                ),
                 TokenType::ReturnStatus => this.get_return_status().await?,
                 TokenType::ColMetaData => this.get_col_metadata().await?,
                 TokenType::Row => this.get_row().await?,

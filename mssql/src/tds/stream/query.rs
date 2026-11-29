@@ -2,7 +2,7 @@ use crate::tds::codec::{TokenColMetaData, TokenReturnValue, TokenRow};
 use crate::tds::stream::{ReceivedToken, TokenStream};
 use crate::{row::ColumnType, Client, Column, Error, FromSql, Row, ToSql};
 use futures_util::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     ready,
     stream::{BoxStream, Peekable, Stream, StreamExt, TryStreamExt},
 };
@@ -12,7 +12,10 @@ use std::{
     future::Future,
     ops::DerefMut,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{self, Poll},
 };
 
@@ -259,6 +262,9 @@ where
 /// ```
 pub struct QueryStream<'a> {
     token_stream: Peekable<BoxStream<'a, crate::Result<ReceivedToken>>>,
+    /// Shared with the token stream; `copy_raw_into` sets it. `None` for a
+    /// stream built without one, which then can't copy raw.
+    raw_rows: Option<Arc<AtomicBool>>,
     columns: Option<Arc<Vec<Column>>>,
     result_set_index: Option<usize>,
     /// `RETURNVALUE` tokens (stored-procedure OUTPUT parameters) seen so
@@ -287,6 +293,7 @@ impl<'a> QueryStream<'a> {
     pub(crate) fn new(token_stream: BoxStream<'a, crate::Result<ReceivedToken>>) -> Self {
         Self {
             token_stream: token_stream.peekable(),
+            raw_rows: None,
             columns: None,
             result_set_index: None,
             return_values: Vec::new(),
@@ -297,6 +304,128 @@ impl<'a> QueryStream<'a> {
     /// Note a token that [`forward_to_metadata`](Self::forward_to_metadata)
     /// or [`poll_next`](Stream::poll_next) is about to discard, if it's one
     /// [`into_output_params`](Self::into_output_params) surfaces later.
+    pub(crate) fn with_raw_rows(
+        token_stream: BoxStream<'a, crate::Result<ReceivedToken>>,
+        raw_rows: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            raw_rows: Some(raw_rows),
+            ..Self::new(token_stream)
+        }
+    }
+
+    /// Writes the result's values to `output` as their raw payload bytes,
+    /// one after another, and returns how many bytes it wrote.
+    ///
+    /// For a result too large or too awkward to decode row by row, such as
+    /// `FOR JSON` or `FOR XML` output. SQL Server splits that output across
+    /// rows at arbitrary points, sometimes between the two halves of a
+    /// UTF-16 surrogate pair. Decoding each row as a string then turns each
+    /// half into U+FFFD, so the document is silently corrupted. Copying the
+    /// bytes keeps it intact (upstream Tiberius #476 and #479).
+    ///
+    /// Requirements:
+    /// - Call it before reading any item. Looking at
+    ///   [`columns`](Self::columns) first is fine.
+    /// - Exactly one result set, with exactly one column of type `nchar`,
+    ///   `nvarchar`, `ntext`, `binary` or `varbinary` (MAX included). Use
+    ///   `FOR XML` without `TYPE`. `char`/`varchar` are not supported,
+    ///   because their bytes are in the column's code page, which this
+    ///   doesn't report.
+    /// - No NULL values.
+    ///
+    /// Anything else is an error, as is a server error. Text is written as
+    /// UTF-16LE, binary unchanged, with nothing added between values. The
+    /// writer is not flushed or closed.
+    ///
+    /// One value is held in memory at a time, so a single large `MAX` value
+    /// is still read whole. Each write is awaited before the next row is
+    /// read. On an error the output may be partial. Drop the stream before
+    /// using the client again: the next request cancels and drains the rest
+    /// of the response.
+    ///
+    /// ```no_run
+    /// # #[allow(dead_code)]
+    /// # async fn example<S>(client: &mut mssql::Client<S>) -> mssql::Result<()>
+    /// # where S: futures_util::io::AsyncRead + futures_util::io::AsyncWrite + Unpin + Send {
+    /// let mut json_utf16 = Vec::new();
+    /// client
+    ///     .simple_query("SELECT name FROM sys.objects FOR JSON PATH")
+    ///     .await?
+    ///     .copy_raw_into(&mut json_utf16)
+    ///     .await?;
+    /// let units: Vec<u16> = json_utf16
+    ///     .chunks_exact(2)
+    ///     .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    ///     .collect();
+    /// let json = String::from_utf16(&units).expect("valid UTF-16");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn copy_raw_into<W>(mut self, output: &mut W) -> crate::Result<u64>
+    where
+        W: AsyncWrite + Unpin + ?Sized,
+    {
+        let Some(raw_rows) = self.raw_rows.clone() else {
+            return Err(Error::Conversion(
+                "copy_raw_into is not available on this stream".into(),
+            ));
+        };
+        if self.result_set_index.is_some() {
+            return Err(Error::Conversion(
+                "copy_raw_into must be called before reading any item".into(),
+            ));
+        }
+
+        let meta = match self.token_stream.try_next().await? {
+            Some(ReceivedToken::NewResultset(meta)) => meta,
+            _ => {
+                return Err(Error::Conversion(
+                    "copy_raw_into requires exactly one result set".into(),
+                ))
+            }
+        };
+        let [column] = &meta.columns[..] else {
+            return Err(Error::Conversion(
+                "copy_raw_into requires exactly one column".into(),
+            ));
+        };
+        crate::ColumnData::check_raw_copy_type(&column.base.ty)?;
+        raw_rows.store(true, Ordering::Release);
+
+        let mut written: u64 = 0;
+        while let Some(token) = self.token_stream.try_next().await? {
+            match token {
+                ReceivedToken::RawRow(Some(bytes)) => {
+                    output.write_all(&bytes).await?;
+                    written = u64::try_from(bytes.len())
+                        .ok()
+                        .and_then(|len| written.checked_add(len))
+                        .ok_or_else(|| Error::Conversion("copy_raw_into: too many bytes".into()))?;
+                }
+                ReceivedToken::RawRow(None) => {
+                    return Err(Error::Conversion(
+                        "copy_raw_into does not support NULL values".into(),
+                    ))
+                }
+                ReceivedToken::NewResultset(_) => {
+                    return Err(Error::Conversion(
+                        "copy_raw_into requires exactly one result set".into(),
+                    ))
+                }
+                ReceivedToken::Row(_) => {
+                    return Err(Error::Protocol(
+                        "copy_raw_into received a decoded row".into(),
+                    ))
+                }
+                ReceivedToken::Error(error) => return Err(Error::Server(error)),
+                other => self.note_return_token(other),
+            }
+        }
+
+        Ok(written)
+    }
+
     fn note_return_token(&mut self, token: ReceivedToken) {
         match token {
             ReceivedToken::ReturnValue(rv) => self.return_values.push(rv),

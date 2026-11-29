@@ -453,7 +453,9 @@ build order is in [`plan.md`](plan.md).
   `sql_variant.rs:164`). The two halves become two U+FFFD characters with no
   error. Fix in two parts:
   - **(a)** the raw-streaming API from PR #479 (Build with modifications in
-    `tasks.md`);
+    `tasks.md`). **Done**: see commit "Add QueryStream::copy_raw_into".
+    Verified live on SQL Server 2022 CU28 with both reproductions: decoded
+    row by row they contain U+FFFD, and copied raw they are byte-exact;
   - **(b)** strict UTF-16 decoding by default again, with lossy as an
     opt-in. **Decided 2026-11-29: yes, in 4.0** (it changes behaviour). See
     `plan.md`.
