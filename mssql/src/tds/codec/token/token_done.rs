@@ -62,6 +62,10 @@ impl TokenDone {
     /// The row count, only when the server marked it valid with DONE_COUNT.
     /// Without that bit the count field means nothing: PRINT, IF, a bare
     /// DECLARE, or anything under `SET NOCOUNT ON` (MS-TDS 2.2.7.6). Ported from upstream Tiberius `3e6afc3` / #467.
+    pub(crate) fn status(&self) -> BitFlags<DoneStatus> {
+        self.status
+    }
+
     pub(crate) fn row_count(&self) -> Option<u64> {
         self.status
             .contains(DoneStatus::Count)

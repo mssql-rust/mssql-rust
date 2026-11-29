@@ -19,7 +19,7 @@ use crate::{
     result::ExecuteResult,
     tds::{
         codec::{self, IteratorJoin},
-        stream::{QueryStream, TokenStream},
+        stream::{BatchStream, QueryStream, TokenStream},
         Collation,
     },
     BulkLoadRequest, ColumnFlag, ColumnOrderHint, IsolationLevel, MetaDataColumn, ProcParam,
@@ -309,6 +309,53 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         result.forward_to_metadata().await?;
 
         Ok(result)
+    }
+
+    /// Runs a SQL batch and streams everything it sends back, in order:
+    /// result sets and rows, `PRINT` and other informational messages, the
+    /// end of each statement with its row count, and the errors of
+    /// statements that failed while the batch went on. See [`BatchItem`](crate::BatchItem).
+    ///
+    /// [`simple_query`](Self::simple_query) drops the messages and counts
+    /// and ends with the first error. This is for query tools and scripts
+    /// that need to show the whole output, as SSMS or `sqlcmd` do. An
+    /// error becomes a [`BatchItem::Error`](crate::BatchItem::Error) rather than an `Err`; whether
+    /// later statements still run is up to the server.
+    ///
+    /// ```no_run
+    /// # use mssql::{BatchItem, Config};
+    /// # use futures_util::TryStreamExt;
+    /// # use tokio_util::compat::TokioAsyncWriteCompatExt;
+    /// # #[tokio::main]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let config = Config::new();
+    /// # let tcp = tokio::net::TcpStream::connect(config.get_addr()).await?;
+    /// # let mut client = mssql::Client::connect(config, tcp.compat_write()).await?;
+    /// let mut batch = client
+    ///     .simple_batch("PRINT 'hello'; SELECT 1 AS one; SELECT 1 / 0")
+    ///     .await?;
+    /// while let Some(item) = batch.try_next().await? {
+    ///     match item {
+    ///         BatchItem::Info(info) => println!("{}", info.message()),
+    ///         BatchItem::Row(row) => println!("{:?}", row.get::<i32, _>(0)),
+    ///         BatchItem::Done(done) => println!("{:?} rows", done.rows()),
+    ///         BatchItem::Error(error) => eprintln!("{}", error.message()),
+    ///         _ => {}
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn simple_batch<'a, 'b>(
+        &'a mut self,
+        query: impl Into<Cow<'b, str>>,
+    ) -> crate::Result<BatchStream<'a>>
+    where
+        'a: 'b,
+    {
+        self.start_simple_query(query).await?;
+        let ts = TokenStream::new(&mut self.connection);
+        Ok(BatchStream::new(ts.try_unfold()))
     }
 
     /// Start a SQL batch and return a `'static` stream which owns this client.

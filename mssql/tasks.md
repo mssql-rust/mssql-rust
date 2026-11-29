@@ -534,7 +534,18 @@ findings are in [`issues.md`](issues.md)'s matching section.
   the option on and off. FedAuth together with UTF8_SUPPORT can be checked
   only at byte level (no Entra server); say so. Semver: additive `Config`
   method, off by default, so minor.
-- [ ] **#468 — `Client::simple_batch` → `BatchStream`.** Adopt this as the
+- [x] **#468 — `Client::simple_batch` → `BatchStream`.** Done: see commit
+  "Add Client::simple_batch". All five fixes below are in. The DONE flags
+  are getters on a `BatchDone` struct rather than enum fields, so more can
+  be added. Verified live on SQL Server 2022 CU28 (not on Azure SQL
+  Edge), covering every case listed under "Verify live":
+  - error 8134 lets the batch go on, and error 245 aborts it;
+  - a procedure's statements are counted once each;
+  - a trigger's PRINT arrives before the statement's count;
+  - `NOCOUNT` gives no counts;
+  - after dropping the stream mid-result, the connection works.
+
+  The connection is reused after each case. Adopt this as the
   fork's API for per-statement counts, PRINT/INFO and mid-batch errors. It
   supersedes #467. It streams without buffering and reports
   `rows: Option<u64>` only when DONE_COUNT is set. It returns errors in

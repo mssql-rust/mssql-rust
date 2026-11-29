@@ -1,7 +1,9 @@
 use crate::SqlReadBytes;
 
-#[allow(dead_code)] // we might want to debug the values
-#[derive(Debug)]
+/// An informational message from the server: `PRINT` output, or a
+/// `RAISERROR` below severity 11. From
+/// [`BatchItem::Info`](crate::BatchItem::Info).
+#[derive(Debug, Clone)]
 pub struct TokenInfo {
     /// info number
     pub(crate) number: u32,
@@ -16,6 +18,41 @@ pub struct TokenInfo {
 }
 
 impl TokenInfo {
+    /// The message number. `PRINT` uses 0.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// The state, a modifier to the message number.
+    pub fn state(&self) -> u8 {
+        self.state
+    }
+
+    /// The class (severity). Informational messages are below 11.
+    pub fn class(&self) -> u8 {
+        self.class
+    }
+
+    /// The message text.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The server name.
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    /// The stored procedure that sent the message, if any.
+    pub fn procedure(&self) -> &str {
+        &self.procedure
+    }
+
+    /// The line in the batch or procedure. Lines begin at 1.
+    pub fn line(&self) -> u32 {
+        self.line
+    }
+
     pub(crate) async fn decode<R>(src: &mut R) -> crate::Result<Self>
     where
         R: SqlReadBytes + Unpin,

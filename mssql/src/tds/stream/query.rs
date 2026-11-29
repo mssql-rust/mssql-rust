@@ -1,4 +1,4 @@
-use crate::tds::codec::TokenReturnValue;
+use crate::tds::codec::{TokenColMetaData, TokenReturnValue, TokenRow};
 use crate::tds::stream::{ReceivedToken, TokenStream};
 use crate::{row::ColumnType, Client, Column, Error, FromSql, Row, ToSql};
 use futures_util::{
@@ -471,6 +471,41 @@ pub struct ResultMetadata {
 }
 
 impl ResultMetadata {
+    /// The metadata of the result set described by `meta`, numbered one
+    /// after `previous` (or 0 for the first).
+    pub(crate) fn from_token(
+        meta: &TokenColMetaData<'_>,
+        previous: Option<usize>,
+    ) -> crate::Result<Self> {
+        let result_index = match previous {
+            None => 0,
+            Some(index) => index
+                .checked_add(1)
+                .ok_or_else(|| Error::Protocol("too many result sets".into()))?,
+        };
+        let columns = meta
+            .columns
+            .iter()
+            .map(|column| Column {
+                name: column.col_name.to_string(),
+                column_type: ColumnType::from(&column.base.ty),
+            })
+            .collect();
+        Ok(Self {
+            columns: Arc::new(columns),
+            result_index,
+        })
+    }
+
+    /// A row of this result set.
+    pub(crate) fn row(&self, data: TokenRow<'static>) -> Row {
+        Row {
+            columns: self.columns.clone(),
+            data,
+            result_index: self.result_index,
+        }
+    }
+
     /// Column info. The order is the same as in the following rows.
     pub fn columns(&self) -> &[Column] {
         &self.columns
@@ -494,6 +529,7 @@ pub enum QueryItem {
 }
 
 impl QueryItem {
+    #[cfg(test)]
     pub(crate) fn metadata(columns: Arc<Vec<Column>>, result_index: usize) -> Self {
         Self::Metadata(ResultMetadata {
             columns,
@@ -548,24 +584,11 @@ impl<'a> Stream for QueryStream<'a> {
 
             return match token {
                 ReceivedToken::NewResultset(meta) => {
-                    let column_meta = meta
-                        .columns
-                        .iter()
-                        .map(|x| Column {
-                            name: x.col_name.to_string(),
-                            column_type: ColumnType::from(&x.base.ty),
-                        })
-                        .collect::<Vec<_>>();
+                    let metadata = ResultMetadata::from_token(&meta, this.result_set_index)?;
+                    this.columns = Some(metadata.columns.clone());
+                    this.result_set_index = Some(metadata.result_index);
 
-                    let column_meta = Arc::new(column_meta);
-                    this.columns = Some(column_meta.clone());
-
-                    this.result_set_index = this.result_set_index.map(|i| i + 1);
-
-                    let query_item =
-                        QueryItem::metadata(column_meta, *this.result_set_index.get_or_insert(0));
-
-                    return Poll::Ready(Some(Ok(query_item)));
+                    return Poll::Ready(Some(Ok(QueryItem::Metadata(metadata))));
                 }
                 ReceivedToken::Row(data) => {
                     // A ROW before any COLMETADATA in this stream is a protocol

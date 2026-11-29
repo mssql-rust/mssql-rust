@@ -38,12 +38,11 @@ Requirements are cited by ID (for example `ENUM-2`).
 
 ## Conformance on 2026-11-29
 
-- Conforms: `ColumnData` (`#[non_exhaustive]` since 3.0.0).
+- Conforms: `ColumnData` (`#[non_exhaustive]` since 3.0.0), and
+  `BatchItem` (`#[non_exhaustive]` from its first release, upstream #468).
 - Gaps, scheduled for 4.0 (plan.md): `QueryItem`
   (`src/tds/stream/query.rs:489`), `ColumnType` (`src/row.rs:36`) and
   `TypeInfo` (`src/tds/codec/type_info.rs:28`) are exhaustive. Upstream
   #467 and #472 cannot land until they are not. `AuthMethod`
   (`src/client/auth.rs:54`) and `EncryptionLevel` (`src/tds.rs:19`) are
   exhaustive too, and are candidates for the same release.
-- New: upstream #468's `BatchItem` MUST be `#[non_exhaustive]` when it is
-  ported (tasks.md).

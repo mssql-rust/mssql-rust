@@ -361,10 +361,10 @@ pub use sql_browser::SqlBrowser;
 pub use tds::{
     codec::{
         BaseMetaDataColumn, BulkLoadRequest, ColumnData, ColumnFlag, IntoRow, IsolationLevel,
-        MetaDataColumn, TokenRow, TypeInfo, TypeLength,
+        MetaDataColumn, TokenInfo, TokenRow, TypeInfo, TypeLength,
     },
     numeric,
-    stream::{OutputParams, OwnedQueryStream, QueryStream},
+    stream::{BatchDone, BatchItem, BatchStream, OutputParams, OwnedQueryStream, QueryStream},
     time, xml, EncryptionLevel,
 };
 pub use to_sql::{IntoSql, ToSql};

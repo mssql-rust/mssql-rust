@@ -16,6 +16,16 @@ forward.
 
 ### Added
 
+- `Client::simple_batch` runs a SQL batch and returns a `BatchStream` of
+  everything the server sends back, in order: result sets and rows,
+  `PRINT` and other informational messages (`BatchItem::Info`), the end
+  of each statement (`BatchItem::Done`, with its row count when the
+  server reported one, and the DONE error, more and inexact flags), and
+  the errors of statements that failed while the batch went on
+  (`BatchItem::Error`, not an `Err`). A procedure's statements are each
+  counted once. `BatchItem` is `#[non_exhaustive]`. `TokenInfo` is now
+  public, with getters (upstream Tiberius #468).
+
 - `Config::utf8_support` (and `ConfigBuilder`'s, plus
   `Config::get_utf8_support`) requests the UTF8_SUPPORT feature extension
   at login. With it, a server that supports it (SQL Server 2019 and later)
