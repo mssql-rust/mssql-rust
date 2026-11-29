@@ -573,6 +573,40 @@ build order is in [`plan.md`](plan.md).
   the TDS 7.x path, did not help (11 of 30). That was reverted. Next step:
   a packet capture of a failing login, and a check against a full SQL
   Server image rather than Azure SQL Edge.
+
+  **Root cause found 2026-11-29: an Azure SQL Edge bug, triggered by the
+  test's own rejection case.** `connect_to_custom_cert_instance_without_ca`
+  makes the client reject the server's certificate. OpenSSL then sends a
+  fatal TLS alert (`unknown_ca`), in a PRELOGIN packet as MS-TDS requires
+  during the handshake. After that, other logins on the same server fail
+  with `UnexpectedEof`, and the server logs nothing for them; it logs only
+  17832 ("login packet structurally invalid") for the alert itself. rustls
+  closes without an alert, which is why rustls never triggered it.
+  Evidence, using a scratch client and a TCP proxy:
+  - The victim's library doesn't matter. Three OpenSSL clients rejecting
+    the certificate alongside rustls logins: 12 of 20 runs failed. Three
+    rustls clients rejecting it alongside OpenSSL logins: 0 of 20.
+  - The alert is the trigger. Through a proxy forwarding everything: 10
+    and 15 of 20 failed. Through the same proxy dropping only the alert
+    packet (`12 01 00 0f … 15 03 03 00 02 02 30`): 0 of 40. With no
+    rejecting clients: 0 of 40.
+  - It isn't only concurrent logins. Run one after another, a login after
+    a rejection failed 6 of 120 times, with no pattern across delays of 0
+    to 2 seconds. So a lock in the test that keeps the rejection away from
+    the other tests doesn't help (tried: 11 of 30 failed).
+
+  The client behaves correctly: sending the alert is standard TLS, and the
+  framing matches MS-TDS. Not verified on full SQL Server, which doesn't
+  run on this arm64 host, and Azure SQL Edge is retired. Options, not yet
+  decided:
+  - (a) Move the rejection case to a local TLS server. The trust tests in
+    `tests/tls_trust_native.rs` already cover rejection on every backend;
+    this loses only the PRELOGIN-wrapped rejection against a real server.
+  - (b) Leave it, and treat `custom-cert` failures on vendored-openssl
+    against Azure SQL Edge as known noise.
+  - (c) Stop sending the alert in PRELOGIN mode. Not recommended: it works
+    around one server's bug in the driver, and the cause is unverified on
+    full SQL Server.
 - [x] **#198** — check whether a connection is still usable. A general
   liveness check without I/O isn't possible on a generic
   `AsyncRead + AsyncWrite`. The fork already tracks `poisoned` and

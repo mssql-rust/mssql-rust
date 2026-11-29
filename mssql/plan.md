@@ -58,8 +58,10 @@ first.
     expires (see `docker/certs/README.md`). The older macOS native-tls
     failure against SQL Server has a different cause and stays open in
     issues.md.
-12. [ ] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
-    found 2026-11-29).
+12. [x] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
+    found 2026-11-29). Investigated: an Azure SQL Edge bug, triggered by the
+    TLS alert OpenSSL sends when the test rejects the certificate. The fix
+    (options a–c in issues.md) is still to be chosen.
 
 ### 3.2 — new additive APIs
 
