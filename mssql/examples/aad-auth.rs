@@ -10,7 +10,7 @@
 //!   - SERVER: SQL server URI
 use azure_core::credentials::{Secret, TokenCredential};
 use azure_identity::ClientSecretCredential;
-use mssql::{AuthMethod, Client, Config, Query};
+use mssql::{AuthMethod, Client, Config, EncryptionLevel, Query};
 use std::env;
 use tokio::net::TcpStream;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -34,7 +34,9 @@ async fn main() -> anyhow::Result<()> {
     config.host(server);
     config.port(1433);
     config.authentication(AuthMethod::aad_token(token.token.secret()));
-    config.trust_cert();
+    // Azure SQL presents a publicly trusted certificate, so keep certificate
+    // validation on. Don't call `trust_cert()` here: it turns validation off.
+    config.encryption(EncryptionLevel::Required);
 
     let tcp = TcpStream::connect(config.get_addr()).await?;
     tcp.set_nodelay(true)?;
