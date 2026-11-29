@@ -1,0 +1,116 @@
+# Plan: what to build next, and in which release
+
+This file orders the open work from [`tasks.md`](tasks.md) (upstream pull
+requests) and [`issues.md`](issues.md) (upstream issues) into releases. Those
+two files hold each item's full assessment and evidence. This file holds only
+the order, the release each item belongs to, and why. Last revised
+2026-11-29, after the upstream triage of that date. Check items off here
+**and** in the source file when they land.
+
+Priority rule, as everywhere in this fork: security and data integrity
+first, then correctness, then features. Within a tier, smaller items come
+first.
+
+## 3.x minor releases (non-breaking)
+
+### 3.1 — data integrity and the small correctness fixes
+
+1. [ ] **Server error text out of ERROR logs** (issues.md, found
+   2026-11-29). Make `token.rs:150` and `:204` conform to
+   [`spec/sensitive-data-in-logs`](spec/sensitive-data-in-logs/index.md).
+2. [ ] **#473 — UTF-8 collations decoded as UTF-8.** Today they decode as
+   Windows-1252 mojibake with no error. Live test on SQL Server 2019+.
+3. [ ] **DONE_COUNT mask + #160 `rows_affected` extra entries + #371 trace
+   text.** All three are in the same two files (`token_done.rs`,
+   `result.rs`), so land them as one change. List the change in
+   `rows_affected().len()` under CHANGELOG "Changed".
+4. [ ] **#125 — `i64` widening from `I32`/`I16`/`U8`.**
+5. [ ] **#175 — remove `trust_cert()` from `examples/aad-auth.rs`.**
+6. [ ] **#471 — `trust_cert_ca_only` on native-tls and vendored-openssl,
+   plus an in-memory bundle-only variant.** Brings all three backends into
+   line with
+   [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
+7. [ ] **`flush_stream` hardening** (tasks.md #460/#469 entry):
+   - seed the DONE_ATTN tail from `buf` before truncating it;
+   - return an error when the transport closes before the ack;
+   - put a deadline on the drain.
+
+   Add a server-free mock test of the two-message drain.
+8. [ ] **Windows gssapi-without-winauth** (tasks.md #474 entry):
+   - narrow the over-broad cfg gates that cause 5 `dead_code` warnings;
+   - make `IntegratedSecurity=true` an error, not a silent fallback to SQL
+     auth.
+
+   Add that feature combination to the clippy matrix.
+9. [ ] **#198 — `Client::is_broken()`.**
+10. [ ] *(optional)* Client-side check that a raw `Numeric` has at most 38
+    digits (issues.md #477 note).
+
+### 3.2 — new additive APIs
+
+1. [ ] **#475 — opt-in UTF8_SUPPORT.** Needs #473. Its single FeatureExt
+   writer is the base #472 builds on later.
+2. [ ] **#468 — `Client::simple_batch` / `BatchStream`**, with the changes
+   listed in tasks.md. `BatchItem` is `#[non_exhaustive]` from the start.
+3. [ ] **#479 — raw query-result streaming** (`copy_raw_into`). This is the
+   fix for #476 corruption that requires no breaking change.
+4. [ ] **#463, redesigned — custom rustls verifier / provider / client-cert
+   resolver.** It must meet
+   [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md):
+   mutually exclusive with the `trust_*` setters, and the crate keeps
+   control of TLS versions and ALPN.
+5. [ ] **#458 SPN override — `Config::service_principal_name`.** API only,
+   with no connection-string key.
+
+### 3.3 — Windows authentication
+
+1. [ ] **#465 — SSPI Negotiate over `windows-sys`.** Fix the five FFI
+   defects listed in tasks.md first. It replaces `winauth` 0.0.5. It needs
+   a Windows machine or CI to verify; it can't be verified on this macOS
+   host. CHANGELOG "Changed": a misregistered SPN now fails instead of
+   falling back to NTLM. It is a candidate for 4.0 instead, if that
+   behaviour change is judged breaking.
+
+## 4.0 — the next breaking window
+
+Group these so users take one migration, not several.
+
+1. [ ] **Mark the growing public enums `#[non_exhaustive]`:** `QueryItem`,
+   `ColumnType`, `TypeInfo`. This is required by
+   [`spec/public-enum-evolution`](spec/public-enum-evolution/index.md), and
+   it is what lets the items below, and later ones, land without another
+   major release.
+2. [ ] **Decide: strict UTF-16 decoding by default** (issues.md #476 b).
+   Port upstream #451's opt-in so lossy decoding becomes the explicit
+   choice. Recommendation: yes. Silent U+FFFD substitution conflicts with
+   this fork's no-silent-wrong-answer stance (the RCA spec's RCA-P-2,
+   applied to text).
+3. [ ] **#461, redesigned — `ColumnData::Money` exact variant.**
+4. [ ] **#472 — SQL Server 2025 `json` and `vector`.** It needs #475 in
+   place and a runnable 2025 image (17.0 CU11+). Fix the RCA defects
+   listed in tasks.md.
+
+## Waiting on a condition (re-check each pass)
+
+| Item | Moves to Build when |
+| --- | --- |
+| #456 ring-free rustls feature | someone asks for a build without ring (aws-lc-fips, rustls-openssl, symcrypt) |
+| #458 external-auth trait | #465's internal SSPI loop has landed **and** someone asks for a pluggable provider |
+| #30 prepared statements | someone shows a workload where `sp_executesql` plan reuse falls short |
+| #54 Always Encrypted | a funded design, an external crypto review, and Microsoft test vectors exist |
+| #169 owned `FromSql` | revisit as `Row::take` only if asked again |
+| #175 in-driver AAD token acquisition | a FEDAUTHINFO decoder can be written to the checked-arithmetic spec, and someone asks |
+
+## Environment gaps that block verification
+
+These block live verification, not the code. An item may land with
+inspection-only verification **only** if the entry says so explicitly.
+
+- **SQL Server 2025 on this arm64 host.** It crashed under QEMU before
+  (tasks.md #413). Needed for #472, and for positive Strict + TLS 1.3 tests.
+- **Windows target / Windows host.** Needed for #465. CI's Windows lane
+  covers NTLM-in-SPNEGO only.
+- **Kerberos KDC and a domain-joined SQL Server.** Needed for #458's SPN
+  override and #465's Kerberos path. Nothing available covers this today.
+- **Entra ID (Azure AD) server.** Needed for FedAuth combined with
+  UTF8_SUPPORT (#475), which otherwise gets byte-level tests only.

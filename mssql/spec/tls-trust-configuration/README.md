@@ -1,0 +1,66 @@
+# TLS trust configuration
+
+How the `mssql` crate decides which server certificates to trust, and which
+TLS settings a caller may override. These rules exist because this fork's
+mission is security maintenance. A trust setting that behaves differently
+on different backends, or that something else can silently override, is a
+vulnerability even when each line of code looks correct.
+
+The key words MUST, MUST NOT, SHOULD and MAY follow RFC 2119 and RFC 8174.
+Requirements are cited by ID (for example `TLS-TRUST-3`).
+
+## Requirements
+
+- **TLS-TRUST-1. One trust source per `Config`.** `trust_cert`,
+  `trust_cert_ca`, `trust_cert_ca_only`, any bundle variant, and any
+  caller-supplied verifier are mutually exclusive. Setting a second one
+  MUST panic, as the existing setters do, or return an error. It MUST NOT
+  silently replace or ignore the first. A connection-string
+  `TrustServerCertificate*` key that conflicts with an API setting is a
+  conflict too.
+- **TLS-TRUST-2. Same meaning on every backend.** A trust setting MUST
+  behave the same on rustls, native-tls and vendored-openssl. A backend that
+  cannot provide the behaviour MUST NOT compile the setting (cfg-gate it)
+  and MUST NOT silently fall back to a different behaviour. The docs MUST
+  name which backends support each setting.
+- **TLS-TRUST-3. Additive vs. pinned.** `trust_cert_ca*` adds to the
+  system roots. `trust_cert_ca_only*` trusts only the configured CA(s),
+  with no system roots. An empty or unparsable bundle MUST be an error, not
+  an empty trust set and not a silent "add nothing".
+- **TLS-TRUST-4. The crate controls protocol versions and ALPN.** TLS 1.3
+  MUST be offered only for `EncryptionLevel::Strict` (TDS 8.0). Every other
+  level uses the TDS 7.x PRELOGIN-wrapped handshake, which breaks on 1.3;
+  that was verified live on SQL Server 2022. Strict MUST send exactly the
+  `tds/8.0` ALPN protocol. No caller-supplied configuration may change
+  either.
+- **TLS-TRUST-5. Caller-supplied TLS components.** If the crate accepts
+  caller-supplied rustls components (a certificate verifier, a
+  `CryptoProvider`, a client-certificate resolver), it MUST still build the
+  `ClientConfig` itself, so that TLS-TRUST-4 holds. Accepting a complete
+  caller-built `ClientConfig` violates TLS-TRUST-4, because rustls 0.23
+  doesn't let the crate inspect or narrow its versions.
+- **TLS-TRUST-6. Disabling verification is explicit and loud.**
+  `trust_cert()` (no verification) MUST stay a separate, explicitly named
+  call. Examples and docs MUST NOT use it against a server that has a
+  publicly valid certificate (for example Azure SQL).
+- **TLS-TRUST-7. No downgrade for end-of-life servers.** The crate MUST
+  NOT add TLS 1.0/1.1 support or a hostname-verification bypass to reach
+  end-of-life SQL Server versions. See issues.md #381 and #364.
+  `host_name_in_certificate` is the supported way to verify against a
+  different name.
+- **TLS-TRUST-8. Tests.** Each trust setting MUST have a test on every
+  backend that supports it, showing that a certificate outside the
+  configured trust is rejected. The pinned (`_only`) settings MUST also have
+  a test showing that a certificate trusted only by the system store is
+  rejected.
+
+## Conformance on 2026-11-29
+
+Known gaps, each tracked as work rather than accepted:
+
+- TLS-TRUST-2/3: `trust_cert_ca_only` exists for rustls only. native-tls and
+  vendored-openssl have no pinned mode (issues.md #471, plan.md 3.1).
+- TLS-TRUST-6: `examples/aad-auth.rs` calls `trust_cert()` against Azure
+  SQL (issues.md #175, plan.md 3.1).
+- TLS-TRUST-5: upstream PR #463 takes a whole `ClientConfig` and would
+  violate TLS-TRUST-4/5. Its redesign is in tasks.md.

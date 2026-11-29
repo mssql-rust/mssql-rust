@@ -424,6 +424,10 @@ issues, and its exact `main` commit was green in the full 37-job matrix.
 
 ## Review next
 
+Every item below got a full-diff review on 2026-11-29. Its decision is
+recorded in the "Upstream triage, 2026-11-29" section that follows. The
+entries stay here unchecked as the record of the first pass.
+
 - [ ] **#456 — provider-neutral rustls feature.** Full-diff review still needs
   completion against this fork's Ring-fallback implementation. If built, add
   the feature to the crate/site `llms.json` and `llms.txt`, README, maintainer
@@ -463,3 +467,242 @@ issues, and its exact `main` commit was green in the full 37-job matrix.
   in a separate dependency-only change; do not mix them into the fixes above.
 - [x] The site dependency audit was clean: `npm outdated --json` returned an
   empty object.
+
+---
+
+# Upstream triage, 2026-11-29 (tiberius-rs/tiberius)
+
+All 16 open pull requests on
+[tiberius-rs/tiberius](https://github.com/tiberius-rs/tiberius/pulls), #455 to
+#479, as of 2026-11-29. This includes the seven "Review next" items above and
+five new ones (#472, #473, #474, #475, #479). Every diff was read in full and
+checked against this fork's `main` at `d312449`. Verification: **inspection
+only** unless an entry says otherwise. No live server was run in this pass;
+each entry names the live check it needs. Line references are to `d312449`.
+The ordering and release grouping are in [`plan.md`](plan.md). Issue-side
+findings are in [`issues.md`](issues.md)'s matching section.
+
+## Build now
+
+- [ ] **#473 — decode `*_UTF8` collations as UTF-8.** The fork has the bug.
+  `Collation::encoding()`/`codec()` (`src/tds/collation.rs:49-81`) never test
+  the fUTF8 bit (bit 26, hand-checked against MS-TDS). VARCHAR and
+  `sql_variant` in a UTF-8 collation therefore decode as Windows-1252
+  mojibake. Nothing reports an error. UTF-8 collations have sort id 0, so the
+  CP437/CP850 sort-id paths are unaffected. No new dependencies, no casts. The
+  hunk should apply almost verbatim. Port its tests to `MSSQL_TEST_*`.
+  **Verify live** on SQL Server 2019+ (the 2022 image): the test fails before
+  the fix and passes after, and the CP437/CP850 tests still pass. Semver:
+  bug fix (`Collation::encoding()` returns a different value), CHANGELOG
+  "Fixed".
+- [ ] **`TokenDone::rows()` DONE_COUNT mask** (from #467 and upstream
+  `3e6afc3`; fork-only gap). `token_done.rs:62-64` returns `done_rows` even
+  when DONE_COUNT is clear. Upstream masks it. Port `row_count() ->
+  Option<u64>` and #467's "zero vs. missing count" unit test. This is the
+  first half of issue #160's fix (see `issues.md`). Also rename the
+  misleading `"(N rows left)"` trace text (`token_done.rs:84,89`), which
+  caused issue #371, to a row count printed only when DONE_COUNT is set.
+
+## Build with modifications
+
+- [ ] **#475 — opt-in UTF8_SUPPORT FeatureExt (0x0A).** Land it after #473.
+  The PR includes #473's commit. The wire format matches MS-TDS §2.2.6.4:
+  id 0x0A, length 1, value 0x01. Reimplement rather than port, because the
+  fork's LOGIN7 encoder has moved on. FeatureExt is written only inside the
+  FedAuth branch (`login.rs:473-523`), and `encoded_len_upper_bound`
+  (`login.rs:307-345`) reserves the framing only for FedAuth.
+  Under-reserving would trip the `debug_assert` and break the guarantee that
+  the credential buffer is never reallocated. The PR's unchecked `+=` and
+  `as u16/u32` also violate RCA. Build one "FeatureExt entries plus a single
+  terminator" writer that #472 can reuse. Add the 0x0A arm to
+  `token_feature_ext_ack.rs:28-55`, which rejects unknown ids today.
+  **Verify live** on 2019+: column types, round trips and bulk insert with
+  the option on and off. FedAuth together with UTF8_SUPPORT can be checked
+  only at byte level (no Entra server); say so. Semver: additive `Config`
+  method, off by default, so minor.
+- [ ] **#468 — `Client::simple_batch` → `BatchStream`.** Adopt this as the
+  fork's API for per-statement counts, PRINT/INFO and mid-batch errors. It
+  supersedes #467. It streams without buffering and reports
+  `rows: Option<u64>` only when DONE_COUNT is set. It returns errors in
+  server order and skips DONEPROC to avoid double counting. Fix before
+  landing:
+  - mark `BatchItem` `#[non_exhaustive]`;
+  - carry the DONE status bits: DONE_ERROR, DONE_SRVERROR, DONE_INEXACT and
+    DONE_MORE;
+  - re-export `TokenInfo`. Today it is unnameable, with `pub(crate)` fields
+    at `token_info.rs:5-16`;
+  - replace `QueryItem::Row(_) => unreachable!()` with code that doesn't
+    panic;
+  - reuse `start_simple_query` (`client.rs:305`) instead of duplicating the
+    send.
+
+  **Verify live:** the PR's PRINT/INSERT/SELECT/`1/0`/RAISERROR/UPDATE
+  ordering test, `EXEC proc` inside a batch (DONEPROC vs. DONEINPROC counts),
+  a batch-aborting severity-16+ error, `SET NOCOUNT ON`, a trigger, drop
+  part-way through (Attention plus drain), and connection reuse after each.
+  Semver: additive, so minor.
+- [ ] **#479 (+ issue #478) — raw query-result streaming.** The fork needs
+  this more than upstream does. It decodes NVARCHAR/NTEXT/`sql_variant`
+  lossily with no opt-out (`string.rs:41`, `text.rs:54`). A `FOR JSON`/`FOR
+  XML` document split mid-surrogate-pair across rows (#476) is therefore
+  silently corrupted, not rejected. The PR's design is sound: a query-local
+  flag in `TokenStream` reads ROW/NBCROW raw before string decoding. Port
+  issues:
+  - plain `+=` and `as` casts (RCA);
+  - `read_bytes_into` takes 3 arguments here, not 4;
+  - it must also be wired into `call_procedure` (`client.rs:447`);
+  - `OwnedQueryStream` builds a new `TokenStream` per read (`query.rs:124`),
+    so the flag lives there;
+  - its docs point at a `cancel_query` the fork doesn't have;
+  - its ALTROW guard is dead code here;
+  - no collation is exposed for CHAR/VARCHAR bytes;
+  - `into_stream` returns a byte count. Name it `copy_raw_into` or similar;
+  - the #476 regression must assert U+FFFD corruption on the normal path,
+    not an error.
+
+  It still buffers one whole value: up to 2 GiB of PLP, or 4 GiB of NTEXT,
+  because the NTEXT `byte_len` is uncapped, the same as the normal path at
+  `text.rs:38`. Streaming PLP chunks straight to the writer is a follow-up.
+  **Verify live:** the #476 JSON/XML reproductions, byte-exact; NULL and
+  second-result-set rejection, then connection reuse; command timeout with a
+  slow writer. Semver: additive, so minor.
+- [ ] **#463 — caller-supplied rustls `ClientConfig`.** Don't take the API
+  as written. Two blocking defects:
+  - **TLS versions.** A caller's `ClientConfig::builder()` enables TLS 1.3,
+    which breaks the TDS 7.x PRELOGIN-wrapped handshake. That was verified
+    live; see `rustls_tls_stream.rs:313-325`. rustls 0.23 keeps `versions`
+    private, so the fork can neither narrow nor detect it.
+  - **Silent trust override.** It silently ignores `trust_cert*`,
+    `client_certificate*` and connection-string `TrustServerCertificate`,
+    even though every other trust setter panics on conflict
+    (`config.rs:248-343`).
+
+  Instead, the fork keeps building `ClientConfig` and accepts an
+  `Arc<dyn ServerCertVerifier>`, an optional `Arc<CryptoProvider>` and an
+  optional `Arc<dyn ResolvesClientCert>`. These are mutually exclusive with
+  the `trust_*`/`client_certificate*` setters, with the same panic. See
+  [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
+  **Verify:** in-memory duplex handshakes (Required negotiates 1.2; Strict
+  negotiates 1.3 with `tds/8.0`), a conflict-panic test, and a live
+  custom-verifier run. Semver: minor, but it exposes rustls 0.23 types
+  publicly, so a rustls major bump becomes a mssql major bump. Document
+  that.
+- [ ] **#465 — Windows SSPI Negotiate, replacing `winauth` with
+  `windows-sys`.** The design is right. It matches ODBC/ADO.NET and removes
+  `winauth` 0.0.5, along with `winapi`, `rand 0.7` and `md5`. It would also
+  remove the fork's two `None => unreachable!()` arms on server input
+  (`connection.rs:614,769`). FFI defects to fix:
+  - **use-after-free:** `FreeContextBuffer` runs before
+    `CompleteAuthToken`, which still points at the freed buffer;
+  - the input token `&[u8]` is cast to `*mut`;
+  - identity strings have no NUL terminator, and an absent domain is passed
+    as an empty `Vec`'s dangling pointer;
+  - no round cap (take #458's 16);
+  - the negotiated package is never logged or checked, so NTLM fallback is
+    silent.
+
+  Behaviour change: where an SPN is misregistered, logins that used to fall
+  back to NTLM now fail. That needs a prominent CHANGELOG "Changed" entry.
+  **Not verifiable here:** this host has no Windows target or Kerberos.
+  Windows CI (`test.yml:247`, a workgroup NTLM-in-SPNEGO runner) covers the
+  NTLM and empty-answer path; add a named-account and a wrong-password test
+  there. Kerberos needs a domain. Check `windows-sys` 0.61 against MSRV 1.98.
+- [ ] **#458 (SPN override only) — `Config::service_principal_name`.**
+  Separate it from the external-auth trait, which is deferred below. Offer it
+  as an API only, **never as a connection-string key**: whoever controls the
+  SPN chooses which service's Kerberos ticket goes to the connected host.
+  Reject empty values and values containing NUL, and log the value at DEBUG.
+  `Context::spn` is cfg-gated (`context.rs:125-131`) and must be ungated.
+  Not live-verifiable here (no KDC).
+- [ ] **#461 — exact MONEY/SMALLMONEY, redesigned.** Don't port the
+  `exact-money` Cargo feature. Features unify, so any crate in the graph
+  enabling it makes `row.get::<f64>()` fail at runtime on money columns in
+  every other crate. Since 3.0.0 `ColumnData` is `#[non_exhaustive]`, so add
+  a `Money` variant holding the exact scaled `i64`:
+  - `f64: FromSql` keeps today's arithmetic;
+  - `Numeric`/`Decimal`/`BigDecimal` accept it exactly;
+  - it needs bulk/TVP/RPC encode arms.
+
+  The PR's placeholder coverage is complete for the fork's four sites
+  (`token_col_metadata.rs:165,168,186,216`) and its `(high << 32) | low` is
+  exact. It misses `sql_variant` money (`sql_variant.rs:114`). It bundles an
+  unrelated nullable-SMALLMONEY → `Money4` `ColumnType` change. Its `as`
+  casts fail `deny(clippy::as_conversions)`. The new variant changes what
+  `get_column_data`/serde return for money columns, so it goes in **4.0**.
+  **Verify live:** both types at their extremes, 900719925474099.0001/.0002,
+  NBCROW nulls, `sql_variant`, bulk/TVP write-back.
+
+## Defer
+
+- [ ] **#472 — SQL Server 2025 `json` and `vector`.** No new dependencies,
+  no unsafe, and server-driven sizes are bounded by the fork's PLP cap.
+  Defects:
+  - `encoded_len() as u16` is written before the dimension check, so it
+    truncates, then errors after a partial write;
+  - the PLP chunk length `bytes.len() as u32` silently truncates above 4 GiB;
+  - `dims as u16` and an unchecked `HEADER + len * 4` (RCA);
+  - `Vector::new` accepts NaN/inf, which `Display` then emits as non-JSON;
+  - JSON decode sniffs "second byte is 0" for UTF-16, which MS-TDS doesn't
+    document. Probably the server sends UTF-16 only because UTF8_SUPPORT
+    wasn't requested, so build #475 first.
+
+  Also needs `for_negotiated` in `call_procedure` (`client.rs:416`).
+  **Breaking here:** `ColumnType` (`row.rs:36`) and `TypeInfo`
+  (`type_info.rs:28`) are exhaustive public enums. **Move to Build** in the
+  4.0 window, after #475, once a SQL Server 2025 (17.0 CU11+) image runs on
+  this host or in CI. #413's entry records the ARM/QEMU crash that may block
+  this.
+- [ ] **#456 (+ issue #457) — provider-neutral rustls.** Mostly moot here.
+  The fork never pulled in AWS-LC: `Cargo.toml:171-175` uses
+  `default-features = false` with ring, and `cargo tree -e normal` shows no
+  aws-lc. A process-installed provider is already honoured
+  (`rustls_tls_stream.rs:309-311`). What remains is a feature that also
+  drops ring, for aws-lc-fips, rustls-openssl or symcrypt users. Porting it
+  means renaming 78 `feature = "rustls"` gates across 11 files, including
+  the backend-priority gates (`tls_stream.rs:16-20,44-47`). **Move to Build**
+  when someone asks for a ring-free build.
+- [ ] **#458 (external-auth trait).** `ExternalAuth`/`AuthFuture` would be
+  a lasting public trait commitment. As written it sends follow-up tokens as
+  0x10, not 0x11 (contrary to this fork's #351 fix). It filters empty tokens,
+  which hangs NTLM-in-SPNEGO; #465 found that live. It trusts a
+  caller-reported `is_complete()` and was tested only against a scripted
+  server. **Move to Build** after #465's internal SSPI loop lands and someone
+  asks for a pluggable provider. Then it becomes a thin adapter over that
+  loop.
+- [ ] **#467 — `QueryItem::RowsAffected`.** Superseded by #468, and
+  reject-worthy as written:
+  - it adds a variant to the exhaustive `QueryItem` (`query.rs:489`), which
+    is a major-version break;
+  - `forward_to_metadata` buffers every pre-rowset count in an unbounded
+    `VecDeque<u64>` (a `WHILE…INSERT` loop without NOCOUNT grows memory
+    without limit before `query()` returns);
+  - it probably double counts DONEPROC.
+
+  Keep only its DONE_COUNT mask (Build now, above). Mark `QueryItem`
+  `#[non_exhaustive]` in 4.0 so a variant can be added later.
+
+## Already superseded here
+
+- **#474** — GSSAPI arm not gated on unix. The fork's `cfg_if!` block
+  (`config.rs:948-970`) is gated on unix throughout. Verified by
+  `cargo check --target x86_64-pc-windows-msvc --no-default-features` with
+  `tds73,integrated-auth-gssapi` and with `…,winauth`. Follow-up from that
+  check: on Windows with gssapi and without winauth, 5 `dead_code` warnings
+  come from over-broad gates (`connection.rs:21,271,1395`, `token.rs:83`),
+  and `IntegratedSecurity=true` silently falls back to SQL auth with empty
+  credentials (`config.rs:973`). It should return an error. Tracked in
+  [`plan.md`](plan.md).
+- **#460 / #469 (+ issue #459)** — re-checked. #460's 2026-11-22 update is
+  only a comment; its head is still `f177f879`. The fork has no
+  `cancel_query`, and `flush_stream` (`connection.rs:461-513`) loops until a
+  DONE_ATTN tail. Hardening found while tracing, tracked in `plan.md`:
+  - `self.buf.truncate(0)` (`:465`) runs before the tail is seeded, so an
+    ack that ends the in-flight message in a short final packet could be
+    missed and hang. #469's `keep_tail` shows the fix;
+  - a transport closed before the ack returns `Ok(())` (`:508`);
+  - the drain has no deadline.
+- **#470** — ported in `aa2c1a8`; still open upstream.
+- **#464** — the fork already requires `sspi = "0.23.1"`.
+- **#455** — upstream's own dev→main release pipeline. This fork already
+  publishes through OIDC trusted publishing (`publish.yml`). No
+  CI hunk was worth taking.

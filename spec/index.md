@@ -13,6 +13,9 @@ topic between them; link to wherever it actually lives.
 | AI release authorization | The `mssql` crate's release process | [`../mssql/spec/ai-release-authorization/index.md`](../mssql/spec/ai-release-authorization/index.md) |
 | Monorepo → GitHub Pages export | `mssql-rust.github.io/` publishing | [`monorepo-github-pages/index.md`](monorepo-github-pages/index.md) |
 | Rust checked arithmetic | All production Rust in `mssql/` (the `mssql` crate and its workspace) | [`rust-checked-arithmetic/index.md`](rust-checked-arithmetic/index.md) |
+| TLS trust configuration | The `mssql` crate's TLS backends and trust settings | [`../mssql/spec/tls-trust-configuration/index.md`](../mssql/spec/tls-trust-configuration/index.md) |
+| Sensitive data in logs | Every `tracing` event the `mssql` crate emits | [`../mssql/spec/sensitive-data-in-logs/index.md`](../mssql/spec/sensitive-data-in-logs/index.md) |
+| Public enum evolution | The `mssql` crate's public enums and semver | [`../mssql/spec/public-enum-evolution/index.md`](../mssql/spec/public-enum-evolution/index.md) |
 | Node current version | `mssql-rust.github.io/` toolchain | [`node-current-version/index.md`](node-current-version/index.md) |
 
 ## Why a topic lives where it does

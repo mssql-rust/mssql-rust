@@ -62,7 +62,12 @@ source:
 - **[`issues.md`](mssql/issues.md)** — triage of upstream Tiberius **issues**,
   same discipline, security-first.
 
-Both are living documents: check an item off `[x]` with a one-line "Done:
+A third file, **[`plan.md`](mssql/plan.md)**, orders the open items from
+both into releases (3.x minor, 4.0 breaking window, waiting on a condition).
+Read it to pick the next item. Read `tasks.md`/`issues.md` for each item's
+evidence.
+
+All three are living documents: check an item off `[x]` with a one-line "Done:
 `<commit>`" note when it lands; don't delete finished entries (they're the
 record of what was actually verified, and how). See
 [`agents/pr-triage.md`](agents/pr-triage.md) for the full discipline before

@@ -422,3 +422,152 @@ and Windows (SChannel); no macOS CI job uses native-tls. Not yet root-caused.
 It may be Security.framework and TLS-inside-PRELOGIN framing, or the
 platform's TLS policy. Worth a macOS native-tls CI lane, or a documented
 "use rustls on macOS" note, if users report it.
+
+---
+
+# Upstream issue triage, 2026-11-29 (tiberius-rs/tiberius)
+
+Upstream moved to [tiberius-rs/tiberius](https://github.com/tiberius-rs/tiberius/issues).
+This pass covers the 61 issues open there on 2026-11-29: the issues filed
+since the August pass (#457, #459, #462, #471, #476, #477, #478) and the old
+ones that pass never recorded (#28, #30, #42, #53, #54, #70, #125, #160,
+#169, #175, #198, #454). Every thread was read in full and checked against
+`main` at `d312449`. Verification: **inspection only** except where noted.
+PR-side decisions are in [`tasks.md`](tasks.md)'s matching section, and the
+build order is in [`plan.md`](plan.md).
+
+## 🔒 Security / data integrity — not yet fixed
+
+- [ ] **#476** — `FOR JSON` / `FOR XML` output that SQL Server splits across
+  rows in the middle of a UTF-16 surrogate pair. Upstream reports an error.
+  **This fork corrupts the data silently instead.** It ported upstream #426's
+  lossy decoding without #451's opt-in, so NVARCHAR, NTEXT and `sql_variant`
+  always decode with `from_utf16_lossy` (`string.rs:41`, `text.rs:54`,
+  `sql_variant.rs:164`). The two halves become two U+FFFD characters with no
+  error. Fix in two parts:
+  - **(a)** the raw-streaming API from PR #479 (Build with modifications in
+    `tasks.md`);
+  - **(b)** a decision on whether to make strict UTF-16 decoding the default
+    again, with lossy as an opt-in. That is a behaviour change, so 4.0. See
+    `plan.md`.
+
+  Interim: document the workaround `SELECT (SELECT … FOR JSON PATH) AS j`,
+  which returns a single `nvarchar(max)` cell. It is not verified live. The
+  issue's reproduction runs on any SQL Server version. Live-verify before
+  claiming either fix.
+- [ ] **Server error text logged at ERROR** (found during this pass; no
+  upstream issue). `token.rs:150` logs every server ERROR message at
+  `Level::ERROR`, and INFO/PRINT text at DEBUG (`token.rs:204`). Server
+  messages often contain data values, such as a duplicate key value or the
+  literal that failed to convert. That is the same leak class as the TRACE
+  row values removed in `35061c0`. See
+  [`spec/sensitive-data-in-logs`](spec/sensitive-data-in-logs/index.md).
+
+## Build now
+
+- [ ] **#160** — `rows_affected()` has an extra entry when a trigger runs (or
+  for any statement with no count, such as DECLARE, SET, IF, PRINT, or a
+  `NOCOUNT` section). Still reproducible here, by inspection.
+  `ExecuteResult::new` (`result.rs:53-61`) pushes every DONE, DONEINPROC and
+  non-final DONEPROC whether or not DONE_COUNT is set, and the fork's
+  `rows()` doesn't mask on DONE_COUNT either (`token_done.rs:62-64`). Fix:
+  mask (see `tasks.md`'s DONE_COUNT item), then skip tokens without a count.
+  This changes `rows_affected().len()` for mixed batches, so list it under
+  CHANGELOG "Changed". `total()` doesn't change. A trigger that modifies rows
+  without NOCOUNT sends a real count, which can't be told apart from the
+  statement's own; document that. **Verify live:** the #160 reproduction
+  before and after, a NOCOUNT trigger, a trigger that modifies rows, and the
+  exact `rows_affected()` assertions in `tests/bulk.rs`.
+- [ ] **#125** (follow-up only) — `row.get::<i64>()` on `COUNT(*)` (an
+  `int`) errors. The `i64` impl (`from_sql.rs:81-86`) has no
+  `I32`/`I16`/`U8` widening arm, although `i32` has one for `I16`. Add
+  lossless widening to `i64`. The GCP report itself has no reproduction
+  and is not actionable. Semver: minor (an error becomes a value).
+- [ ] **#175** (docs fix only) — Azure SQL with a bearer token works today
+  (`AuthMethod::AADToken`, `examples/aad-auth.rs`). But that example calls
+  `config.trust_cert()` (`examples/aad-auth.rs:37`) against Azure SQL, which
+  turns off certificate validation for no reason and teaches users to do the
+  same. Remove the call. Acquiring tokens inside the driver
+  (MSAL/FEDAUTHINFO, `Authentication=ActiveDirectory*`) stays deferred; the
+  FEDAUTHINFO decoder was deliberately skipped (see `tasks.md`).
+
+## Build with modifications
+
+- [ ] **#471** — trust only the configured CA(s), without the system roots.
+  **Covered for rustls only.** `trust_cert_ca_only` (`config.rs:287`) is
+  `#[cfg(feature = "rustls")]`, and the native-tls and vendored-openssl
+  backends have no `CaCertificateOnly` arm
+  (`native_tls_stream.rs:54-116`, `opentls_tls_stream.rs:51-113`). On
+  those backends `trust_cert_ca` can only add to the system roots, which is
+  exactly what the issue describes. This is feasible on both:
+  - native-tls 0.2.18 has `disable_built_in_roots`, and async-native-tls 0.6
+    converts from `native_tls::TlsConnectorBuilder`. This needs a direct
+    `native-tls` dependency;
+  - opentls 0.2.1 has `disable_built_in_roots` on its sync builder, plus a
+    `From` conversion.
+
+  Extend it to all backends. Add an in-memory bundle-only variant. Remove
+  "rustls only" from the docs. Additive. **Verify locally:**
+  Security.framework and OpenSSL each reject a system-trusted cert and accept
+  the pinned CA. Check schannel in Windows CI. Required by
+  [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
+- [ ] **#198** — check whether a connection is still usable. A general
+  liveness check without I/O isn't possible on a generic
+  `AsyncRead + AsyncWrite`. The fork already tracks `poisoned` and
+  `command_desync` (`connection.rs:66-80,236-255`). Expose them as
+  `Client::is_broken()` for bb8/deadpool `has_broken`. Additive. Covered by
+  the existing `tests/poisoned.rs` scenarios.
+
+## Defer
+
+- [ ] **#478** — raw query-result streaming. Tracked as PR #479 in
+  `tasks.md`.
+- [ ] **#30** — prepared statements (`sp_prepare`/`sp_execute`). No
+  scaffolding exists. Rust has no async `Drop`, so `sp_unprepare` can't run
+  on drop in a runtime-independent crate. The server's plan cache already
+  covers most of the benefit for `sp_executesql`. **Move to Build** when
+  someone shows a workload where `sp_executesql` plan reuse falls short.
+- [ ] **#54** — Always Encrypted (column encryption). A large subsystem:
+  CEK/CMK metadata, AEAD_AES_256_CBC_HMAC_SHA256 and key-store providers. It
+  is also security-critical cryptography that has to be right first time.
+  **Move to Build** only with a funded design, an external crypto review, and
+  test vectors from Microsoft.Data.SqlClient.
+- [ ] **#169** — `FromSql` for owned `String`/`Vec<u8>`. Upstream rejected
+  this on purpose because it would clone silently. The current answers are
+  `.get::<&str,_>().map(str::to_owned)` or `into_iter()` with
+  `from_sql_owned`. If revisited, a by-value `Row::take`/`try_take` is better
+  than a cloning impl.
+
+## Not actionable / already resolved
+
+**Already resolved here:** #477 (`DECIMAL(38,38)` precision 39, error 8017)
+was fixed by `1d941cf`. `numeric.rs:74-88` gives the precision as integer
+digits plus scale, with a minimum of 1. Unit tests cover (0,38) and
+±(10^38−1, 38). Live tests cover `Numeric` (`tests/query.rs:2041`) and
+`BigDecimal` (`:2168-2177`). A 39-digit raw `Numeric` is still sent and
+rejected by the server; only `BigDecimal` is checked on the client. That
+optional check is in `plan.md`. #459 is superseded: the fork has no
+`cancel_query` (see `tasks.md`). #457 is moot because the fork never built
+AWS-LC (see `tasks.md` #456). #462 doesn't apply: there is no chrono
+backend, and the jiff decode (`jiff.rs:119-151`) and time decode
+(`time.rs:97-120`) treat the wire value as UTC and apply the offset once.
+Both are pinned by tests. #28 is covered by `begin_transaction` /
+`commit_transaction` / `rollback_transaction` / `rollback_to_savepoint`
+(`client.rs:917-960`). There is deliberately no RAII rollback guard, for the
+same no-async-`Drop` reason. #371 is not a driver bug: the reporter bound N
+values to `IN (@P1)`. The misleading "rows left" trace text is fixed with
+the DONE_COUNT item in `tasks.md`.
+
+**Out of scope:** #42 (replace `bytes` with `Vec`) would be a rewrite with no
+user-facing gain, against this fork's small-commits policy. #53 (named
+pipes / LPC): `Client` already accepts any `AsyncRead + AsyncWrite`, and
+tokio's named pipes satisfy that; documenting it is optional. #70 (diesel)
+is an ORM question; this crate is not an ORM.
+
+**Governance:** #454 is about upstream crates.io publishing. It needs no
+action here.
+
+**Unchanged since the August pass:** #404, #402, #381, #367, #365, #364,
+#354, #343, #336, #322, #317, #299, #294, #289, #283, #279, #278, #257,
+#244, #236, #224, #221, #219, #79 — all were resolved or rejected above.
+They are still open upstream only because upstream hasn't closed them.
