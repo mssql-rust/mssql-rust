@@ -484,18 +484,22 @@ build order is in [`plan.md`](plan.md).
   statement's own; document that. **Verify live:** the #160 reproduction
   before and after, a NOCOUNT trigger, a trigger that modifies rows, and the
   exact `rows_affected()` assertions in `tests/bulk.rs`.
-- [ ] **#125** (follow-up only) — `row.get::<i64>()` on `COUNT(*)` (an
+- [x] **#125** (follow-up only) — `row.get::<i64>()` on `COUNT(*)` (an
   `int`) errors. The `i64` impl (`from_sql.rs:81-86`) has no
   `I32`/`I16`/`U8` widening arm, although `i32` has one for `I16`. Add
   lossless widening to `i64`. The GCP report itself has no reproduction
-  and is not actionable. Semver: minor (an error becomes a value).
-- [ ] **#175** (docs fix only) — Azure SQL with a bearer token works today
+  and is not actionable. Semver: minor (an error becomes a value). Done:
+  `430e3ed`. Verified live: `COUNT(*)` and the boundary values fail before
+  the fix.
+- [x] **#175** (docs fix only) — Azure SQL with a bearer token works today
   (`AuthMethod::AADToken`, `examples/aad-auth.rs`). But that example calls
   `config.trust_cert()` (`examples/aad-auth.rs:37`) against Azure SQL, which
   turns off certificate validation for no reason and teaches users to do the
   same. Remove the call. Acquiring tokens inside the driver
   (MSAL/FEDAUTHINFO, `Authentication=ActiveDirectory*`) stays deferred; the
-  FEDAUTHINFO decoder was deliberately skipped (see `tasks.md`).
+  FEDAUTHINFO decoder was deliberately skipped (see `tasks.md`). Done:
+  `424f2ce`. Compile-checked only: no Azure SQL server is reachable from
+  here.
 
 ## Build with modifications
 

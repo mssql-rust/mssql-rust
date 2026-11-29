@@ -60,7 +60,7 @@ Known gaps, each tracked as work rather than accepted:
 
 - TLS-TRUST-2/3: `trust_cert_ca_only` exists for rustls only. native-tls and
   vendored-openssl have no pinned mode (issues.md #471, plan.md 3.1).
-- TLS-TRUST-6: `examples/aad-auth.rs` calls `trust_cert()` against Azure
-  SQL (issues.md #175, plan.md 3.1).
+- TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
+  against Azure SQL until `424f2ce` (issues.md #175).
 - TLS-TRUST-5: upstream PR #463 takes a whole `ClientConfig` and would
   violate TLS-TRUST-4/5. Its redesign is in tasks.md.

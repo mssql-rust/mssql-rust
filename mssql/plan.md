@@ -25,8 +25,9 @@ first.
    text.** Done: see commit "Count only DONE tokens that carry a row count". All three are in the same two files (`token_done.rs`,
    `result.rs`), so land them as one change. List the change in
    `rows_affected().len()` under CHANGELOG "Changed".
-4. [ ] **#125 — `i64` widening from `I32`/`I16`/`U8`.**
-5. [ ] **#175 — remove `trust_cert()` from `examples/aad-auth.rs`.**
+4. [x] **#125 — `i64` widening from `I32`/`I16`/`U8`.** Done: `430e3ed`.
+5. [x] **#175 — remove `trust_cert()` from `examples/aad-auth.rs`.** Done:
+   `424f2ce`.
 6. [ ] **#471 — `trust_cert_ca_only` on native-tls and vendored-openssl,
    plus an in-memory bundle-only variant.** Brings all three backends into
    line with

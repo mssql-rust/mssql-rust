@@ -31,6 +31,13 @@ forward.
 
 ### Fixed
 
+- `examples/aad-auth.rs` no longer calls `trust_cert()`, which turned off
+  certificate validation against Azure SQL for no reason. It now sets
+  `EncryptionLevel::Required` explicitly and validates the certificate.
+- `row.get::<i64>()` now reads `tinyint`, `smallint` and `int` columns,
+  widening them losslessly. Reading `COUNT(*)`, which is an `int`, as
+  `i64` used to fail with a conversion error (upstream Tiberius issue #125).
+  Narrowing conversions still fail.
 - Text in a `*_UTF8` collation (SQL Server 2019 and later) is now decoded
   as UTF-8. It was decoded with the collation's legacy code page, so
   non-ASCII text came back garbled with no error. This showed up in
