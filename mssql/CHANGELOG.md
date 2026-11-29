@@ -46,6 +46,17 @@ forward.
 
 ### Fixed
 
+- Cleaning up after an abandoned query is more robust. This happens on the
+  next request, which sends Attention and drains the rest of the old
+  response.
+  - It no longer waits forever when the server's acknowledgement ends the
+    abandoned response and arrives split, with most of the final DONE token
+    already read. The bytes already read now count toward the
+    acknowledgement (upstream Tiberius #469's approach).
+  - A connection that closes before the acknowledgement is now an
+    `UnexpectedEof` error instead of a silent success.
+  - The drain is bounded by `Config::command_timeout`. When it expires the
+    connection is marked unusable, as after any timed-out command.
 - `examples/aad-auth.rs` no longer calls `trust_cert()`, which turned off
   certificate validation against Azure SQL for no reason. It now sets
   `EncryptionLevel::Required` explicitly and validates the certificate.

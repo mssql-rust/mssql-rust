@@ -706,6 +706,9 @@ findings are in [`issues.md`](issues.md)'s matching section.
     missed and hang. #469's `keep_tail` shows the fix;
   - a transport closed before the ack returns `Ok(())` (`:508`);
   - the drain has no deadline.
+
+  All three done: see commit "Harden the post-cancel drain". Server-free
+  tests use a scripted transport, and each fails on the old code.
 - **#470** — ported in `aa2c1a8`; still open upstream.
 - **#464** — the fork already requires `sspi = "0.23.1"`.
 - **#455** — upstream's own dev→main release pipeline. This fork already

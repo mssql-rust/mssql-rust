@@ -33,7 +33,8 @@ first.
    on every TLS backend". Brings all three backends into
    line with
    [`spec/tls-trust-configuration`](spec/tls-trust-configuration/index.md).
-7. [ ] **`flush_stream` hardening** (tasks.md #460/#469 entry):
+7. [x] **`flush_stream` hardening** (tasks.md #460/#469 entry). Done: see
+   commit "Harden the post-cancel drain":
    - seed the DONE_ATTN tail from `buf` before truncating it;
    - return an error when the transport closes before the ack;
    - put a deadline on the drain.

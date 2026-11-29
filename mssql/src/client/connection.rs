@@ -462,55 +462,89 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // A half-written previous request can't be resynchronized (not even
         // with Attention), so fail fast.
         self.ensure_not_poisoned()?;
-        self.buf.truncate(0);
 
         if self.flushed {
+            self.buf.truncate(0);
             return Ok(());
         }
 
+        // The abandoned reader may already hold the start of the in-flight
+        // message's closing DONE token in `buf`. If that DONE is the
+        // Attention acknowledgement and the final packet carries only its
+        // last few bytes, the tail must start from these buffered bytes or
+        // the acknowledgement is missed and the drain waits forever
+        // (upstream Tiberius #469's `keep_tail`).
+        let mut seed = Vec::with_capacity(DONE_TOKEN_MAX_LEN);
+        keep_done_tail(&mut seed, &self.buf);
+        self.buf.truncate(0);
+
         self.send_attention().await?;
 
-        // Drain full response messages - deliberately packet-blind
-        // (ignoring payload content while a message is in progress), since
-        // our own abandoned read may have left the very first one
-        // misaligned for token-level parsing - until one ends in the DONE
-        // token that acknowledges our Attention. If the original request
-        // had already fully completed before the server received it, that
-        // unrelated response drains first (its own DONE token won't carry
-        // the Attention bit) and the acknowledgement is a distinct, later
-        // message; MS-TDS guarantees exactly one such message per
-        // Attention sent, so this always terminates.
-        loop {
-            let mut done_tail: Vec<u8> = Vec::with_capacity(DONE_TOKEN_MAX_LEN);
-            let mut saw_packet = false;
+        // A server that never answers would otherwise hold this call, and
+        // the caller's next request, forever. Bound the drain by the command
+        // timeout; when it fires the rest of the response is still unread,
+        // so the connection is marked unusable, as a timed-out command is.
+        let timeout = self.context.command_timeout();
+        let desync = self.command_desync_flag();
+        let drain = std::pin::pin!(self.drain_until_attention_ack(seed));
+        let Some(timeout) = timeout else {
+            return drain.await;
+        };
+        match futures_util::future::select(drain, futures_timer::Delay::new(timeout)).await {
+            futures_util::future::Either::Left((res, _)) => res,
+            futures_util::future::Either::Right(((), _)) => {
+                desync.store(true, Ordering::Release);
+                Err(crate::Error::Io {
+                    kind: io::ErrorKind::TimedOut,
+                    message: format!(
+                        "the server did not acknowledge the cancel (Attention) of an \
+                         unfinished request within {timeout:?}; the connection can no longer \
+                         be used. Change the bound with `Config::command_timeout`."
+                    ),
+                })
+            }
+        }
+    }
 
-            while let Some(packet) = self.try_next().await? {
-                saw_packet = true;
+    /// Drains whole response messages until one ends in the DONE token that
+    /// acknowledges our Attention. Deliberately packet-blind (payload is not
+    /// parsed while a message is in progress), since our own abandoned read
+    /// may have left the very first message misaligned for token parsing.
+    /// If the original request had already completed before the server got
+    /// the Attention, that unrelated response drains first (its DONE doesn't
+    /// carry the Attention bit) and the acknowledgement is a distinct, later
+    /// message. MS-TDS guarantees exactly one acknowledgement per Attention.
+    async fn drain_until_attention_ack(&mut self, seed: Vec<u8>) -> crate::Result<()> {
+        // Only the in-flight message can have buffered bytes; every later
+        // message starts empty.
+        let mut done_tail = seed;
+        loop {
+            loop {
+                let Some(packet) = self.try_next().await? else {
+                    return Err(crate::Error::Io {
+                        kind: io::ErrorKind::UnexpectedEof,
+                        message: "the connection closed before the server acknowledged the \
+                                  cancel (Attention) of an unfinished request"
+                            .into(),
+                    });
+                };
 
                 event!(
                     Level::WARN,
                     "Flushing unhandled packet from the wire. Please consume your streams!",
                 );
 
-                let is_last = packet.is_last();
-
-                done_tail.extend_from_slice(&packet.payload);
-                if done_tail.len() > DONE_TOKEN_MAX_LEN {
-                    let excess = done_tail.len() - DONE_TOKEN_MAX_LEN;
-                    done_tail.drain(..excess);
-                }
-
-                if is_last {
+                keep_done_tail(&mut done_tail, &packet.payload);
+                if packet.is_last() {
                     break;
                 }
             }
 
-            if !saw_packet || ends_in_attention_ack(&done_tail, self.context.version()) {
-                break;
+            if ends_in_attention_ack(&done_tail, self.context.version()) {
+                return Ok(());
             }
+            done_tail.clear();
         }
-
-        Ok(())
     }
 
     /// True if the underlying stream has no more data and is consumed
@@ -928,6 +962,15 @@ const DONE_TOKEN_MAX_LEN: usize = 1 + 2 + 2 + 8;
 /// client-sent Attention signal, rather than a normal completion.
 const DONE_STATUS_ATTENTION: u16 = 1 << 5;
 
+/// Appends `bytes` to `tail`, keeping only the last [`DONE_TOKEN_MAX_LEN`]
+/// bytes: all [`ends_in_attention_ack`] needs, however long the message.
+fn keep_done_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
+    tail.extend_from_slice(bytes);
+    if let Some(excess) = tail.len().checked_sub(DONE_TOKEN_MAX_LEN) {
+        tail.drain(..excess);
+    }
+}
+
 /// True if `tail` - the last bytes of a fully-drained response message,
 /// however much of it was actually captured (see [`DONE_TOKEN_MAX_LEN`]) -
 /// ends in a `DONE`-family token with the `DONE_ATTN` bit set. Every TDS
@@ -1193,6 +1236,163 @@ mod timeout_tests {
         connection.context_mut().set_packet_size(512);
         assert_eq!(connection.context().packet_size(), 512);
         connection.debug_buffer();
+    }
+
+    /// A transport for `flush_stream` tests: writes (the Attention packet)
+    /// are discarded, reads serve `script`, then either EOF or, with
+    /// `then_pending`, a server that never answers.
+    struct ScriptedIo {
+        script: futures_util::io::Cursor<Vec<u8>>,
+        then_pending: bool,
+    }
+
+    impl futures_util::io::AsyncRead for ScriptedIo {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut task::Context<'_>,
+            buf: &mut [u8],
+        ) -> Poll<io::Result<usize>> {
+            let this = &mut *self;
+            match Pin::new(&mut this.script).poll_read(cx, buf) {
+                Poll::Ready(Ok(0)) if this.then_pending => Poll::Pending,
+                other => other,
+            }
+        }
+    }
+
+    impl futures_util::io::AsyncWrite for ScriptedIo {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut task::Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn packet(last: bool, payload: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(HEADER_BYTES + payload.len()).unwrap();
+        let status = if last {
+            PacketStatus::EndOfMessage
+        } else {
+            PacketStatus::NormalMessage
+        };
+        let mut wire = vec![PacketType::TabularResult as u8, status as u8];
+        wire.extend_from_slice(&length.to_be_bytes());
+        wire.extend_from_slice(&[0, 0, 1, 0]);
+        wire.extend_from_slice(payload);
+        wire
+    }
+
+    fn done(status: u16) -> Vec<u8> {
+        let mut token = vec![TokenType::Done as u8];
+        token.extend_from_slice(&status.to_le_bytes());
+        token.extend_from_slice(&0u16.to_le_bytes());
+        token.extend_from_slice(&0u64.to_le_bytes());
+        token
+    }
+
+    /// A connection whose previous response is unfinished (`flushed` false),
+    /// with `buffered` already pulled from the wire by the abandoned reader.
+    fn unfinished(buffered: &[u8], wire: Vec<u8>, then_pending: bool) -> Connection<ScriptedIo> {
+        Connection {
+            transport: Framed::new(
+                MaybeTlsStream::Raw(ScriptedIo {
+                    script: futures_util::io::Cursor::new(wire),
+                    then_pending,
+                }),
+                PacketCodec,
+            ),
+            flushed: false,
+            context: Context::new(),
+            buf: BytesMut::from(buffered),
+            poisoned: false,
+            command_desync: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[tokio::test]
+    async fn flush_drains_until_a_separate_attention_ack_message() {
+        // Upstream #459: the in-flight response ends with DONE_ERROR, and the
+        // acknowledgement arrives as its own, later message.
+        let mut wire = packet(true, &done(0x0002));
+        wire.extend(packet(true, &done(DONE_STATUS_ATTENTION)));
+        let mut connection = unfinished(&[], wire, true);
+        tokio::time::timeout(Duration::from_secs(5), connection.flush_stream())
+            .await
+            .expect("drain finished")
+            .unwrap();
+        assert!(connection.ensure_not_poisoned().is_ok());
+    }
+
+    #[tokio::test]
+    async fn flush_finds_an_ack_split_across_buffered_and_final_bytes() {
+        // The ack DONE ends the in-flight message, but the abandoned reader
+        // already buffered its first 10 bytes and the final packet carries
+        // only the last 3. Before, the tail started empty, the ack was
+        // missed, and the drain waited forever for another message.
+        let ack = done(DONE_STATUS_ATTENTION);
+        let (buffered, rest) = ack.split_at(10);
+        let mut connection = unfinished(buffered, packet(true, rest), true);
+        tokio::time::timeout(Duration::from_secs(5), connection.flush_stream())
+            .await
+            .expect("drain must not wait for a second message")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn flush_reports_a_connection_closed_before_the_ack() {
+        // Before, a closed transport ended the drain with Ok(()).
+        let mut connection = unfinished(&[], packet(true, &done(0)), false);
+        let err = connection.flush_stream().await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::Error::Io {
+                    kind: io::ErrorKind::UnexpectedEof,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn flush_gives_up_after_the_command_timeout_and_marks_the_connection() {
+        let mut connection = unfinished(&[], Vec::new(), true);
+        connection
+            .context_mut()
+            .set_command_timeout(Some(Duration::from_millis(30)));
+        let err = tokio::time::timeout(Duration::from_secs(5), connection.flush_stream())
+            .await
+            .expect("drain must be bounded")
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::Error::Io {
+                    kind: io::ErrorKind::TimedOut,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(connection.ensure_not_poisoned().is_err());
+    }
+
+    #[test]
+    fn done_tail_keeps_only_the_last_token_length() {
+        let mut tail = Vec::new();
+        keep_done_tail(&mut tail, &[1; 5]);
+        assert_eq!(tail.len(), 5);
+        keep_done_tail(&mut tail, &[2; 20]);
+        assert_eq!(tail, vec![2; DONE_TOKEN_MAX_LEN]);
     }
 
     #[test]
