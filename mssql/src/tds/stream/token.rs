@@ -147,7 +147,19 @@ where
             self.last_error = Some(Error::Server(err.clone()));
         }
 
-        event!(Level::ERROR, message = %err.message, code = err.code);
+        // Server message text can embed data values (a duplicate key, a
+        // literal that failed to convert), so it stays at DEBUG; the caller
+        // receives it in full through `Error::Server`. Only the identifying
+        // numbers are logged at ERROR (spec/sensitive-data-in-logs LOG-3).
+        event!(
+            Level::ERROR,
+            token = "ERROR",
+            code = err.code,
+            state = err.state,
+            class = err.class,
+            line = err.line
+        );
+        event!(Level::DEBUG, token = "ERROR", code = err.code, message = %err.message);
         Ok(ReceivedToken::Error(err))
     }
 

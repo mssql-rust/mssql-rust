@@ -16,6 +16,11 @@ forward.
 
 ### Fixed
 
+- Server error messages are no longer logged at the ERROR level. The text of
+  a server message can include data values, such as a duplicate key or a
+  value that failed to convert. The ERROR event now records only the error
+  code, state, class and line. The message text is logged at DEBUG, and the
+  full message is still returned in `Error::Server`.
 - Bulk inserts now declare `NCHAR(n)` and `NVARCHAR(n)` widths in UTF-16
   code units. Previously, `NCHAR(4000)` was declared as `NCHAR(8000)`,
   which SQL Server rejected, and bounded `NVARCHAR` columns wider than

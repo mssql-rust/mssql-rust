@@ -15,8 +15,8 @@ first.
 
 ### 3.1 — data integrity and the small correctness fixes
 
-1. [ ] **Server error text out of ERROR logs** (issues.md, found
-   2026-11-29). Make `token.rs:150` and `:204` conform to
+1. [x] **Server error text out of ERROR logs** (issues.md, found
+   2026-11-29). Done: see commit "Keep server message text out of ERROR logs". Make `token.rs:150` and `:204` conform to
    [`spec/sensitive-data-in-logs`](spec/sensitive-data-in-logs/index.md).
 2. [ ] **#473 — UTF-8 collations decoded as UTF-8.** Today they decode as
    Windows-1252 mojibake with no error. Live test on SQL Server 2019+.
@@ -68,8 +68,8 @@ first.
    defects listed in tasks.md first. It replaces `winauth` 0.0.5. It needs
    a Windows machine or CI to verify; it can't be verified on this macOS
    host. CHANGELOG "Changed": a misregistered SPN now fails instead of
-   falling back to NTLM. It is a candidate for 4.0 instead, if that
-   behaviour change is judged breaking.
+   falling back to NTLM. **Decided 2026-11-29: a bug fix, not breaking**,
+   so it stays in 3.3 and the CHANGELOG lists it under "Fixed".
 
 ## 4.0 — the next breaking window
 
@@ -80,9 +80,9 @@ Group these so users take one migration, not several.
    [`spec/public-enum-evolution`](spec/public-enum-evolution/index.md), and
    it is what lets the items below, and later ones, land without another
    major release.
-2. [ ] **Decide: strict UTF-16 decoding by default** (issues.md #476 b).
-   Port upstream #451's opt-in so lossy decoding becomes the explicit
-   choice. Recommendation: yes. Silent U+FFFD substitution conflicts with
+2. [ ] **Strict UTF-16 decoding by default** (issues.md #476 b).
+   **Decided 2026-11-29: yes.** Port upstream #451's opt-in so lossy
+   decoding becomes the explicit choice. Silent U+FFFD substitution conflicts with
    this fork's no-silent-wrong-answer stance (the RCA spec's RCA-P-2,
    applied to text).
 3. [ ] **#461, redesigned — `ColumnData::Money` exact variant.**

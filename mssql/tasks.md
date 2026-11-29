@@ -602,7 +602,8 @@ findings are in [`issues.md`](issues.md)'s matching section.
     silent.
 
   Behaviour change: where an SPN is misregistered, logins that used to fall
-  back to NTLM now fail. That needs a prominent CHANGELOG "Changed" entry.
+  back to NTLM now fail. **Decided 2026-11-29: a bug fix, not breaking**; it
+  goes in the CHANGELOG under "Fixed", in a minor release.
   **Not verifiable here:** this host has no Windows target or Kerberos.
   Windows CI (`test.yml:247`, a workgroup NTLM-in-SPNEGO runner) covers the
   NTLM and empty-answer path; add a named-account and a wrong-password test

@@ -38,6 +38,11 @@ Requirements are cited by ID (for example `LOG-2`).
 
 ## Conformance on 2026-11-29
 
-- LOG-3: `src/tds/stream/token.rs:150` logs server ERROR message text at
-  `Level::ERROR`. INFO/PRINT text goes to DEBUG (`:204`), which is allowed.
-  Tracked in issues.md and plan.md 3.1.
+- LOG-3: conforms. Server ERROR text was logged at `Level::ERROR` until
+  this branch. It now goes to DEBUG, the ERROR event carries only
+  code/state/class/line, and the test
+  `server_message_text_is_not_logged_above_debug` covers it.
+- LOG-5: a few lifecycle events are still INFO: `Performing a TLS handshake`
+  (`rustls_tls_stream.rs:303`) and `Using default/webpki-roots trust
+  configuration` (rustls, native-tls, opentls). They contain no sensitive
+  data. Move them to DEBUG.

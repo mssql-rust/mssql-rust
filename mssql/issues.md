@@ -447,16 +447,17 @@ build order is in [`plan.md`](plan.md).
   error. Fix in two parts:
   - **(a)** the raw-streaming API from PR #479 (Build with modifications in
     `tasks.md`);
-  - **(b)** a decision on whether to make strict UTF-16 decoding the default
-    again, with lossy as an opt-in. That is a behaviour change, so 4.0. See
+  - **(b)** strict UTF-16 decoding by default again, with lossy as an
+    opt-in. **Decided 2026-11-29: yes, in 4.0** (it changes behaviour). See
     `plan.md`.
 
   Interim: document the workaround `SELECT (SELECT … FOR JSON PATH) AS j`,
   which returns a single `nvarchar(max)` cell. It is not verified live. The
   issue's reproduction runs on any SQL Server version. Live-verify before
   claiming either fix.
-- [ ] **Server error text logged at ERROR** (found during this pass; no
-  upstream issue). `token.rs:150` logs every server ERROR message at
+- [x] **Server error text logged at ERROR** (found during this pass; no
+  upstream issue). Done: see commit "Keep server message text out of ERROR
+  logs". Unit test only: it changes logging, not wire bytes. `token.rs:150` logs every server ERROR message at
   `Level::ERROR`, and INFO/PRINT text at DEBUG (`token.rs:204`). Server
   messages often contain data values, such as a duplicate key value or the
   literal that failed to convert. That is the same leak class as the TRACE

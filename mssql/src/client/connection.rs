@@ -1810,6 +1810,90 @@ mod timeout_tests {
     }
 
     #[tokio::test]
+    async fn server_message_text_is_not_logged_above_debug() {
+        use std::sync::Mutex;
+        use tracing::{span, Event, Level, Metadata, Subscriber};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<(Level, String)>>);
+
+        impl Subscriber for Capture {
+            fn enabled(&self, meta: &Metadata<'_>) -> bool {
+                meta.is_event()
+            }
+            fn event(&self, event: &Event<'_>) {
+                let level = *event.metadata().level();
+                let mut fields = self.0.lock().unwrap();
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        fields.push((level, format!("{}={value:?}", field.name())));
+                    },
+                );
+            }
+            fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+                unreachable!()
+            }
+            fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+            fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+            fn enter(&self, _: &span::Id) {}
+            fn exit(&self, _: &span::Id) {}
+        }
+
+        // An ERROR or INFO token body: number, state, class, US_VARCHAR
+        // message, B_VARCHAR server and procedure, u32 line.
+        fn message_token(ty: TokenType, code: u32, text: &str) -> Vec<u8> {
+            let mut body = Vec::new();
+            body.extend_from_slice(&code.to_le_bytes());
+            body.extend_from_slice(&[1, 16]);
+            let units = u16::try_from(text.encode_utf16().count()).unwrap();
+            body.extend_from_slice(&units.to_le_bytes());
+            body.extend(utf16_units(text));
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(&7u32.to_le_bytes());
+            let mut token = vec![ty as u8];
+            token.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+            token.extend(body);
+            token
+        }
+
+        // See result_token_traces_omit_data_values for why both are kept.
+        let _silent_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let capture = Arc::new(Capture::default());
+        let _guard = tracing::subscriber::set_default(capture.clone());
+
+        let secret = "duplicate key value is (SECRET-4711)";
+        let mut payload = message_token(TokenType::Error, 2627, secret);
+        payload.extend(message_token(TokenType::Info, 0, "printed SECRET-4712"));
+
+        let mut connection = incoming_connection(&payload);
+        // The ERROR token makes the stream end in Err(Server); only the
+        // events matter here.
+        let _ = TokenStream::new(&mut connection)
+            .try_unfold()
+            .try_collect::<Vec<_>>()
+            .await;
+
+        let fields = capture.0.lock().unwrap();
+        for marker in ["SECRET-4711", "SECRET-4712"] {
+            assert!(
+                fields
+                    .iter()
+                    .filter(|(level, _)| *level <= Level::INFO)
+                    .all(|(_, field)| !field.contains(marker)),
+                "{marker} logged above DEBUG: {fields:?}"
+            );
+            assert!(
+                fields.iter().any(|(_, field)| field.contains(marker)),
+                "{marker} missing from DEBUG: {fields:?}"
+            );
+        }
+        assert!(
+            fields.contains(&(Level::ERROR, "code=2627".to_string())),
+            "ERROR event without its code: {fields:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn token_stream_decodes_return_value_info_and_login_ack() {
         let mut payload = int_return_value(5);
 
