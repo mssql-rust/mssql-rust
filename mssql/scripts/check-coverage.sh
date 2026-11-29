@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-report="${1:-target/tarpaulin-live/lcov.info}"
+report="${1:-target/llvm-cov-live/lcov.info}"
 
 awk -F '[:,]' '
   /^DA:/ {

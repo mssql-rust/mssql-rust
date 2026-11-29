@@ -33,8 +33,8 @@ don't leave them for review.
 cd mssql
 cargo bench --bench offline                       # criterion, no server
 cargo bench --bench live                          # needs MSSQL_TEST_CONNECTION_STRING
-cargo tarpaulin                                   # coverage: unit + tls_local
-cargo tarpaulin --config tarpaulin-live.toml      # coverage incl. the live suite
+sh scripts/llvm-cov.sh                            # coverage: unit + tls_local
+sh scripts/llvm-cov-live.sh                       # coverage incl. the live suite
 ```
 
 For a performance-sensitive change, run `-- --save-baseline before` on the

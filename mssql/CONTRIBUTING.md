@@ -97,20 +97,20 @@ baseline with `-- --save-baseline before` and compare with `-- --baseline before
 
 ### Coverage
 
-Coverage uses [cargo-tarpaulin](https://crates.io/crates/cargo-tarpaulin)
-(`cargo install cargo-tarpaulin`) with its LLVM engine, so it runs on macOS
-as well as Linux:
+Coverage uses [cargo-llvm-cov](https://crates.io/crates/cargo-llvm-cov)
+(`cargo install cargo-llvm-cov`, plus `rustup component add llvm-tools-preview`),
+so it runs on macOS as well as Linux:
 
 ```sh
-cargo tarpaulin                                  # offline: unit tests + tests/tls_local.rs
-cargo tarpaulin --config tarpaulin-live.toml     # everything; needs MSSQL_TEST_CONNECTION_STRING
-sh scripts/check-coverage.sh target/tarpaulin-live/lcov.info
+sh scripts/llvm-cov.sh                           # offline: unit tests + tests/tls_local.rs
+sh scripts/llvm-cov-live.sh                      # everything; needs MSSQL_TEST_CONNECTION_STRING
+sh scripts/check-coverage.sh target/llvm-cov-live/lcov.info
 ```
 
-Reports (HTML and `lcov.info`) go to `target/tarpaulin/` and
-`target/tarpaulin-live/`. `tarpaulin.toml` holds the feature set and the
-excluded paths. `target/*` is among them, so the `target/package/` copies
-left by `cargo publish` don't count as uncovered code.
+Reports (HTML and `lcov.info`) go to `target/llvm-cov/` and
+`target/llvm-cov-live/`. The scripts hold the feature set and the
+excluded paths (`--ignore-filename-regex`). `target/` is among them, so the
+`target/package/` copies left by `cargo publish` don't count as uncovered code.
 
 CI's `coverage` job runs the live config against SQL Server 2022 plus a
 server-free feature-matrix unit-test trace. It requires both line and function

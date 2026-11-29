@@ -1,5 +1,5 @@
 #!/bin/sh
-# Line coverage with cargo-tarpaulin (config: mssql/tarpaulin.toml).
+# Line coverage with cargo-llvm-cov (script: mssql/scripts/llvm-cov.sh).
 set -eu
 cd "$(dirname "$0")/../mssql"
-cargo tarpaulin --config tarpaulin.toml
+sh scripts/llvm-cov.sh
