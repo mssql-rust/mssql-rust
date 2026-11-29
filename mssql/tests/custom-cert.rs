@@ -179,29 +179,11 @@ fn connect_to_custom_cert_instance_via_multi_cert_bundle() -> Result<()> {
     })
 }
 
-#[test]
-fn connect_to_custom_cert_instance_without_ca() -> Result<()> {
-    LOGGER_SETUP.call_once(|| {
-        env_logger::init();
-    });
-
-    let rt = Runtime::new()?;
-
-    rt.block_on(async {
-        let mut config = Config::new();
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
-        config.encryption(EncryptionLevel::On);
-        config.host("localhost");
-        config.port(1433);
-
-        let tcp = TcpStream::connect(config.get_addr()).await?;
-
-        let client = Client::connect(config, tcp.compat_write()).await;
-
-        assert!(client.is_err());
-        Ok(())
-    })
-}
+// Default trust rejecting this server's private CA is tested against local
+// TLS servers instead (`default_trust_rejects_a_private_ca` in tls_local.rs
+// and tls_trust_native.rs). Here it made the other tests flaky: the TLS
+// alert OpenSSL sends on rejection makes Azure SQL Edge drop other logins
+// (issues.md).
 
 // Regression test for prisma/tiberius#330 (webpki-roots support). This test
 // server's certificate is self-signed for local testing, not issued by any

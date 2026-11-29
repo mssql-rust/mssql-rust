@@ -563,7 +563,7 @@ build order is in [`plan.md`](plan.md).
   document a renewal step. Not a driver bug. Until then
   `tests/tls_trust_native.rs`'s accept test is ignored on macOS
   native-tls.
-- [ ] **`tests/custom-cert.rs` is flaky over vendored-openssl** (found
+- [x] **`tests/custom-cert.rs` is flaky over vendored-openssl** (found
   2026-11-29; pre-existing). Against Azure SQL Edge it failed 5 of 20 runs
   on `655ab77` and 10 of 20 with the #471 change. The same file failed 0 of
   20 runs over rustls. It fails even with `--test-threads=1`, on a
@@ -597,8 +597,14 @@ build order is in [`plan.md`](plan.md).
 
   The client behaves correctly: sending the alert is standard TLS, and the
   framing matches MS-TDS. Not verified on full SQL Server, which doesn't
-  run on this arm64 host, and Azure SQL Edge is retired. Options, not yet
-  decided:
+  run on this arm64 host, and Azure SQL Edge is retired. **Fixed
+  2026-11-29 with option (a)**: see commit "Test default-trust rejection
+  against local TLS servers". `default_trust_rejects_a_private_ca` in
+  `tests/tls_local.rs` (rustls) and `tests/tls_trust_native.rs`
+  (native-tls, vendored-openssl) replaces the `without_ca` test. Both fail
+  when the test CA is made system-trusted through `SSL_CERT_FILE`.
+  `custom-cert` over vendored-openssl then failed 0 of 30 runs (5 of 20
+  before). The options were:
   - (a) Move the rejection case to a local TLS server. The trust tests in
     `tests/tls_trust_native.rs` already cover rejection on every backend;
     this loses only the PRELOGIN-wrapped rejection against a real server.

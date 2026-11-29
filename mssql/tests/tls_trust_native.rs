@@ -19,6 +19,11 @@ use tokio_util::compat::TokioAsyncWriteCompatExt;
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docker/certs/mtls");
 const OTHER_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docker/certs/customCA.crt");
 
+/// Held by every test that depends on the system roots, because
+/// `pinning_ignores_system_trusted_roots` changes them for the whole process
+/// (through `SSL_CERT_FILE`) while it runs.
+static SYSTEM_ROOTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The server side of one handshake, with the active backend's own library.
 /// Reports whether the handshake succeeded.
 fn serve_once() -> (u16, mpsc::Receiver<Result<(), String>>) {
@@ -98,6 +103,21 @@ async fn every_ca_setting_accepts_the_server_signed_by_that_ca() {
     assert_eq!(seen, Ok(()), "trust_cert_ca_bundle_only");
 }
 
+/// With no trust setting, a certificate from a CA outside the system roots
+/// is rejected.
+///
+/// This was `custom-cert.rs`'s `without_ca` test, run against the Azure SQL
+/// Edge test server. When OpenSSL rejects a certificate it sends a TLS
+/// alert, and Edge then drops other clients' logins, so that test made the
+/// rest of `custom-cert.rs` flaky over vendored-openssl (issues.md).
+#[tokio::test]
+async fn default_trust_rejects_a_private_ca() {
+    let _roots = SYSTEM_ROOTS.lock().await;
+    let (seen, client) = handshake_with(|_| {}).await;
+    assert!(seen.is_err(), "default trust: {seen:?} / {client}");
+    assert!(!client.is_empty(), "the client reports the rejection");
+}
+
 #[tokio::test]
 async fn pinning_to_a_different_ca_rejects_the_server() {
     let (seen, client) = handshake_with(|c| c.trust_cert_ca_only(OTHER_CA)).await;
@@ -132,8 +152,9 @@ async fn an_empty_pinned_bundle_is_an_error_not_an_empty_trust_set() {
 ))]
 #[tokio::test]
 async fn pinning_ignores_system_trusted_roots() {
-    // Every test in this binary either sets this same value or doesn't depend
-    // on the system roots, so the process-wide change is safe here.
+    // A process-wide change: tests that depend on the system roots hold the
+    // same lock, and the variable is removed again before it is released.
+    let _roots = SYSTEM_ROOTS.lock().await;
     std::env::set_var("SSL_CERT_FILE", format!("{DIR}/ca.pem"));
 
     let (seen, client) = handshake_with(|_| {}).await;
@@ -141,6 +162,7 @@ async fn pinning_ignores_system_trusted_roots() {
     let (seen, client) = handshake_with(|c| c.trust_cert_ca(OTHER_CA)).await;
     assert_eq!(seen, Ok(()), "additive trust keeps system roots: {client}");
     let (seen, client) = handshake_with(|c| c.trust_cert_ca_only(OTHER_CA)).await;
+    std::env::remove_var("SSL_CERT_FILE");
     assert!(
         seen.is_err(),
         "pinned trust must drop system roots: {client}"

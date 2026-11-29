@@ -60,8 +60,9 @@ first.
     issues.md.
 12. [x] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
     found 2026-11-29). Investigated: an Azure SQL Edge bug, triggered by the
-    TLS alert OpenSSL sends when the test rejects the certificate. The fix
-    (options a–c in issues.md) is still to be chosen.
+    TLS alert OpenSSL sends when the test rejects the certificate. Fixed by
+    moving that rejection test to local TLS servers (option a): see commit
+    "Test default-trust rejection against local TLS servers".
 
 ### 3.2 — new additive APIs
 
