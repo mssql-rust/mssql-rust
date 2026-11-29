@@ -16,6 +16,12 @@ forward.
 
 ### Fixed
 
+- Text in a `*_UTF8` collation (SQL Server 2019 and later) is now decoded
+  as UTF-8. It was decoded with the collation's legacy code page, so
+  non-ASCII text came back garbled with no error. This showed up in
+  `sql_variant` values, and will affect `varchar` columns once the client
+  requests UTF-8 support. `Collation::encoding()` now returns UTF-8 for these
+  collations. Ported from upstream Tiberius #473; thanks to its author.
 - Server error messages are no longer logged at the ERROR level. The text of
   a server message can include data values, such as a duplicate key or a
   value that failed to convert. The ERROR event now records only the error

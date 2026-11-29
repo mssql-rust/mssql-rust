@@ -484,7 +484,9 @@ findings are in [`issues.md`](issues.md)'s matching section.
 
 ## Build now
 
-- [ ] **#473 — decode `*_UTF8` collations as UTF-8.** The fork has the bug.
+- [x] **#473 — decode `*_UTF8` collations as UTF-8.** Done: see commit
+  "Decode UTF-8 collations as UTF-8". Verified live (Azure SQL Edge, 2019
+  engine): the `sql_variant` test returned mojibake before the fix. The fork has the bug.
   `Collation::encoding()`/`codec()` (`src/tds/collation.rs:49-81`) never test
   the fUTF8 bit (bit 26, hand-checked against MS-TDS). VARCHAR and
   `sql_variant` in a UTF-8 collation therefore decode as Windows-1252

@@ -18,7 +18,8 @@ first.
 1. [x] **Server error text out of ERROR logs** (issues.md, found
    2026-11-29). Done: see commit "Keep server message text out of ERROR logs". Make `token.rs:150` and `:204` conform to
    [`spec/sensitive-data-in-logs`](spec/sensitive-data-in-logs/index.md).
-2. [ ] **#473 — UTF-8 collations decoded as UTF-8.** Today they decode as
+2. [x] **#473 — UTF-8 collations decoded as UTF-8.** Done: see commit
+   "Decode UTF-8 collations as UTF-8". Today they decode as
    Windows-1252 mojibake with no error. Live test on SQL Server 2019+.
 3. [ ] **DONE_COUNT mask + #160 `rows_affected` extra entries + #371 trace
    text.** All three are in the same two files (`token_done.rs`,

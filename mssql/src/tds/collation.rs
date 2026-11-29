@@ -45,8 +45,23 @@ impl Collation {
         self.info
     }
 
-    /// return an encoding for a given collation
+    /// `fUTF8` (MS-TDS 2.2.5.1.2), bit 26 of the collation info: the
+    /// `*_UTF8` collations (SQL Server 2019+) store character data as UTF-8.
+    /// Ported from upstream Tiberius #473 (by forzen-dev).
+    fn is_utf8(&self) -> bool {
+        // A bit-field test, not arithmetic (RCA-BIT-2).
+        const F_UTF8: u32 = 1 << 26;
+        self.info & F_UTF8 != 0
+    }
+
+    /// Return an encoding for a given collation. `*_UTF8` collations resolve
+    /// to UTF-8. CP437 and CP850 have no `encoding_rs` encoding, so this
+    /// returns an error for them; the crate's own codec handles them.
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
+        if self.is_utf8() {
+            return Ok(encoding_rs::UTF_8);
+        }
+
         let res = if self.sort_id == 0 {
             lcid_to_encoding(self.lcid())
         } else {
@@ -73,6 +88,11 @@ impl Collation {
     /// `encoding_rs` doesn't implement. Those collations used to fail every
     /// read and write with "unsupported encoding".
     pub(crate) fn codec(&self) -> crate::Result<CollationCodec> {
+        // fUTF8 wins over the sort ID; `*_UTF8` collations have sort ID 0.
+        if self.is_utf8() {
+            return Ok(CollationCodec::BuiltIn(encoding_rs::UTF_8));
+        }
+
         match self.sort_id {
             30..=35 => Ok(CollationCodec::Cp437),
             40..=45 | 49 | 55..=61 => Ok(CollationCodec::Cp850),
@@ -617,6 +637,40 @@ mod codec_tests {
         let unsupported = Collation::new(0, 1);
         assert!(unsupported.encoding().is_err());
         assert_eq!(unsupported.to_string(), "None");
+    }
+
+    #[test]
+    fn utf8_flag_selects_utf8_encoding_and_codec() {
+        // *_UTF8 collations (e.g. Latin1_General_100_CI_AS_SC_UTF8) carry
+        // fUTF8 (bit 26) on top of the LCID, with sort ID 0.
+        const F_UTF8: u32 = 1 << 26;
+        let collation = Collation::new(0x0409 | F_UTF8, 0);
+        assert!(collation.is_utf8());
+        assert_eq!(collation.encoding().unwrap(), encoding_rs::UTF_8);
+
+        let codec = collation.codec().unwrap();
+        assert_eq!(codec.decode("中文 café".as_bytes()).unwrap(), "中文 café");
+        assert_eq!(codec.encode("中文 café").unwrap(), "中文 café".as_bytes());
+        assert_eq!(collation.to_string(), "UTF-8");
+        // Strict decoding rejects a byte sequence that isn't UTF-8.
+        assert!(codec.decode(&[0xff, 0xfe]).is_err());
+    }
+
+    #[test]
+    fn utf8_flag_is_not_set_for_plain_or_legacy_collations() {
+        // Without fUTF8 the LCID's code page is still used, even with the
+        // neighbouring flag bits set: bit 21 (fIgnoreAccent), bit 25
+        // (fBinary2) and bit 27 (reserved).
+        for info in [0x0409, 0x0020_0409, 0x0200_0409, 0x0800_0409] {
+            assert!(!Collation::new(info, 0).is_utf8(), "info {info:#x}");
+            assert_eq!(
+                Collation::new(info, 0).encoding().unwrap(),
+                encoding_rs::WINDOWS_1252,
+                "info {info:#x}"
+            );
+        }
+        // A legacy sort ID keeps its DOS code page.
+        assert_eq!(Collation::new(0x0409, 30).to_string(), "CP437");
     }
 
     #[test]
