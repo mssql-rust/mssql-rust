@@ -49,7 +49,7 @@
     "bigdecimal": "bigdecimal <-> TDS DECIMAL/NUMERIC conversions.",
     "sql-browser-tokio": "SQL Browser named-instance resolution over Tokio UDP.",
     "sql-browser-smol": "SQL Browser named-instance resolution over smol UDP.",
-    "winauth": "Windows-native integrated authentication (default on Windows targets).",
+    "winauth": "Windows authentication through SSPI Negotiate (Kerberos, or NTLM), for AuthMethod::Integrated and AuthMethod::windows (default on Windows targets).",
     "integrated-auth-gssapi": "Kerberos/GSSAPI integrated authentication on *nix.",
     "sspi-rs": "Pure-Rust NTLM/SSPI integrated auth, without a real Kerberos ticket cache.",
     "native-tls": "TLS via native-tls/async-native-tls (default).",

@@ -384,6 +384,23 @@ jobs:
           if ("$mode".Trim() -ne "0") { throw "SQL Server is not in mixed-mode authentication" }
           exit 0
 
+      # A local account with a Windows login, for tests/windows_auth.rs
+      # (`AuthMethod::windows` through SSPI Negotiate, upstream #465). The
+      # password is random per run and masked in the log.
+      - name: Create a Windows login for named-account tests
+        shell: powershell
+        run: |
+          $password = "Mssql-" + [guid]::NewGuid().ToString("N") + "!a1"
+          echo "::add-mask::$password"
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name mssqltest -Password $secure -PasswordNeverExpires | Out-Null
+          $user = "$env:COMPUTERNAME\mssqltest"
+          sqlcmd -S . -E -b -Q "CREATE LOGIN [$user] FROM WINDOWS"
+          if ($LASTEXITCODE -ne 0) { throw "could not create the Windows login" }
+          # Out-File with an encoding: Windows PowerShell's `>>` writes UTF-16.
+          "MSSQL_TEST_WINDOWS_USER=$user" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MSSQL_TEST_WINDOWS_PASSWORD=$password" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Run normal tests
         shell: powershell
         run: cargo test ${{matrix.features}}

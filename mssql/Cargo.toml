@@ -100,13 +100,22 @@ async-trait = "0.1"
 connection-string = "0.2"
 num-traits = "0.2"
 uuid = "1.29"
-zeroize = "1.9.1"
+zeroize = "1.9.2"
 cfg-if = "1.0"
-webpki-roots = { version = "1.0.11", optional = true }
+webpki-roots = { version = "1.0.12", optional = true }
 serde = { version = "1.0", optional = true, features = ["derive", "rc"] }
 
-[target.'cfg(windows)'.dependencies]
-winauth = { version = "0.0.5", optional = true }
+# SSPI `Negotiate` for `winauth` (upstream Tiberius #465), replacing the
+# `winauth` 0.0.5 crate and its `winapi`, `rand 0.7` and `md5` dependencies.
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+optional = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Credentials",
+    "Win32_System_Rpc",
+]
 
 [target.'cfg(unix)'.dependencies]
 libgssapi = { version = "0.11.0", optional = true, default-features = false }
@@ -140,14 +149,14 @@ features = ["compat"]
 optional = true
 
 [dependencies.jiff]
-version = "1.0.1"
+version = "1.0.3"
 optional = true
 default-features = false
 features = ["std"]
 
 # 0.3.35 added `OffsetDateTime::checked_to_offset`, used by the ToSql conversion.
 [dependencies.time]
-version = "0.3.35"
+version = "0.3.55"
 optional = true
 
 # Runtime-agnostic timer behind `Config::handshake_timeout` and
@@ -201,7 +210,7 @@ optional = true
 # so a downstream resolve cannot select a pre-0.103.13 release affected by
 # RUSTSEC-2026-0104.
 [dependencies.rustls-webpki]
-version = "0.103.13"
+version = "0.103.17"
 optional = true
 default-features = false
 
@@ -238,9 +247,9 @@ criterion = "0.8.2"
 anyhow = "1"
 env_logger = "0.11"
 azure_identity = { version = "1.0.0", default-features = false }
-url = "2.5.8"
+url = "2.5.9"
 indicatif = "0.18"
-jiff = "1.0.1"
+jiff = "1.0.3"
 indoc = "2.0.8"
 azure_core = { version = "1.1.0", default-features = false, features = ["reqwest", "reqwest_gzip", "reqwest_deflate"] }
 # reqwest with the ring provider only: azure_core's `reqwest_rustls` feature selects aws-lc-rs.
@@ -267,6 +276,10 @@ all = [
     "serde",
 ]
 default = ["tds73", "winauth", "native-tls"]
+# Windows authentication on Windows (`AuthMethod::Integrated` and
+# `AuthMethod::windows`) through SSPI's `Negotiate` package: Kerberos when
+# the server's SPN is registered, NTLM otherwise. No effect elsewhere.
+winauth = ["dep:windows-sys"]
 tds73 = []
 docs = []
 sql-browser-tokio = ["tokio", "tokio-util"]

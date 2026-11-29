@@ -446,7 +446,7 @@ entries stay here unchecked as the record of the first pass.
   and useful, but explicitly bypasses this crate's trust/client-certificate
   settings. Document that precedence prominently and verify Required + Strict
   handshakes (including injected `tds/8.0` ALPN) before landing.
-- [ ] **#465 — Windows SSPI Negotiate.** Review started but the whole Windows
+- [x] **#465 — Windows SSPI Negotiate.** Built (see the Build entry). Review started but the whole Windows
   FFI/test diff still needs a clean pass. It replaces `winauth` with direct
   `windows-sys` unsafe calls and needs real Kerberos and NTLM live verification
   on Windows, including named credentials and token cleanup.
@@ -639,8 +639,14 @@ findings are in [`issues.md`](issues.md)'s matching section.
   custom-verifier run. Semver: minor, but it exposes rustls 0.23 types
   publicly, so a rustls major bump becomes a mssql major bump. Document
   that.
-- [ ] **#465 — Windows SSPI Negotiate, replacing `winauth` with
-  `windows-sys`.** The design is right. It matches ODBC/ADO.NET and removes
+- [x] **#465 — Windows SSPI Negotiate, replacing `winauth` with
+  `windows-sys`.** Built with the five FFI fixes below: see commit "Replace
+  winauth with SSPI Negotiate". Checked here: clippy and Rust 1.98 for
+  `x86_64-pc-windows-msvc` (default features; the rustls and
+  vendored-openssl legs need a Windows C toolchain), and the Windows-only
+  unit tests type-checked. Not run here: those unit tests, and the new
+  `tests/windows_auth.rs` named-account and wrong-password tests, which
+  CI's Windows job runs with a local account it creates. The design is right. It matches ODBC/ADO.NET and removes
   `winauth` 0.0.5, along with `winapi`, `rand 0.7` and `md5`. It would also
   remove the fork's two `None => unreachable!()` arms on server input
   (`connection.rs:614,769`). FFI defects to fix:

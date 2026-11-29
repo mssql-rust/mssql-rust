@@ -1,3 +1,5 @@
+#[cfg(all(windows, feature = "winauth"))]
+use crate::client::negotiate::{Account, Negotiate};
 #[cfg(any(
     feature = "rustls",
     feature = "native-tls",
@@ -42,8 +44,6 @@ use std::sync::Arc;
 use std::{cmp, fmt::Debug, io, pin::Pin, task};
 use task::Poll;
 use tracing::{event, Level};
-#[cfg(all(windows, feature = "winauth"))]
-use winauth::{windows::NtlmSspiBuilder, NextBytes};
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(all(unix, feature = "sspi-rs"))]
@@ -639,31 +639,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         match auth {
             #[cfg(all(windows, feature = "winauth"))]
             AuthMethod::Integrated => {
-                let mut client = NtlmSspiBuilder::new()
-                    .target_spn(self.context.spn())
-                    .build()?;
-
-                login_message.integrated_security(client.next_bytes(None)?);
-
-                let id = self.context.next_packet_id();
-                self.send(PacketHeader::login(id), login_message).await?;
-
-                self = self.post_login_encryption(encryption);
-
-                let sspi_bytes = self.flush_sspi().await?;
-
-                match client.next_bytes(Some(sspi_bytes.as_ref()))? {
-                    Some(sspi_response) => {
-                        event!(Level::TRACE, sspi_response_len = sspi_response.len());
-
-                        let id = self.context.next_packet_id();
-                        let header = PacketHeader::sspi(id);
-
-                        let token = TokenSspi::new(sspi_response);
-                        self.send(header, token).await?;
-                    }
-                    None => unreachable!(),
-                }
+                let sspi = Negotiate::new(self.context.spn(), None)?;
+                self = self.negotiate(sspi, login_message, encryption).await?;
             }
             #[cfg(all(unix, feature = "integrated-auth-gssapi"))]
             AuthMethod::Integrated => {
@@ -790,37 +767,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             }
             #[cfg(all(windows, feature = "winauth"))]
             AuthMethod::Windows(auth) => {
-                let spn = self.context.spn().to_string();
-                let builder = winauth::NtlmV2ClientBuilder::new().target_spn(spn);
-                // Keep the password alive as long as `client` borrows it
-                // (winauth's `build` wants `impl Into<Cow<str>>`, which
-                // `Zeroizing<String>` doesn't implement directly); it
-                // zeroizes on drop, after `client`'s own drop ends the
-                // borrow (locals drop in reverse declaration order).
-                let password = auth.password;
-                let mut client = builder.build(auth.domain, auth.user, password.as_str());
-
-                login_message.integrated_security(client.next_bytes(None)?);
-
-                let id = self.context.next_packet_id();
-                self.send(PacketHeader::login(id), login_message).await?;
-
-                self = self.post_login_encryption(encryption);
-
-                let sspi_bytes = self.flush_sspi().await?;
-
-                match client.next_bytes(Some(sspi_bytes.as_ref()))? {
-                    Some(sspi_response) => {
-                        event!(Level::TRACE, sspi_response_len = sspi_response.len());
-
-                        let id = self.context.next_packet_id();
-                        let header = PacketHeader::sspi(id);
-
-                        let token = TokenSspi::new(sspi_response);
-                        self.send(header, token).await?;
-                    }
-                    None => unreachable!(),
-                }
+                // SSPI copies the credentials into its own handle. The
+                // UTF-16 copy made for the call is wiped when
+                // `Negotiate::new` returns, and `auth.password` (a
+                // `Zeroizing<String>`) when `auth` drops.
+                let account = Account {
+                    user: &auth.user,
+                    domain: auth.domain.as_deref(),
+                    password: auth.password.as_str(),
+                };
+                let sspi = Negotiate::new(self.context.spn(), Some(account))?;
+                self = self.negotiate(sspi, login_message, encryption).await?;
             }
             AuthMethod::None => {
                 let id = self.context.next_packet_id();
@@ -855,6 +812,49 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             }
         }
 
+        Ok(self)
+    }
+
+    /// A Windows login through SSPI `Negotiate`: the first token goes in
+    /// the login message, then tokens are exchanged (in SSPI packets) until
+    /// the context is complete, at most `negotiate::MAX_ROUNDS` steps.
+    /// Kerberos with mutual authentication completes on the server's first
+    /// answer, NTLM after our third message. The LOGINACK that follows is
+    /// read by the caller's `flush_done`. Ported from upstream Tiberius #465.
+    #[cfg(all(windows, feature = "winauth"))]
+    async fn negotiate(
+        mut self,
+        mut sspi: Negotiate,
+        mut login_message: LoginMessage<'_>,
+        encryption: EncryptionLevel,
+    ) -> crate::Result<Self> {
+        let mut step = sspi.step(None)?;
+        login_message.integrated_security(Some(std::mem::take(&mut step.token)));
+        let id = self.context.next_packet_id();
+        self.send(PacketHeader::login(id), login_message).await?;
+        self = self.post_login_encryption(encryption);
+
+        while !step.done {
+            let answer = self.flush_sspi().await?;
+            step = sspi.step(Some(answer.as_ref()))?;
+            event!(
+                Level::TRACE,
+                sspi_response_len = step.token.len(),
+                done = step.done
+            );
+            // A server message that ends with its SSPI token waits for our
+            // answer, even an empty one: NTLM inside SPNEGO can end with the
+            // server's mechListMIC, which completes our context with nothing
+            // left to send (upstream saw it with an integrated login to a
+            // SQL Server on the same machine). Microsoft's drivers always
+            // answer it. An SSPI token followed by the LOGINACK in the same
+            // message wants none.
+            if !step.token.is_empty() || self.is_eof() {
+                let id = self.context.next_packet_id();
+                let token = TokenSspi::new(std::mem::take(&mut step.token));
+                self.send(PacketHeader::sspi(id), token).await?;
+            }
+        }
         Ok(self)
     }
 

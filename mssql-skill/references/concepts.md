@@ -126,7 +126,7 @@ needs SQL Server 2022+ or Azure SQL — see
 | Method | `AuthMethod` | Platform constraints |
 | --- | --- | --- |
 | SQL Server auth | `AuthMethod::sql_server(user, password)` | None — uses the database's own auth. |
-| Windows/NTLM, explicit credentials | `AuthMethod::windows(user, password)` | Works on Windows by default (`winauth` feature, default-on). On Unix, needs the `sspi-rs` feature (pure-Rust NTLM, no Kerberos ticket cache) — see [`examples/windows_auth.rs`](../../mssql/examples/windows_auth.rs). |
+| Windows/NTLM, explicit credentials | `AuthMethod::windows(user, password)` | Works on Windows by default (`winauth` feature, default-on), through SSPI `Negotiate`: Kerberos or NTLM. On Unix, needs the `sspi-rs` feature (pure-Rust NTLM, no Kerberos ticket cache) — see [`examples/windows_auth.rs`](../../mssql/examples/windows_auth.rs). |
 | Integrated (log in as the current OS user) | `AuthMethod::Integrated` | Works on Windows by default. On Unix, needs the `integrated-auth-gssapi` feature plus a real Kerberos ticket cache (GSSAPI/`krb5` dev headers installed, a valid TGT via `kinit` or a keytab). |
 | Azure AD token | `AuthMethod::AADToken(token)` | Platform-independent; the token itself is obtained separately, e.g. via the [`azure_identity`](https://crates.io/crates/azure_identity) crate — see [`examples/aad-auth.rs`](../../mssql/examples/aad-auth.rs). |
 

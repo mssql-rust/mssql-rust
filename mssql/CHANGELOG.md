@@ -109,6 +109,22 @@ forward.
 
 ### Fixed
 
+- Windows authentication on Windows (`winauth`) uses SSPI's `Negotiate`
+  package instead of NTLM, for both `AuthMethod::Integrated` and
+  `AuthMethod::windows`: Kerberos when the server's SPN is registered,
+  NTLM otherwise, as ODBC and ADO.NET do. A named account goes through
+  SSPI too, rather than an NTLMv2 implementation in Rust. The login
+  exchanges tokens until SSPI completes the context, at most 16 rounds,
+  and the negotiated package is logged at DEBUG. Where an SPN is
+  registered to the wrong account, a login that used to fall back to NTLM
+  now fails, as it does with Microsoft's drivers. The `winauth` 0.0.5
+  crate is replaced by `windows-sys`, which drops `winapi`, `rand` 0.7 and
+  `md5`. The two `unreachable!()` arms on the server's SSPI answer are
+  gone. From upstream Tiberius #465, with its FFI defects fixed:
+  `CompleteAuthToken` read a freed buffer, the server's token was cast to
+  `*mut`, identity strings had no NUL terminator, an absent domain was a
+  dangling pointer, and the exchange had no round cap.
+
 - A `Numeric` parameter with more than 38 digits is now a
   `Error::Conversion` before anything is sent. `Numeric::new_with_scale`
   limits only the scale, so an `i128` value such as `10^38` or `i128::MAX`

@@ -87,7 +87,10 @@ first.
 
 ### 3.3 — Windows authentication
 
-1. [ ] **#465 — SSPI Negotiate over `windows-sys`.** Fix the five FFI
+1. [x] **#465 — SSPI Negotiate over `windows-sys`.** Built: see commit
+   "Replace winauth with SSPI Negotiate". Compile-checked for Windows here;
+   runtime verification is CI's Windows job, which runs on pull requests
+   only. Fix the five FFI
    defects listed in tasks.md first. It replaces `winauth` 0.0.5. It needs
    a Windows machine or CI to verify; it can't be verified on this macOS
    host. CHANGELOG "Changed": a misregistered SPN now fails instead of

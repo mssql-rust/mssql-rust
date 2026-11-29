@@ -8,7 +8,7 @@ trust `Cargo.toml` — it's the thing that actually governs what compiles.
 | --- | --- | --- |
 | `tds73` | Date/time types added in TDS 7.3. Disable only if talking to SQL Server 2005, which predates 7.3. | enabled |
 | `native-tls` | TLS via the operating system's own library (OpenSSL/Schannel/Security Framework). | enabled |
-| `winauth` | Windows/NTLM authentication backend (via the `winauth` crate), `cfg(windows)`-gated. Backs `AuthMethod::windows` and `AuthMethod::Integrated` on Windows. | enabled |
+| `winauth` | Windows authentication through SSPI `Negotiate` (via `windows-sys`): Kerberos when the server's SPN is registered, NTLM otherwise. `cfg(windows)`-gated. Backs `AuthMethod::windows` and `AuthMethod::Integrated` on Windows. | enabled |
 | `rustls` | Pure-Rust TLS implementation instead of an OS library. Recommended on macOS (Security Framework doesn't work correctly with SQL Server's TLS settings there). | disabled |
 | `vendored-openssl` | Statically links a vendored OpenSSL build instead of the OS's. | disabled |
 | `rustls-webpki-roots` | Validate server certificates against Mozilla's bundled root CA list instead of the OS trust store — useful in minimal containers with no system store. Implies `rustls`. | disabled |

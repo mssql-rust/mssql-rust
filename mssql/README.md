@@ -110,7 +110,7 @@ an intentional bump — please open an issue.
 | Flag                     | Description                                                                                                                      | Default    |
 |--------------------------|----------------------------------------------------------------------------------------------------------------------------------|------------|
 | `tds73`                  | Support for new date and time types in TDS version 7.3. Disable if using version 7.2.                                            | `enabled`  |
-| `winauth`                | Windows-native integrated authentication. Windows targets only.                                                                  | `enabled`  |
+| `winauth`                | Windows authentication through SSPI `Negotiate`: Kerberos, or NTLM. Windows targets only.                                        | `enabled`  |
 | `native-tls`             | Use operating system's TLS libraries for traffic encryption.                                                                     | `enabled`  |
 | `rustls`                 | Use the builtin TLS implementation from rustls instead of linking to the operating system implementation for traffic encryption. | `disabled` |
 | `vendored-openssl`       | Statically link against OpenSSL instead of dynamically linking to the operating system implementation for traffic encryption.    | `disabled` |
