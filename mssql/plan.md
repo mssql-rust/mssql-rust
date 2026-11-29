@@ -81,8 +81,9 @@ first.
    mutually exclusive with the `trust_*` setters, and the crate keeps
    control of TLS versions and ALPN. Done: see commit "Add caller-supplied
    rustls verifier, resolver and provider".
-5. [ ] **#458 SPN override — `Config::service_principal_name`.** API only,
-   with no connection-string key.
+5. [x] **#458 SPN override — `Config::service_principal_name`.** API only,
+   with no connection-string key. Done: see commit "Add
+   Config::service_principal_name". Not verified against a KDC.
 
 ### 3.3 — Windows authentication
 

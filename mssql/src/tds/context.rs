@@ -118,8 +118,8 @@ impl Context {
         self.version = version;
     }
 
-    pub fn set_spn(&mut self, host: impl AsRef<str>, port: u16) {
-        self.spn = Some(format!("MSSQLSvc/{}:{}", host.as_ref(), port));
+    pub fn set_spn(&mut self, spn: String) {
+        self.spn = Some(spn);
     }
 
     #[cfg(any(

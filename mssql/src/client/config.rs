@@ -102,6 +102,7 @@ pub struct Config {
     pub(crate) command_timeout: Option<std::time::Duration>,
     pub(crate) multi_subnet_failover: bool,
     pub(crate) packet_size: Option<u32>,
+    pub(crate) service_principal_name: Option<String>,
 }
 
 /// The valid range for [`Config::packet_size`], per the TDS `LOGIN7`
@@ -183,6 +184,7 @@ impl Default for Config {
             command_timeout: Some(DEFAULT_COMMAND_TIMEOUT),
             multi_subnet_failover: false,
             packet_size: None,
+            service_principal_name: None,
         }
     }
 }
@@ -676,6 +678,55 @@ impl Config {
         self.packet_size
     }
 
+    /// Sets the service principal name (SPN) that Kerberos and NTLM
+    /// authentication ask a ticket for, instead of the default
+    /// `MSSQLSvc/{host}:{port}`. Use it when the server's SPN is registered
+    /// under a different name than the one connected to, for example
+    /// behind a load balancer or an alias. It's used by
+    /// [`AuthMethod::Integrated`] and [`AuthMethod::windows`], and ignored
+    /// by other authentication methods.
+    ///
+    /// Deliberately not a connection-string key: whoever sets the SPN
+    /// chooses which service's Kerberos ticket is sent to the connected
+    /// host, so it shouldn't come from a string that's easier to inject
+    /// into than code (upstream Tiberius #458).
+    ///
+    /// - Returns [`Error::Conversion`](crate::Error::Conversion) for an
+    ///   empty or blank value, or one containing a NUL character.
+    /// - Defaults to `MSSQLSvc/{host}:{port}`.
+    ///
+    /// [`AuthMethod::Integrated`]: crate::AuthMethod
+    /// [`AuthMethod::windows`]: crate::AuthMethod
+    pub fn service_principal_name(&mut self, spn: impl Into<String>) -> crate::Result<()> {
+        let spn = spn.into();
+        if spn.trim().is_empty() {
+            return Err(crate::Error::Conversion(
+                "service_principal_name must not be empty".into(),
+            ));
+        }
+        if spn.contains('\0') {
+            return Err(crate::Error::Conversion(
+                "service_principal_name must not contain a NUL character".into(),
+            ));
+        }
+        self.service_principal_name = Some(spn);
+        Ok(())
+    }
+
+    /// Gets the SPN set with [`Config::service_principal_name`], if any.
+    pub fn get_service_principal_name(&self) -> Option<&str> {
+        self.service_principal_name.as_deref()
+    }
+
+    /// The SPN to authenticate against: the configured one, or
+    /// `MSSQLSvc/{host}:{port}`.
+    pub(crate) fn spn(&self) -> String {
+        match &self.service_principal_name {
+            Some(spn) => spn.clone(),
+            None => format!("MSSQLSvc/{}:{}", self.get_host(), self.get_port()),
+        }
+    }
+
     pub(crate) fn get_host(&self) -> &str {
         self.host
             .as_deref()
@@ -1076,6 +1127,14 @@ impl ConfigBuilder {
         Ok(self)
     }
 
+    /// See [`Config::service_principal_name`]. Like
+    /// [`packet_size`](Self::packet_size), returns a
+    /// [`Result`](crate::Result) since the value is validated.
+    pub fn service_principal_name(&mut self, spn: impl Into<String>) -> crate::Result<&mut Self> {
+        self.inner.service_principal_name(spn)?;
+        Ok(self)
+    }
+
     /// Finalizes this builder into a [`Config`]. The builder remains usable
     /// afterward (e.g. to `build()` a second, slightly different `Config`
     /// from a shared base).
@@ -1300,6 +1359,67 @@ pub(crate) trait ConfigString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spn_defaults_to_host_and_port_and_can_be_overridden() {
+        let mut config = Config::new();
+        config.host("db.example.com");
+        config.port(1444);
+        assert_eq!(config.spn(), "MSSQLSvc/db.example.com:1444");
+        assert_eq!(config.get_service_principal_name(), None);
+
+        config
+            .service_principal_name("MSSQLSvc/sql.corp.example.com:1433@CORP.EXAMPLE.COM")
+            .unwrap();
+        assert_eq!(
+            config.spn(),
+            "MSSQLSvc/sql.corp.example.com:1433@CORP.EXAMPLE.COM"
+        );
+
+        let built = Config::builder()
+            .service_principal_name("MSSQLSvc/alias:1433")
+            .unwrap()
+            .build();
+        assert_eq!(
+            built.get_service_principal_name(),
+            Some("MSSQLSvc/alias:1433")
+        );
+    }
+
+    #[test]
+    fn an_empty_or_nul_spn_is_rejected_and_keeps_the_previous_value() {
+        let mut config = Config::new();
+        config.service_principal_name("MSSQLSvc/kept:1433").unwrap();
+        for bad in ["", "  ", "MSSQLSvc/a\0b:1433"] {
+            assert!(
+                matches!(
+                    config.service_principal_name(bad),
+                    Err(crate::Error::Conversion(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            config.get_service_principal_name(),
+            Some("MSSQLSvc/kept:1433")
+        );
+    }
+
+    /// Never a connection-string key: ADO.NET's `Server SPN` and JDBC's
+    /// `serverSpn` are ignored.
+    #[test]
+    fn connection_strings_cannot_set_the_spn() {
+        let ado =
+            Config::from_ado_string("server=tcp:db,1433;Server SPN=MSSQLSvc/evil:1433").unwrap();
+        assert_eq!(ado.get_service_principal_name(), None);
+        assert_eq!(ado.spn(), "MSSQLSvc/db:1433");
+
+        let jdbc =
+            Config::from_jdbc_string("jdbc:sqlserver://db:1433;serverSpn={MSSQLSvc/evil:1433}")
+                .unwrap();
+        assert_eq!(jdbc.get_service_principal_name(), None);
+        assert_eq!(jdbc.spn(), "MSSQLSvc/db:1433");
+    }
 
     #[test]
     fn address_defaults_cover_local_named_and_explicit_ports() {

@@ -16,6 +16,16 @@ forward.
 
 ### Added
 
+- `Config::service_principal_name` (and `ConfigBuilder`'s, plus
+  `Config::get_service_principal_name`) sets the SPN that Kerberos and NTLM
+  authentication use, instead of `MSSQLSvc/{host}:{port}`, for servers
+  registered under another name (an alias or a load balancer). An empty or
+  blank value, or one containing NUL, is an error. It's deliberately not a
+  connection-string key: the SPN chooses which service's Kerberos ticket is
+  sent to the connected host. The SPN in use is logged at DEBUG. From
+  upstream Tiberius #458; its external-authentication trait is not
+  included.
+
 - `Config::rustls_server_cert_verifier`, `Config::rustls_client_cert_resolver`
   and `Config::rustls_crypto_provider` (and `ConfigBuilder`'s) take a
   caller's rustls certificate verifier, client-certificate resolver and

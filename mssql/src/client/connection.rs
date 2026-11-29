@@ -109,7 +109,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
         let context = {
             let mut context = Context::new();
-            context.set_spn(config.get_host(), config.get_port());
+            let spn = config.spn();
+            event!(Level::DEBUG, spn = %spn, "Service principal name");
+            context.set_spn(spn);
             context.set_send_string_parameters_as_unicode(config.send_string_parameters_as_unicode);
             context.set_lossy_codepage_decoding(config.lossy_codepage_decoding);
             context

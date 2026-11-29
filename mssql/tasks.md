@@ -660,7 +660,11 @@ findings are in [`issues.md`](issues.md)'s matching section.
   Windows CI (`test.yml:247`, a workgroup NTLM-in-SPNEGO runner) covers the
   NTLM and empty-answer path; add a named-account and a wrong-password test
   there. Kerberos needs a domain. Check `windows-sys` 0.61 against MSRV 1.98.
-- [ ] **#458 (SPN override only) — `Config::service_principal_name`.**
+- [x] **#458 (SPN override only) — `Config::service_principal_name`.** Done:
+  see commit "Add Config::service_principal_name". Unit tests cover the
+  default, the override, the rejections and that ADO.NET `Server SPN` and
+  JDBC `serverSpn` are ignored. `Context::spn` stays gated; `Config::spn`
+  is the ungated, tested source. Still not live-verified (no KDC).
   Separate it from the external-auth trait, which is deferred below. Offer it
   as an API only, **never as a connection-string key**: whoever controls the
   SPN chooses which service's Kerberos ticket goes to the connected host.
