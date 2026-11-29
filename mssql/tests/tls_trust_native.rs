@@ -82,15 +82,10 @@ fn ca_pem() -> Vec<u8> {
     std::fs::read(format!("{DIR}/ca.pem")).unwrap()
 }
 
-// macOS Security.framework rejects these fixtures before trust is even
-// checked: "The validity period in the certificate exceeds the maximum
-// allowed" (they run to 2036; Apple caps TLS server certificates far
-// shorter). Found 2026-11-29 with an `openssl s_server` probe; tracked in
-// issues.md. Linux (OpenSSL) and Windows (SChannel) CI run it.
-#[cfg_attr(
-    all(target_vendor = "apple", not(feature = "vendored-openssl")),
-    ignore = "macOS rejects the long-lived test certificate; see issues.md"
-)]
+// macOS rejects TLS server certificates valid for more than about a year
+// ("The validity period in the certificate exceeds the maximum allowed"),
+// before trust is even checked. docker/certs/mtls/generate.sh issues them
+// for 397 days; rerun it when they expire.
 #[tokio::test]
 async fn every_ca_setting_accepts_the_server_signed_by_that_ca() {
     let (seen, _) = handshake_with(|c| c.trust_cert_ca(format!("{DIR}/ca.pem"))).await;

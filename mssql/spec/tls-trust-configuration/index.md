@@ -65,9 +65,9 @@ Known gaps, each tracked as work rather than accepted:
   (`tests/tls_local.rs`) and on vendored-openssl, including rejection of a
   system-trusted certificate (`tests/tls_trust_native.rs`). native-tls
   runs that test only where it uses OpenSSL (Linux CI). Its accept test
-  is ignored on macOS (long-lived test certificates, issues.md), and
-  SChannel cannot be pointed at a test system store, so on Windows only
-  the rejection tests run.
+  runs everywhere, macOS included, since the test certificates became
+  short-lived. SChannel cannot be pointed at a test system store, so on
+  Windows only the rejection tests run.
 - TLS-TRUST-4: the native-tls and vendored-openssl backends set no TLS
   version cap. TLS 1.3 on the TDS 7.x path is therefore up to the library
   and server. Capping vendored-openssl at 1.2 did not change the

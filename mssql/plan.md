@@ -52,8 +52,12 @@ first.
 10. [x] *(optional)* Client-side check that a raw `Numeric` has at most 38
     digits (issues.md #477 note). Done: see commit "Reject Numeric values
     over 38 digits before sending".
-11. [ ] **Short-lived test certificates**, so native-tls tests run on macOS
-    (issues.md, found 2026-11-29).
+11. [x] **Short-lived test certificates**, so native-tls tests run on macOS
+    (issues.md, found 2026-11-29). Done: see commit "Issue the TLS test
+    certificates for 397 days". Renew by 2027-11-14, when `customCA.crt`
+    expires (see `docker/certs/README.md`). The older macOS native-tls
+    failure against SQL Server has a different cause and stays open in
+    issues.md.
 12. [ ] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
     found 2026-11-29).
 

@@ -423,6 +423,13 @@ It may be Security.framework and TLS-inside-PRELOGIN framing, or the
 platform's TLS policy. Worth a macOS native-tls CI lane, or a documented
 "use rustls on macOS" note, if users report it.
 
+Re-checked 2026-11-29: the certificate's validity period is not the cause.
+With a 397-day server certificate in the container, 322 live tests still
+fail this way on the default features, and `main` fails the same way.
+rustls (991 passed) and vendored-openssl (884 passed) pass on the same
+container. The server logs nothing. Next step: a packet capture of the
+PRELOGIN-wrapped handshake to see which side closes, and why.
+
 ---
 
 # Upstream issue triage, 2026-11-29 (tiberius-rs/tiberius)
@@ -537,9 +544,17 @@ build order is in [`plan.md`](plan.md).
   - **rustls:** a new bundle-only test in `tests/tls_local.rs`.
   - **Live:** the full suite passes over vendored-openssl (972) and rustls
     (983).
-- [ ] **macOS native-tls rejects the test certificates** (found 2026-11-29;
-  root cause of the "native-tls fails the TLS handshake on macOS" note at
-  the end of the August section). Probed with `openssl s_server`:
+- [x] **macOS native-tls rejects the test certificates** (found 2026-11-29).
+  Done: see commit "Issue the TLS test certificates for 397 days".
+  `docker/certs/mtls/generate.sh` regenerates that set with 397-day leaves,
+  and `server.crt` was reissued from the kept `customCA` for 397 days. The
+  accept test in `tests/tls_trust_native.rs` now runs on macOS and passes;
+  with the old certificates it fails. **Correction:** this entry first
+  called the certificate the root cause of the August note below. It
+  isn't. With the new certificate in the container, native-tls still fails
+  every live test against Azure SQL Edge, and `main` fails the same way.
+  `TrustServerCertificate=true` skips certificate validation there anyway.
+  That note stays open. Original finding: Probed with `openssl s_server`:
   Security.framework fails with "The validity period in the certificate
   exceeds the maximum allowed". `docker/certs/mtls/` runs to 2036, and the
   SQL Server test certificate (`docker/certs/server.crt`) is also
