@@ -466,9 +466,14 @@ build order is in [`plan.md`](plan.md).
 
 ## Build now
 
-- [ ] **#160** — `rows_affected()` has an extra entry when a trigger runs (or
+- [x] **#160** — `rows_affected()` has an extra entry when a trigger runs (or
   for any statement with no count, such as DECLARE, SET, IF, PRINT, or a
-  `NOCOUNT` section). Still reproducible here, by inspection.
+  `NOCOUNT` section). Done: see commit "Count only DONE tokens that carry a
+  row count". Verified live: `tests/rows_affected.rs` returned `[0, 1]`
+  before the fix. **Correction found live:** SQL Server *does* set
+  DONE_COUNT=1 on variable assignment (`DECLARE @x int = 1`, `SET @x = 2`,
+  `SELECT @x = 2`), so those still add a `1`, as the server reports. Only a
+  bare DECLARE, PRINT, IF and NOCOUNT sections send no count. Still reproducible here, by inspection.
   `ExecuteResult::new` (`result.rs:53-61`) pushes every DONE, DONEINPROC and
   non-final DONEPROC whether or not DONE_COUNT is set, and the fork's
   `rows()` doesn't mask on DONE_COUNT either (`token_done.rs:62-64`). Fix:

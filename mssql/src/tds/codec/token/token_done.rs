@@ -59,8 +59,13 @@ impl TokenDone {
         self.status.is_empty()
     }
 
-    pub(crate) fn rows(&self) -> u64 {
-        self.done_rows
+    /// The row count, only when the server marked it valid with DONE_COUNT.
+    /// Without that bit the count field means nothing: PRINT, IF, a bare
+    /// DECLARE, or anything under `SET NOCOUNT ON` (MS-TDS 2.2.7.6). Ported from upstream Tiberius `3e6afc3` / #467.
+    pub(crate) fn row_count(&self) -> Option<u64> {
+        self.status
+            .contains(DoneStatus::Count)
+            .then_some(self.done_rows)
     }
 }
 
@@ -78,16 +83,11 @@ impl Encode<BytesMut> for TokenDone {
 
 impl fmt::Display for TokenDone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.done_rows == 0 {
-            write!(f, "Done with status {:?}", self.status)
-        } else if self.done_rows == 1 {
-            write!(f, "Done with status {:?} (1 row left)", self.status)
-        } else {
-            write!(
-                f,
-                "Done with status {:?} ({} rows left)",
-                self.status, self.done_rows
-            )
+        // A count of rows affected or returned, not rows remaining: the old
+        // "(N rows left)" wording misled the reporter of upstream issue #371.
+        match self.row_count() {
+            Some(rows) => write!(f, "Done with status {:?}, row count {rows}", self.status),
+            None => write!(f, "Done with status {:?}", self.status),
         }
     }
 }
@@ -109,8 +109,8 @@ mod tests {
             .await
             .unwrap();
         assert!(!done.is_final());
-        assert_eq!(2, done.rows());
-        assert!(done.to_string().contains("2 rows left"));
+        assert_eq!(Some(2), done.row_count());
+        assert!(done.to_string().ends_with(", row count 2"));
 
         let mut encoded = BytesMut::new();
         done.encode(&mut encoded).unwrap();
@@ -121,11 +121,19 @@ mod tests {
             "Done with status BitFlags<DoneStatus>(0b0)",
             TokenDone::default().to_string()
         );
-        let one = TokenDone {
+        // Without DONE_COUNT the count field is not a count, and isn't shown.
+        let uncounted = TokenDone {
             done_rows: 1,
             ..TokenDone::default()
         };
-        assert!(one.to_string().contains("1 row left"));
+        assert_eq!(None, uncounted.row_count());
+        assert!(!uncounted.to_string().contains("row count"));
+        // A counted zero is a real zero, distinct from no count.
+        let counted_zero = TokenDone {
+            status: DoneStatus::Count.into(),
+            ..TokenDone::default()
+        };
+        assert_eq!(Some(0), counted_zero.row_count());
     }
 
     #[tokio::test]
@@ -140,6 +148,6 @@ mod tests {
             .context_mut()
             .set_version(crate::tds::codec::FeatureLevel::SqlServer2000);
         let done = TokenDone::decode(&mut reader).await.unwrap();
-        assert_eq!(9, done.rows());
+        assert_eq!(Some(9), done.row_count());
     }
 }

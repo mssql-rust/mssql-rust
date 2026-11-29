@@ -52,10 +52,13 @@ impl<'a> ExecuteResult {
 
         while let Some(token) = token_stream.try_next().await? {
             match token {
+                // Only tokens carrying a valid count (DONE_COUNT) belong
+                // here; PRINT, IF, a bare DECLARE, a trigger's PRINT and
+                // `NOCOUNT` sections send none (upstream issue #160).
                 ReceivedToken::DoneProc(done) if done.is_final() => (),
-                ReceivedToken::DoneProc(done) => rows_affected.push(done.rows()),
-                ReceivedToken::DoneInProc(done) => rows_affected.push(done.rows()),
-                ReceivedToken::Done(done) => rows_affected.push(done.rows()),
+                ReceivedToken::DoneProc(done)
+                | ReceivedToken::DoneInProc(done)
+                | ReceivedToken::Done(done) => rows_affected.extend(done.row_count()),
                 _ => (),
             }
         }
@@ -63,8 +66,17 @@ impl<'a> ExecuteResult {
         Ok(Self { rows_affected })
     }
 
-    /// A slice of numbers of rows affected in the same order as the given
-    /// queries.
+    /// A slice of numbers of rows affected, one per statement that reported
+    /// a count, in execution order.
+    ///
+    /// Statements without a row count (`PRINT`, a `DECLARE` without an
+    /// initial value, control flow such as `IF`, anything under
+    /// `SET NOCOUNT ON`) add no entry. SQL Server does count a variable
+    /// assignment (`DECLARE @x int = 1`, `SET @x = 1`, `SELECT @x = 1`) as one
+    /// row, so each of those adds a `1`. A trigger that
+    /// changes rows without `SET NOCOUNT ON` reports its own count, and the
+    /// server sends it like any other; use `SET NOCOUNT ON` in triggers to
+    /// keep the slice to your own statements.
     pub fn rows_affected(&self) -> &[u64] {
         self.rows_affected.as_slice()
     }

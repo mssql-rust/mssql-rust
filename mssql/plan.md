@@ -21,8 +21,8 @@ first.
 2. [x] **#473 — UTF-8 collations decoded as UTF-8.** Done: see commit
    "Decode UTF-8 collations as UTF-8". Today they decode as
    Windows-1252 mojibake with no error. Live test on SQL Server 2019+.
-3. [ ] **DONE_COUNT mask + #160 `rows_affected` extra entries + #371 trace
-   text.** All three are in the same two files (`token_done.rs`,
+3. [x] **DONE_COUNT mask + #160 `rows_affected` extra entries + #371 trace
+   text.** Done: see commit "Count only DONE tokens that carry a row count". All three are in the same two files (`token_done.rs`,
    `result.rs`), so land them as one change. List the change in
    `rows_affected().len()` under CHANGELOG "Changed".
 4. [ ] **#125 — `i64` widening from `I32`/`I16`/`U8`.**

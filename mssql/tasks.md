@@ -497,13 +497,15 @@ findings are in [`issues.md`](issues.md)'s matching section.
   the fix and passes after, and the CP437/CP850 tests still pass. Semver:
   bug fix (`Collation::encoding()` returns a different value), CHANGELOG
   "Fixed".
-- [ ] **`TokenDone::rows()` DONE_COUNT mask** (from #467 and upstream
+- [x] **`TokenDone::rows()` DONE_COUNT mask** (from #467 and upstream
   `3e6afc3`; fork-only gap). `token_done.rs:62-64` returns `done_rows` even
   when DONE_COUNT is clear. Upstream masks it. Port `row_count() ->
   Option<u64>` and #467's "zero vs. missing count" unit test. This is the
   first half of issue #160's fix (see `issues.md`). Also rename the
   misleading `"(N rows left)"` trace text (`token_done.rs:84,89`), which
   caused issue #371, to a row count printed only when DONE_COUNT is set.
+  Done: see commit "Count only DONE tokens that carry a row count". Verified
+  live.
 
 ## Build with modifications
 

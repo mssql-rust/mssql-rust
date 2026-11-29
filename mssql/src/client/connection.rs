@@ -1487,7 +1487,7 @@ mod timeout_tests {
     #[tokio::test]
     async fn non_final_done_proc_reports_its_affected_row_count() {
         let mut payload = vec![TokenType::DoneProc as u8];
-        payload.extend_from_slice(&1u16.to_le_bytes()); // MORE
+        payload.extend_from_slice(&0x11u16.to_le_bytes()); // MORE | COUNT
         payload.extend_from_slice(&0u16.to_le_bytes());
         payload.extend_from_slice(&99u64.to_le_bytes());
         payload.push(TokenType::DoneProc as u8);
@@ -1500,19 +1500,40 @@ mod timeout_tests {
     }
 
     #[tokio::test]
+    async fn done_tokens_without_a_count_add_no_affected_row_entry() {
+        // Upstream issue #160: a trigger's PRINT ends in a DONEINPROC
+        // without DONE_COUNT, which used to add a bogus entry.
+        let mut payload = Vec::new();
+        for (ty, status, rows) in [
+            (TokenType::DoneInProc, 0x01u16, 7u64), // MORE only: PRINT in a trigger
+            (TokenType::DoneInProc, 0x11, 1),       // MORE | COUNT: the INSERT
+            (TokenType::DoneInProc, 0x11, 0),       // a counted zero is kept
+            (TokenType::Done, 0x00, 3),             // final, no count
+        ] {
+            payload.push(ty as u8);
+            payload.extend_from_slice(&status.to_le_bytes());
+            payload.extend_from_slice(&0u16.to_le_bytes());
+            payload.extend_from_slice(&rows.to_le_bytes());
+        }
+        let mut connection = incoming_connection(&payload);
+        let result = crate::ExecuteResult::new(&mut connection).await.unwrap();
+        assert_eq!(&[1, 0], result.rows_affected());
+    }
+
+    #[tokio::test]
     async fn flush_done_handles_success_and_missing_done() {
         let mut done = vec![TokenType::Done as u8];
-        done.extend_from_slice(&0u16.to_le_bytes());
+        done.extend_from_slice(&0x10u16.to_le_bytes()); // COUNT
         done.extend_from_slice(&0u16.to_le_bytes());
         done.extend_from_slice(&5u64.to_le_bytes());
         let mut connection = incoming_connection(&done);
         assert_eq!(
-            5,
+            Some(5),
             TokenStream::new(&mut connection)
                 .flush_done()
                 .await
                 .unwrap()
-                .rows()
+                .row_count()
         );
 
         let status_only = [TokenType::ReturnStatus as u8, 0, 0, 0, 0];

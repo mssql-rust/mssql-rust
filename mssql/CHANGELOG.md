@@ -14,6 +14,21 @@ forward.
 
 ## Unreleased
 
+### Changed
+
+- `ExecuteResult::rows_affected()` now lists only statements for which SQL
+  Server reported a row count. Before, every DONE token added an entry, so
+  `PRINT` (including a `PRINT` inside a trigger), `IF`, a `DECLARE` without
+  an initial value, and statements under `SET NOCOUNT ON` added bogus
+  entries: an insert into a table with a printing trigger returned `[0, 1]`
+  instead of `[1]` (upstream Tiberius issue #160). Code that indexes
+  `rows_affected()` by statement position in a mixed batch should check its
+  assumptions. Two caveats: SQL Server counts a variable assignment as one
+  row, and a trigger that changes rows without `SET NOCOUNT ON` reports its
+  own count. `total()` is unaffected except where a count-less token carried
+  a non-zero value. Ported the DONE_COUNT check from upstream `3e6afc3` /
+  #467.
+
 ### Fixed
 
 - Text in a `*_UTF8` collation (SQL Server 2019 and later) is now decoded
@@ -22,6 +37,10 @@ forward.
   `sql_variant` values, and will affect `varchar` columns once the client
   requests UTF-8 support. `Collation::encoding()` now returns UTF-8 for these
   collations. Ported from upstream Tiberius #473; thanks to its author.
+- TRACE output for DONE tokens no longer says "(N rows left)". It now
+  says "row count N", and only when the server marked the count valid. The
+  old wording described a count of rows affected or returned as rows
+  remaining, which misled the reporter of upstream issue #371.
 - Server error messages are no longer logged at the ERROR level. The text of
   a server message can include data values, such as a duplicate key or a
   value that failed to convert. The ERROR event now records only the error
