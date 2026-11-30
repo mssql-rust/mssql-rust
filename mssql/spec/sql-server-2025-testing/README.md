@@ -78,9 +78,12 @@ Requirements are cited by ID (for example `SS25-2`).
   existing practice for 2017 to 2022. The tag list confirms
   `2025-CU11-ubuntu-24.04` (and `-ubuntu-22.04`) exist, so SS25-2 can be
   met.
+- Conforms: SS25-3. `docker/docker-mssql-2025.dockerfile` pins
+  `2025-CU11-ubuntu-24.04`, `docker-compose.yml` has `mssql-2025`, and
+  `docker/test-server.sh` builds and runs `mssql-*` images as
+  `linux/amd64` (`IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435
+  ./docker/test-server.sh up` runs it beside another server).
 - Gaps:
-  - SS25-3: there is no `docker/docker-mssql-2025.dockerfile`, and no
-    `mssql-2025` service in `docker-compose.yml`;
   - SS25-8: the CI matrix stops at 2022;
   - SS25-7 and SS25-9: no 2025 run has been made yet, here or in CI.
     That blocks plan.md's 4.0 item 4 (#472).

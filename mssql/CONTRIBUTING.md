@@ -47,6 +47,18 @@ Docker Compose (pick whichever version you want to test against):
 DOCKER_BUILDKIT=1 docker compose up -d mssql-2022
 ```
 
+Or with Podman (or Docker), using the script that waits until the server
+accepts logins. `IMAGE` picks `docker/docker-$IMAGE.dockerfile`, for example
+SQL Server 2025 on port 1435, beside a server already on 1433:
+
+```sh
+IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435 ./docker/test-server.sh up
+```
+
+The SQL Server images are x86_64 only. On Apple silicon, turn on Rosetta in
+the Podman machine (`podman machine init --rosetta`) or in Docker Desktop.
+See [`spec/sql-server-2025-testing`](spec/sql-server-2025-testing/index.md).
+
 Set the connection string the tests read (`.envrc` has a ready-to-use default
 if you use [direnv](https://direnv.net/)):
 

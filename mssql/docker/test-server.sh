@@ -11,9 +11,14 @@
 #   export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true'
 #   cargo test
 #
-# IMAGE selects the flavour; the default works on both x86_64 and arm64.
-# The full SQL Server images are x86_64 only, so on an arm64 machine
-# (Apple silicon) they either refuse to run or run under emulation.
+# IMAGE selects the flavour (a docker/docker-$IMAGE.dockerfile); the
+# default works on both x86_64 and arm64. The full SQL Server images
+# (mssql-2017 to mssql-2025) are x86_64 only, so they are built and run as
+# linux/amd64. On Apple silicon, enable Rosetta in the Podman machine
+# (`podman machine init --rosetta`) or Docker Desktop: SQL Server crashes
+# under QEMU. NAME and PORT let one run beside another server, e.g.
+#
+#   IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435 ./docker/test-server.sh up
 
 set -euo pipefail
 
@@ -23,13 +28,17 @@ PORT="${PORT:-1433}"
 IMAGE="${IMAGE:-azure-sql-edge}"
 PASSWORD='<YourStrong@Passw0rd>'
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "$IMAGE" in
+  mssql-*) PLATFORM=(--platform linux/amd64) ;;
+  *) PLATFORM=() ;;
+esac
 
 case "${1:-up}" in
   up)
     echo "engine: $ENGINE   image: $IMAGE   port: $PORT"
-    "$ENGINE" build -q -f "$HERE/docker-$IMAGE.dockerfile" -t "$NAME:local" "$HERE"
+    "$ENGINE" build -q ${PLATFORM[@]+"${PLATFORM[@]}"} -f "$HERE/docker-$IMAGE.dockerfile" -t "$NAME:local" "$HERE"
     "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" run -d --name "$NAME" \
+    "$ENGINE" run -d ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
       -e ACCEPT_EULA=Y \
       -e "MSSQL_SA_PASSWORD=$PASSWORD" \
       -e "SA_PASSWORD=$PASSWORD" \
