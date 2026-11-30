@@ -95,4 +95,16 @@ Requirements are cited by ID (for example `SS25-2`).
     `ThreadContextSignals.cpp:414`). SQL Server 2022 runs on the same
     machine. So the 2025 run has to happen on x86_64, which SS25-8's CI
     entry provides. That blocks plan.md's 4.0 item 4 (#472).
+  - Diagnosis (macOS 27.2.1, M4 Max): the crash comes before SQL Server
+    writes its first log line. `strace` shows SQLPAL taking a `SIGSEGV`
+    (`SEGV_ACCERR`, its emulation of Windows access-violation handling)
+    and returning from the handler with a changed AVX state header in the
+    signal frame. Rosetta's `rt_sigreturn` asserts that header is
+    unchanged and traps (`SIGTRAP`, exit 133). Rosetta reports `avx` and
+    `avx2` but not `xsave` in `/proc/cpuinfo`. 2022's SQLPAL doesn't
+    touch the header, so it runs. This is a Rosetta limitation, not
+    something the crate or the image setup can fix: Podman closed it as
+    not planned (containers/podman#28184), Microsoft lists it in
+    microsoft/mssql-docker#943 and #955 and doesn't support emulation.
+    OrbStack is reported to run 2025, but this project doesn't use it.
 - `CONTRIBUTING.md`'s "Running the tests" doesn't mention 2025 yet.
