@@ -14,6 +14,16 @@ forward.
 
 ## Unreleased
 
+### Changed (breaking)
+
+- `QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLevel`
+  and `Error` are now `#[non_exhaustive]`, so later releases can add
+  stream items, SQL Server types (SQL Server 2025's `json` and `vector`),
+  authentication methods, encryption levels and errors without another
+  major release (spec/public-enum-evolution). Migration: add a wildcard
+  arm (`_ => ...`) to every `match` on these enums outside this crate.
+  Matching a single variant with `if let` or `matches!` needs no change.
+
 ### Added
 
 - `Config::service_principal_name` (and `ConfigBuilder`'s, plus

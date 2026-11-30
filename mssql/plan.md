@@ -101,11 +101,14 @@ first.
 
 Group these so users take one migration, not several.
 
-1. [ ] **Mark the growing public enums `#[non_exhaustive]`:** `QueryItem`,
+1. [x] **Mark the growing public enums `#[non_exhaustive]`:** `QueryItem`,
    `ColumnType`, `TypeInfo`. This is required by
    [`spec/public-enum-evolution`](spec/public-enum-evolution/index.md), and
    it is what lets the items below, and later ones, land without another
    major release.
+   **Done** on branch `release/4.0`, which holds the 4.0 work so the 3.x
+   branch stays releasable. `AuthMethod`, `EncryptionLevel` and `Error`
+   are included too, so users take one migration.
 2. [ ] **Strict UTF-16 decoding by default** (issues.md #476 b).
    **Decided 2026-11-29: yes.** Port upstream #451's opt-in so lossy
    decoding becomes the explicit choice. Silent U+FFFD substitution conflicts with

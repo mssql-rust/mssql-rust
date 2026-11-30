@@ -43,6 +43,9 @@ pub type SqlBulkCopyOptions = BitFlags<SqlBulkCopyOption>;
 /// an `ORDER` hint.
 ///
 /// [`Client::bulk_insert_with_options`]: crate::Client::bulk_insert_with_options
+///
+/// Exhaustive on purpose (spec/public-enum-evolution ENUM-6): a sort order
+/// is ascending or descending, and callers may match on both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortOrder {
     /// Ascending order (`ASC`).

@@ -140,6 +140,7 @@ async fn utf8_support_changes_only_the_column_type() -> mssql::Result<()> {
                     );
                 }
                 QueryItem::Row(row) => rows.push(row),
+                other => panic!("unexpected item: {other:?}"),
             }
         }
         assert_eq!(rows.len(), 2, "utf8_support={enabled}");

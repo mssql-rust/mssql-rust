@@ -538,6 +538,7 @@ where
             QueryItem::Row(row) => {
                 assert_eq!(Some("b".repeat(2095).as_str()), row.get(0));
             }
+            other => panic!("unexpected item: {other:?}"),
         }
     }
 
@@ -585,6 +586,7 @@ where
             QueryItem::Row(row) => {
                 assert_eq!(Some("b"), row.get(0))
             }
+            other => panic!("unexpected item: {other:?}"),
         }
     }
 

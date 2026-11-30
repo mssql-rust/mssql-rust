@@ -22,6 +22,9 @@ enum_into_int!(RequestType => u16);
 
 /// The isolation level for [`Client::begin_transaction_with_isolation`].
 ///
+/// Exhaustive on purpose (spec/public-enum-evolution ENUM-6): these are
+/// SQL Server's isolation levels, the full set MS-TDS 2.2.6.9 defines.
+///
 /// [`Client::begin_transaction_with_isolation`]: crate::Client::begin_transaction_with_isolation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]

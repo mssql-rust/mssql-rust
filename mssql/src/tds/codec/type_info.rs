@@ -15,6 +15,9 @@ const MAX_LENGTH_MARKER: u16 = 0xffff;
 const MAX_LENGTH_DECLARED: usize = 0xffff_ffff;
 
 /// A length of a column in bytes or characters.
+///
+/// Exhaustive on purpose (spec/public-enum-evolution ENUM-6): a length is
+/// either declared or `max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeLength {
     /// The number of bytes (or characters) reserved in the column.
@@ -25,6 +28,7 @@ pub enum TypeLength {
 
 /// Describes a type of a column.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TypeInfo {
     /// A type with a size fixed by its type alone (e.g. `INT`, `BIT`).
     FixedLen(FixedLenType),

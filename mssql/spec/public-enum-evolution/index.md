@@ -36,13 +36,16 @@ Requirements are cited by ID (for example `ENUM-2`).
   already extended once is not closed: `EncryptionLevel` gained `Strict`
   with TDS 8.0.
 
-## Conformance on 2026-11-29
+## Conformance on 2026-11-30
 
 - Conforms: `ColumnData` (`#[non_exhaustive]` since 3.0.0), and
   `BatchItem` (`#[non_exhaustive]` from its first release, upstream #468).
-- Gaps, scheduled for 4.0 (plan.md): `QueryItem`
-  (`src/tds/stream/query.rs:489`), `ColumnType` (`src/row.rs:36`) and
-  `TypeInfo` (`src/tds/codec/type_info.rs:28`) are exhaustive. Upstream
-  #467 and #472 cannot land until they are not. `AuthMethod`
-  (`src/client/auth.rs:54`) and `EncryptionLevel` (`src/tds.rs:19`) are
-  exhaustive too, and are candidates for the same release.
+- Conforms from 4.0 (`release/4.0`): `QueryItem`, `ColumnType`,
+  `TypeInfo`, `AuthMethod` (whose variants already depend on enabled
+  features), `EncryptionLevel` and `Error`.
+- Exhaustive on purpose under ENUM-6, recorded in their doc comments:
+  `SortOrder`, `TypeLength` and `IsolationLevel`.
+- Not applicable: `SqlBulkCopyOption` and `ColumnFlag` are bit flags used
+  through `BitFlags`, not matched. `DoneStatus`, `FixedLenType` and
+  `VarLenType` are not re-exported, so code outside the crate cannot name
+  them (the latter two appear only as `TypeInfo` payloads).

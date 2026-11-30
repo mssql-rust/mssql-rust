@@ -7,6 +7,7 @@ use thiserror::Error;
 /// A unified error enum that contains several errors that might occurr during
 /// the lifecycle of this driver
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     #[error("An error occurred during the attempt of performing I/O: {}", message)]
     /// An error occurred when performing I/O to the server.

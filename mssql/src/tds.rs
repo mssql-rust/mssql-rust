@@ -16,6 +16,7 @@ pub(crate) const HEADER_BYTES: usize = 8;
 uint_enum! {
     /// The configured encryption level specifying if encryption is required
     #[repr(u8)]
+    #[non_exhaustive]
     pub enum EncryptionLevel {
         /// Only use encryption for the login procedure
         Off = 0,

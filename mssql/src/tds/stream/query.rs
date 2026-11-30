@@ -255,6 +255,9 @@ where
 ///         QueryItem::Row(row) => {
 ///             assert_eq!(Some(2), row.get(0));
 ///         }
+///         // `QueryItem` is `#[non_exhaustive]`: later releases may add
+///         // item kinds, which this arm skips.
+///         _ => {}
 ///     }
 /// }
 /// # Ok(())
@@ -650,6 +653,7 @@ impl ResultMetadata {
 
 /// Resulting data from a query.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum QueryItem {
     /// A single row of data.
     Row(Row),

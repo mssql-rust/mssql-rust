@@ -51,6 +51,7 @@ impl Debug for WindowsAuth {
 
 /// Defines the method of authentication to the server.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AuthMethod {
     /// Authenticate directly with SQL Server.
     SqlServer(SqlServerAuth),

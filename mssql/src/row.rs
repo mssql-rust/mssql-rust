@@ -33,6 +33,7 @@ impl Column {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 /// The type of the column.
+#[non_exhaustive]
 pub enum ColumnType {
     /// The column doesn't have a specified type.
     Null,
