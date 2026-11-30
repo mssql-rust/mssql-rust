@@ -39,8 +39,9 @@ async fn a_named_account_logs_in() -> mssql::Result<()> {
     let mut conn = connect_as(&user, &password).await?;
     let row = conn
         .simple_query(
-            "SELECT SYSTEM_USER, auth_scheme FROM sys.dm_exec_connections \
-             WHERE session_id = @@SPID",
+            // CONNECTIONPROPERTY needs no permission; sys.dm_exec_connections
+            // needs VIEW SERVER STATE, which a plain login doesn't have.
+            "SELECT SYSTEM_USER, CAST(CONNECTIONPROPERTY('auth_scheme') AS nvarchar(40))",
         )
         .await?
         .into_row()
@@ -64,8 +65,11 @@ async fn a_wrong_password_is_a_login_failure() -> mssql::Result<()> {
     let Err(err) = connect_as(&user, "certainly-not-the-password").await else {
         panic!("a wrong password logged in");
     };
+    // 18456 is "Login failed for user". Over NTLM, a local account's failed
+    // logon comes back as 18452 ("untrusted domain") instead: the server
+    // can't tell a bad password from an account it can't verify.
     assert!(
-        matches!(&err, mssql::error::Error::Server(e) if e.code() == 18456),
+        matches!(&err, mssql::error::Error::Server(e) if matches!(e.code(), 18452 | 18456)),
         "{err:?}"
     );
     Ok(())
