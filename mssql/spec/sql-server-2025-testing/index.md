@@ -85,6 +85,12 @@ Requirements are cited by ID (for example `SS25-2`).
   ./docker/test-server.sh up` runs it beside another server).
 - Gaps:
   - SS25-8: the CI matrix stops at 2022;
-  - SS25-7 and SS25-9: no 2025 run has been made yet, here or in CI.
-    That blocks plan.md's 4.0 item 4 (#472).
+  - SS25-7 and SS25-9: no 2025 run has been made yet. On this
+    project's Apple silicon host (Podman 6.2.1, `applehv` machine with
+    Rosetta), `2025-CU11-ubuntu-24.04` exits with code 133 a few seconds
+    after start, on a Rosetta assertion
+    (`x86_avx_state_ptr->xsave_header.xfeatures == kSupportedXFeatureBits`,
+    `ThreadContextSignals.cpp:414`). SQL Server 2022 runs on the same
+    machine. So the 2025 run has to happen on x86_64, which SS25-8's CI
+    entry provides. That blocks plan.md's 4.0 item 4 (#472).
 - `CONTRIBUTING.md`'s "Running the tests" doesn't mention 2025 yet.
