@@ -296,6 +296,10 @@ pub(crate) fn encode(dst: &mut bytes::BytesMut, value: ColumnData<'_>) -> crate:
             fixed(&mut body, FixedLenType::Float8);
             body.put_f64_le(v);
         }
+        ColumnData::Money(Some(v)) => {
+            fixed(&mut body, FixedLenType::Money);
+            super::money::encode_scaled(&mut body, 8, v, false)?;
+        }
         ColumnData::DateTime(Some(dt)) => {
             fixed(&mut body, FixedLenType::Datetime);
             crate::tds::codec::Encode::encode(dt, &mut body)?;

@@ -15,13 +15,14 @@ use uuid::Uuid;
 /// |`i32`|`int`|
 /// |`i64`|`bigint`|
 /// |`f32`|`float(24)`|
-/// |`f64`|`float(53)`|
+/// |`f64`|`float(53)`, and `money`/`smallmoney` (rounded)|
 /// |`bool`|`bit`|
 /// |`String`/`&str`|`nvarchar`/`varchar`/`nchar`/`char`/`ntext`/`text`|
 /// |`Vec<u8>`/`&[u8]`|`binary`/`varbinary`/`image`|
 /// |[`Uuid`]|`uniqueidentifier`|
-/// |[`Numeric`](crate::numeric::Numeric)|`numeric`/`decimal`|
-/// |`Decimal` (with feature flag `rust_decimal`, see [`crate::numeric`])|`numeric`/`decimal`|
+/// |[`Numeric`](crate::numeric::Numeric)|`numeric`/`decimal`, and `money`/`smallmoney` (exact)|
+/// |`Decimal` (with feature flag `rust_decimal`, see [`crate::numeric`])|`numeric`/`decimal`/`money`/`smallmoney`|
+/// |`BigDecimal` (with feature flag `bigdecimal`, see [`crate::numeric`])|`numeric`/`decimal`/`money`/`smallmoney`|
 /// |[`XmlData`](crate::xml::XmlData)|`xml`|
 /// |`jiff::civil::DateTime` (with feature flag `jiff`)|`datetime`/`datetime2`/`smalldatetime`|
 /// |`jiff::civil::Date` (with feature flag `jiff`)|`date`|
@@ -89,9 +90,26 @@ from_sql!(
 // Same reasoning for the two floating-point widths: a NULL `float(24)` is
 // always `F32(None)`, a NULL `float(53)` always `F64(None)`.
 from_sql!(f32: ColumnData::F32(val) => (*val, val), ColumnData::F64(None) => (None, None));
-from_sql!(f64: ColumnData::F64(val) => (*val, val), ColumnData::F32(None) => (None, None));
+from_sql!(
+    f64:
+        ColumnData::F64(val) => (*val, val),
+        ColumnData::F32(None) => (None, None),
+        // Rounded, as `money` always read before 4.0. Read `Numeric` (or
+        // `Decimal`/`BigDecimal`) for the exact value.
+        ColumnData::Money(val) => (
+            val.map(crate::tds::codec::scaled_to_f64),
+            val.map(crate::tds::codec::scaled_to_f64)
+        )
+);
 from_sql!(Uuid: ColumnData::Guid(val) => (*val, val));
-from_sql!(Numeric: ColumnData::Numeric(n) => (*n, n));
+from_sql!(
+    Numeric:
+        ColumnData::Numeric(n) => (*n, n),
+        ColumnData::Money(v) => (
+            v.map(crate::tds::codec::scaled_to_numeric),
+            v.map(crate::tds::codec::scaled_to_numeric)
+        )
+);
 
 impl FromSqlOwned for XmlData {
     fn from_sql_owned(value: ColumnData<'static>) -> crate::Result<Option<Self>> {

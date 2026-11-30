@@ -5,16 +5,15 @@ where
     R: SqlReadBytes + Unpin,
 {
     let res = match len {
-        0 => ColumnData::F64(None),
-        4 => ColumnData::F64(Some(f64::from(src.read_i32_le().await?) / 1e4)),
-        8 => ColumnData::F64(Some({
-            let high = f64::from(src.read_i32_le().await?);
-            let low = f64::from(src.read_u32_le().await?);
-
-            // `high` is a 32-bit value, so `high * 2^32` is exact in an f64
-            // (RCA-CONV-4); only the final sum rounds, once.
-            (high * 4_294_967_296.0 + low) / 1e4
-        })),
+        0 => ColumnData::Money(None),
+        4 => ColumnData::Money(Some(i64::from(src.read_i32_le().await?))),
+        8 => {
+            // The high i32, then the low u32: one i64's bit pattern
+            // (RCA-BIT-2), so the value is exact.
+            let [h0, h1, h2, h3] = src.read_i32_le().await?.to_le_bytes();
+            let [l0, l1, l2, l3] = src.read_u32_le().await?.to_le_bytes();
+            ColumnData::Money(Some(i64::from_le_bytes([l0, l1, l2, l3, h0, h1, h2, h3])))
+        }
         _ => {
             return Err(Error::Protocol(
                 format!("money: length of {} is invalid", len).into(),
@@ -35,6 +34,32 @@ where
 // NOT NULL column (`FixedLen(Money/Money4)`) takes the raw bytes.
 
 const MONEY_SCALE: u32 = 4;
+
+/// A `ColumnData::Money` value as `f64`: today's `row.get::<f64>()`
+/// arithmetic. `high * 2^32` is exact in an f64 (RCA-CONV-4), so only the
+/// sum and the division round.
+pub(crate) fn scaled_to_f64(scaled: i64) -> f64 {
+    let [l0, l1, l2, l3, h0, h1, h2, h3] = scaled.to_le_bytes();
+    let high = f64::from(i32::from_le_bytes([h0, h1, h2, h3]));
+    let low = f64::from(u32::from_le_bytes([l0, l1, l2, l3]));
+    (high * 4_294_967_296.0 + low) / 1e4
+}
+
+/// A `ColumnData::Money` value as an exact `Numeric` with scale 4.
+pub(crate) fn scaled_to_numeric(scaled: i64) -> crate::tds::Numeric {
+    crate::tds::Numeric::new_with_scale(i128::from(scaled), 4)
+}
+
+/// Encodes a `ColumnData::Money` value, which is already scaled.
+pub(crate) fn encode_scaled(
+    dst: &mut impl bytes::BufMut,
+    len: usize,
+    scaled: i64,
+    length_prefixed: bool,
+) -> crate::Result<()> {
+    let shown = scaled_to_numeric(scaled);
+    put_scaled(dst, len, i128::from(scaled), &shown, length_prefixed)
+}
 
 /// Range-checks an already-scaled value (held in i128, so nothing has
 /// wrapped yet) against the column width and writes it.

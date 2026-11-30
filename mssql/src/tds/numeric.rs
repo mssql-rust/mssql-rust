@@ -374,6 +374,9 @@ mod decimal {
         fn from_sql(data: &'a ColumnData<'static>) -> crate::Result<Option<Self>> {
             match data {
                 ColumnData::Numeric(num) => num.map(numeric_to_decimal).transpose(),
+                ColumnData::Money(v) => v
+                    .map(|v| numeric_to_decimal(crate::tds::codec::scaled_to_numeric(v)))
+                    .transpose(),
                 _ => Err(crate::Error::Conversion(
                     format!("cannot interpret {:?} as an Decimal value", data).into(),
                 )),
@@ -441,11 +444,14 @@ mod bigdecimal_ {
     use crate::ColumnData;
     use num_traits::ToPrimitive;
 
-    from_sql!(BigDecimal: ColumnData::Numeric(ref num) => num.map(|num| {
-        let int = BigInt::from(num.value());
+    from_sql!(BigDecimal:
+        ColumnData::Numeric(ref num) => num.map(|num| {
+            let int = BigInt::from(num.value());
 
-        BigDecimal::new(int, i64::from(num.scale()))
-    }));
+            BigDecimal::new(int, i64::from(num.scale()))
+        }),
+        ColumnData::Money(ref v) => v.map(|v| BigDecimal::new(BigInt::from(v), 4))
+    );
 
     fn numeric_parameter(parts: Option<(BigInt, i64)>) -> ColumnData<'static> {
         let Some((coefficient, scale)) = parts else {
@@ -947,6 +953,30 @@ mod tests {
                 Error::Protocol(message.into())
             );
         }
+    }
+
+    #[cfg(all(feature = "rust_decimal", feature = "tds73"))]
+    #[test]
+    fn rust_decimal_reads_money_exactly() {
+        use crate::{ColumnData, FromSql};
+        use rust_decimal::Decimal;
+        let money = ColumnData::Money(Some(9_007_199_254_740_990_001));
+        let value = Decimal::from_sql(&money).unwrap().unwrap();
+        assert_eq!(value.to_string(), "900719925474099.0001");
+        assert_eq!(Decimal::from_sql(&ColumnData::Money(None)).unwrap(), None);
+    }
+
+    #[cfg(all(feature = "bigdecimal", feature = "tds73"))]
+    #[test]
+    fn bigdecimal_reads_money_exactly() {
+        use crate::{ColumnData, FromSql};
+        let money = ColumnData::Money(Some(i64::MIN));
+        let value = BigDecimal::from_sql(&money).unwrap().unwrap();
+        assert_eq!(value.to_string(), "-922337203685477.5808");
+        assert_eq!(
+            BigDecimal::from_sql(&ColumnData::Money(None)).unwrap(),
+            None
+        );
     }
 
     #[cfg(all(feature = "rust_decimal", feature = "tds73"))]

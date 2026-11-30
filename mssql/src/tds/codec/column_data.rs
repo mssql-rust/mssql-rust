@@ -14,6 +14,7 @@ mod guid;
 mod image;
 mod int;
 mod money;
+pub(crate) use money::{scaled_to_f64, scaled_to_numeric};
 mod plp;
 mod sql_variant;
 mod string;
@@ -74,6 +75,11 @@ pub enum ColumnData<'a> {
     Binary(Option<Cow<'a, [u8]>>),
     /// Numeric value (a decimal).
     Numeric(Option<Numeric>),
+    /// A `money` or `smallmoney` value, exactly: the wire's integer, in
+    /// ten-thousandths (`12.3456` is `123456`). Read it as `f64` (rounded,
+    /// as before 4.0) or exactly as [`Numeric`], `rust_decimal::Decimal` or
+    /// `bigdecimal::BigDecimal`.
+    Money(Option<i64>),
     /// XML data.
     Xml(Option<Cow<'a, XmlData>>),
     /// DateTime value.
@@ -155,6 +161,7 @@ impl<'a> ColumnData<'a> {
                 format!("numeric({},{})", n.precision(), n.scale()).into()
             }
             ColumnData::Numeric(None) => "numeric".into(),
+            ColumnData::Money(_) => "money".into(),
             ColumnData::Xml(_) => "xml".into(),
             ColumnData::DateTime(_) => "datetime".into(),
             ColumnData::SmallDateTime(_) => "smalldatetime".into(),
@@ -188,6 +195,7 @@ impl<'a> ColumnData<'a> {
             | ColumnData::I64(None)
             | ColumnData::F32(None)
             | ColumnData::F64(None)
+            | ColumnData::Money(None)
             | ColumnData::Guid(None) => false,
             other => other.is_null(),
         }
@@ -206,6 +214,7 @@ impl<'a> ColumnData<'a> {
             ColumnData::Guid(v) => v.is_none(),
             ColumnData::Binary(v) => v.is_none(),
             ColumnData::Numeric(v) => v.is_none(),
+            ColumnData::Money(v) => v.is_none(),
             ColumnData::Xml(v) => v.is_none(),
             ColumnData::DateTime(v) => v.is_none(),
             ColumnData::SmallDateTime(v) => v.is_none(),
@@ -458,12 +467,19 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 dst.extend_from_slice(&header);
                 dst.put_f64_le(val);
             }
-            // `money`/`smallmoney` decode to ColumnData::F64 regardless of
-            // their on-wire width (see token_col_metadata.rs and
-            // column_data/money.rs), so on encode -- needed for bulk_insert,
-            // which type-checks against the target column's declared
-            // metadata -- the actual width to use comes from `vlc.len()`,
-            // not from the ColumnData variant.
+            // `money`/`smallmoney` share one ColumnData variant whatever
+            // their on-wire width, so on encode (bulk_insert, which
+            // type-checks against the target column's declared metadata)
+            // the width comes from `vlc.len()`. `F64` and `Numeric` are
+            // accepted too.
+            (ColumnData::Money(opt), Some(TypeInfo::VarLenSized(vlc)))
+                if vlc.r#type() == VarLenType::Money =>
+            {
+                match opt {
+                    Some(v) => money::encode_scaled(&mut **dst, vlc.len(), v, true)?,
+                    None => dst.put_u8(0),
+                }
+            }
             (ColumnData::F64(opt), Some(TypeInfo::VarLenSized(vlc)))
                 if vlc.r#type() == VarLenType::Money =>
             {
@@ -483,6 +499,12 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             // NOT NULL money/smallmoney columns arrive as FixedLen: raw bytes,
             // no length prefix. These used to hit the "invalid data type"
             // catch-all, so they couldn't be bulk-inserted at all.
+            (ColumnData::Money(Some(v)), Some(TypeInfo::FixedLen(ty)))
+                if matches!(ty, FixedLenType::Money | FixedLenType::Money4) =>
+            {
+                let len = if *ty == FixedLenType::Money { 8 } else { 4 };
+                money::encode_scaled(&mut **dst, len, v, false)?;
+            }
             (ColumnData::F64(Some(val)), Some(TypeInfo::FixedLen(ty)))
                 if matches!(ty, FixedLenType::Money | FixedLenType::Money4) =>
             {
@@ -1034,6 +1056,14 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 } else {
                     dst.put_u8(0);
                 }
+            }
+            // RPC parameters (and TVP-less writes) send `money` (MONEYN, 8).
+            (ColumnData::Money(Some(v)), None) => {
+                dst.extend_from_slice(&[u8::from(VarLenType::Money), 8]);
+                money::encode_scaled(&mut **dst, 8, v, true)?;
+            }
+            (ColumnData::Money(None), None) => {
+                dst.extend_from_slice(&[u8::from(VarLenType::Money), 8, 0])
             }
             (ColumnData::Numeric(Some(num)), None) => {
                 let headers = &[
@@ -2031,40 +2061,118 @@ mod tests {
         .await;
     }
 
-    #[tokio::test]
-    async fn f64_with_varlen_money() {
-        test_round_trip(
-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None)),
-            ColumnData::F64(Some(3.5)),
-        )
-        .await;
+    /// Encodes `d` for `ti` and decodes it back: `f64` and `Numeric` are
+    /// accepted for money columns but decode as `ColumnData::Money`.
+    async fn encode_then_decode(ti: &TypeInfo, d: ColumnData<'_>) -> ColumnData<'static> {
+        let mut buf = BytesMut::new();
+        let mut buf_with_ti = BytesMutWithTypeInfo::new(&mut buf).with_type_info(ti);
+        d.encode(&mut buf_with_ti).expect("encode must succeed");
+        let reader = &mut buf.into_sql_read_bytes();
+        ColumnData::decode(reader, ti)
+            .await
+            .expect("decode must succeed")
     }
 
     #[tokio::test]
-    async fn negative_f64_with_varlen_money() {
-        test_round_trip(
-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None)),
-            ColumnData::F64(Some(-1234.5678)),
-        )
-        .await;
+    async fn f64_into_money_decodes_as_exact_money() {
+        for (len, value, scaled) in [
+            (8, 3.5, 35_000),
+            (8, -1234.5678, -12_345_678),
+            (4, 214748.3647, 2_147_483_647),
+        ] {
+            let ti = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, len, None));
+            let back = encode_then_decode(&ti, ColumnData::F64(Some(value))).await;
+            assert_eq!(back, ColumnData::Money(Some(scaled)));
+            assert_eq!(f64::from_sql(&back).unwrap(), Some(value));
+        }
+        let ti = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None));
+        assert_eq!(
+            encode_then_decode(&ti, ColumnData::F64(None)).await,
+            ColumnData::Money(None)
+        );
     }
 
     #[tokio::test]
-    async fn f64_with_varlen_smallmoney() {
-        test_round_trip(
+    async fn money_round_trips_at_both_extremes() {
+        let money = [i64::MIN, -1, 0, 1, i64::MAX];
+        let smallmoney = [i64::from(i32::MIN), -1, 0, 1, i64::from(i32::MAX)];
+        for (len, values) in [(8, money), (4, smallmoney)] {
+            let fixed = if len == 8 {
+                FixedLenType::Money
+            } else {
+                FixedLenType::Money4
+            };
+            for v in values {
+                test_round_trip(
+                    TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, len, None)),
+                    ColumnData::Money(Some(v)),
+                )
+                .await;
+                test_round_trip(TypeInfo::FixedLen(fixed), ColumnData::Money(Some(v))).await;
+            }
+            test_round_trip(
+                TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, len, None)),
+                ColumnData::Money(None),
+            )
+            .await;
+        }
+    }
+
+    #[test]
+    fn money_out_of_range_for_smallmoney_fails() {
+        for ti in [
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 4, None)),
-            ColumnData::F64(Some(214748.3647)),
-        )
-        .await;
+            TypeInfo::FixedLen(FixedLenType::Money4),
+        ] {
+            let mut buf = BytesMut::new();
+            let mut buf_with_ti = BytesMutWithTypeInfo::new(&mut buf).with_type_info(&ti);
+            let err = ColumnData::Money(Some(i64::from(i32::MAX) + 1))
+                .encode(&mut buf_with_ti)
+                .expect_err("out of range");
+            assert!(matches!(err, Error::BulkInput(_)), "{err:?}");
+        }
     }
 
-    #[tokio::test]
-    async fn none_f64_with_varlen_money() {
-        test_round_trip(
-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None)),
-            ColumnData::F64(None),
-        )
-        .await;
+    #[test]
+    fn money_reads_exactly_as_numeric_and_rounded_as_f64() {
+        // 900719925474099.0001 and .0002: about 9.0e18 ten-thousandths,
+        // where adjacent f64 values are 1024 apart.
+        let a = ColumnData::Money(Some(9_007_199_254_740_990_001));
+        let b = ColumnData::Money(Some(9_007_199_254_740_990_002));
+        assert_eq!(
+            Numeric::from_sql(&a).unwrap(),
+            Some(Numeric::new_with_scale(9_007_199_254_740_990_001, 4))
+        );
+        assert_eq!(
+            Numeric::from_sql(&b).unwrap().unwrap().to_string(),
+            "900719925474099.0002"
+        );
+        assert_eq!(f64::from_sql(&a).unwrap(), f64::from_sql(&b).unwrap());
+        assert_eq!(f64::from_sql(&ColumnData::Money(None)).unwrap(), None);
+        assert_eq!(Numeric::from_sql(&ColumnData::Money(None)).unwrap(), None);
+        assert_eq!(
+            Numeric::from_sql(&ColumnData::Money(Some(i64::MIN)))
+                .unwrap()
+                .unwrap()
+                .to_string(),
+            "-922337203685477.5808"
+        );
+        assert!(i64::from_sql(&a).is_err());
+        assert!(f32::from_sql(&a).is_err());
+    }
+
+    #[test]
+    fn money_parameters_are_sent_as_moneyn() {
+        let mut buf = BytesMut::new();
+        let mut dst = BytesMutWithTypeInfo::new(&mut buf);
+        ColumnData::Money(Some(-2)).encode(&mut dst).unwrap();
+        ColumnData::Money(None).encode(&mut dst).unwrap();
+        assert_eq!(
+            &buf[..],
+            &[0x6e, 8, 8, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0x6e, 8, 0][..]
+        );
+        assert!(!ColumnData::Money(None).is_untyped_null());
+        assert_eq!(ColumnData::Money(None).type_name(), "money");
     }
 
     #[tokio::test]

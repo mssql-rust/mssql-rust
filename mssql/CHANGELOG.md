@@ -33,6 +33,20 @@ forward.
   `ConfigBuilder`'s) restores the old replacement, now as an explicit
   choice. From upstream Tiberius #451. Verified live on SQL Server 2022
   with #476's reproductions.
+- `money` and `smallmoney` values decode to the new `ColumnData::Money`,
+  which holds the exact scaled integer (ten-thousandths), instead of
+  `ColumnData::F64`. `row.get::<f64>()` still works, with the same
+  rounding as before. `Numeric`, `Decimal` and `BigDecimal` now read money
+  exactly: `f64` cannot tell `900719925474099.0001` from `.0002`.
+  `ColumnData::Money` also writes back exactly through bulk insert
+  (including `sql_variant` columns), table-valued parameters and RPC
+  parameters, where it is sent as `money`. Migration: code matching
+  `ColumnData::F64` for money columns (from `get_column_data`, row
+  iteration or serde) should match `ColumnData::Money`. A redesign of
+  upstream Tiberius #461, without its `exact-money` Cargo feature, which
+  would have changed `f64` reads for every crate in a build. Verified live
+  on SQL Server 2022 at both types' extremes, including NBCROW NULLs and
+  `sql_variant`.
 
 ### Added
 

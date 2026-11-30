@@ -115,7 +115,8 @@ Group these so users take one migration, not several.
    this fork's no-silent-wrong-answer stance (the RCA spec's RCA-P-2,
    applied to text). **Done** on `release/4.0` as
    `Config::lossy_utf16_decoding`, verified live.
-3. [ ] **#461, redesigned — `ColumnData::Money` exact variant.**
+3. [x] **#461, redesigned — `ColumnData::Money` exact variant.** **Done**
+   on `release/4.0`, verified live (`tests/money.rs`).
 4. [ ] **#472 — SQL Server 2025 `json` and `vector`.** It needs #475 in
    place and a runnable 2025 image (17.0 CU11+). Fix the RCA defects
    listed in tasks.md.

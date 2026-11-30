@@ -437,7 +437,8 @@ entries stay here unchecked as the record of the first pass.
   read. Additive and well isolated with a scripted TDS server, but the actual
   Kerberos exchange was not live-tested upstream. Re-review the empty-token and
   completion semantics alongside #465 before choosing one authentication API.
-- [ ] **#461 — opt-in exact MONEY/SMALLMONEY decoding.** Review started but the
+- [x] **#461 — opt-in exact MONEY/SMALLMONEY decoding.** Done as the redesign
+  below. Review started but the
   whole diff still needs a clean pass. The default-off approach avoids changing
   existing `f64` reads; verify every fixed/nullable null placeholder and live
   round-trips at both range extremes before building.
@@ -677,7 +678,10 @@ findings are in [`issues.md`](issues.md)'s matching section.
   Reject empty values and values containing NUL, and log the value at DEBUG.
   `Context::spn` is cfg-gated (`context.rs:125-131`) and must be ungated.
   Not live-verifiable here (no KDC).
-- [ ] **#461 — exact MONEY/SMALLMONEY, redesigned.** Don't port the
+- [x] **#461 — exact MONEY/SMALLMONEY, redesigned.** **Done** on branch
+  `release/4.0`: see commit "Decode money exactly as ColumnData::Money".
+  Every check below passed live on SQL Server 2022 CU28 (`tests/money.rs`).
+  Don't port the
   `exact-money` Cargo feature. Features unify, so any crate in the graph
   enabling it makes `row.get::<f64>()` fail at runtime on money columns in
   every other crate. Since 3.0.0 `ColumnData` is `#[non_exhaustive]`, so add
