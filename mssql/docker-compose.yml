@@ -8,6 +8,7 @@ services:
     restart: always
     environment:
       ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "<YourStrong@Passw0rd>"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
       - "1433:1433"

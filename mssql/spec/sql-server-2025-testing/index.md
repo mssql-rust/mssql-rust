@@ -83,8 +83,10 @@ Requirements are cited by ID (for example `SS25-2`).
   `docker/test-server.sh` builds and runs `mssql-*` images as
   `linux/amd64` (`IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435
   ./docker/test-server.sh up` runs it beside another server).
+- Conforms: SS25-8. `cargo-test-linux` runs `2025` across all seven
+  feature sets, with `continue-on-error` for 2025 only until #472 lands;
+  then it becomes blocking like the rest.
 - Gaps:
-  - SS25-8: the CI matrix stops at 2022;
   - SS25-7 and SS25-9: no 2025 run has been made yet. On this
     project's Apple silicon host (Podman 6.2.1, `applehv` machine with
     Rosetta), `2025-CU11-ubuntu-24.04` exits with code 133 a few seconds

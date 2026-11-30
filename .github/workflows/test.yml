@@ -105,6 +105,10 @@ jobs:
 
   cargo-test-linux:
     runs-on: ubuntu-latest
+    # SQL Server 2025 (spec/sql-server-2025-testing SS25-8) is non-blocking
+    # until the 2025 types land (plan.md 4.0 item 4, upstream #472): its
+    # jobs still run and report, but a failure doesn't fail the workflow.
+    continue-on-error: ${{ matrix.database == '2025' }}
 
     strategy:
       fail-fast: false
@@ -113,6 +117,7 @@ jobs:
           - 2017
           - 2019
           - 2022
+          - 2025
           - azure-sql-edge
         features:
           - "--features=all"
