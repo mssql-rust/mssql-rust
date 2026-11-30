@@ -83,6 +83,14 @@ async fn handshake_with(trust: impl FnOnce(&mut Config)) -> (Result<(), String>,
     (server, client)
 }
 
+/// Whether the client rejected the server's certificate. OpenSSL and
+/// Security.framework check the chain during the handshake, so the server
+/// sees it fail. Windows SChannel finishes the handshake first and rejects
+/// the chain afterwards, so there only the client's error shows it.
+fn rejected(seen: &Result<(), String>, client: &str) -> bool {
+    seen.is_err() || (cfg!(windows) && client.contains("certificate"))
+}
+
 fn ca_pem() -> Vec<u8> {
     std::fs::read(format!("{DIR}/ca.pem")).unwrap()
 }
@@ -114,18 +122,24 @@ async fn every_ca_setting_accepts_the_server_signed_by_that_ca() {
 async fn default_trust_rejects_a_private_ca() {
     let _roots = SYSTEM_ROOTS.lock().await;
     let (seen, client) = handshake_with(|_| {}).await;
-    assert!(seen.is_err(), "default trust: {seen:?} / {client}");
+    assert!(
+        rejected(&seen, &client),
+        "default trust: {seen:?} / {client}"
+    );
     assert!(!client.is_empty(), "the client reports the rejection");
 }
 
 #[tokio::test]
 async fn pinning_to_a_different_ca_rejects_the_server() {
     let (seen, client) = handshake_with(|c| c.trust_cert_ca_only(OTHER_CA)).await;
-    assert!(seen.is_err(), "trust_cert_ca_only: {seen:?} / {client}");
+    assert!(
+        rejected(&seen, &client),
+        "trust_cert_ca_only: {seen:?} / {client}"
+    );
     let other = std::fs::read(OTHER_CA).unwrap();
     let (seen, client) = handshake_with(|c| c.trust_cert_ca_bundle_only(other)).await;
     assert!(
-        seen.is_err(),
+        rejected(&seen, &client),
         "trust_cert_ca_bundle_only: {seen:?} / {client}"
     );
 }
@@ -164,7 +178,7 @@ async fn pinning_ignores_system_trusted_roots() {
     let (seen, client) = handshake_with(|c| c.trust_cert_ca_only(OTHER_CA)).await;
     std::env::remove_var("SSL_CERT_FILE");
     assert!(
-        seen.is_err(),
+        rejected(&seen, &client),
         "pinned trust must drop system roots: {client}"
     );
 }

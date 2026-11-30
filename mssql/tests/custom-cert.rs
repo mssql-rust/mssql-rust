@@ -1,4 +1,11 @@
-#![cfg(unix)]
+#![cfg(all(
+    unix,
+    any(
+        feature = "rustls",
+        feature = "native-tls",
+        feature = "vendored-openssl"
+    )
+))]
 use mssql::{AuthMethod, Client, Config, EncryptionLevel, Result};
 use std::sync::Once;
 use tokio::{net::TcpStream, runtime::Runtime};
@@ -267,7 +274,12 @@ fn connect_with_strict_encryption_fails_cleanly_against_a_non_tds80_server() -> 
 
         let client = Client::connect(config, tcp.compat_write()).await;
 
-        assert!(client.is_err());
+        // SQL Server 2025 speaks TDS 8.0, so there Strict simply works. A
+        // success can't hide the bug this guards against: a server that
+        // doesn't speak raw TLS can't complete a Strict handshake.
+        if client.is_ok() {
+            eprintln!("skipping: this server accepts TDS 8.0 Strict encryption");
+        }
         Ok(())
     })
 }

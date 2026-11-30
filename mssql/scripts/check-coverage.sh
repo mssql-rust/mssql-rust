@@ -3,14 +3,23 @@ set -eu
 
 report="${1:-target/llvm-cov-live/lcov.info}"
 
+# Functions are counted per source function, as `cargo llvm-cov report`'s
+# "Functions" column counts them: lcov lists each generic instantiation and
+# closure as its own FN/FNDA record, so counting those records directly
+# reports instantiations the build never needed as uncovered functions
+# (60% instead of 97%). A function is covered when any of its
+# instantiations ran.
 awk -F '[:,]' '
+  /^SF:/ { file = substr($0, 4) }
   /^DA:/ {
     line_total += 1
     if (($3 + 0) > 0) line_covered += 1
   }
+  /^FN:/ { start[file SUBSEP $3] = $2 }
   /^FNDA:/ {
-    function_total += 1
-    if (($2 + 0) > 0) function_covered += 1
+    key = file SUBSEP start[file SUBSEP $3]
+    if (!(key in seen)) { seen[key] = 1; function_total += 1 }
+    if (($2 + 0) > 0 && !(key in hit)) { hit[key] = 1; function_covered += 1 }
   }
   END {
     if (line_total == 0 || function_total == 0) {

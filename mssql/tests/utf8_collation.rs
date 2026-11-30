@@ -19,16 +19,31 @@ type Client = mssql::Client<tokio_util::compat::Compat<tokio::net::TcpStream>>;
 const UTF8_COLLATION: &str = "Latin1_General_100_CI_AS_SC_UTF8";
 const SAMPLE: &str = "中文 café";
 
-async fn connect() -> mssql::Result<Client> {
+async fn connect() -> mssql::Result<Option<Client>> {
     connect_with_utf8_support(false).await
 }
 
-async fn connect_with_utf8_support(enabled: bool) -> mssql::Result<Client> {
+/// `None`, after saying so, on a server without `*_UTF8` collations
+/// (SQL Server 2017 and earlier), so the rest of the CI matrix stays green.
+async fn connect_with_utf8_support(enabled: bool) -> mssql::Result<Option<Client>> {
     let mut config = Config::from_ado_string(&CONN_STR)?;
     config.utf8_support(enabled);
     let tcp = tokio::net::TcpStream::connect(config.get_addr()).await?;
     tcp.set_nodelay(true)?;
-    mssql::Client::connect(config, tcp.compat_write()).await
+    let mut conn = mssql::Client::connect(config, tcp.compat_write()).await?;
+    let found = conn
+        .simple_query(format!(
+            "SELECT COUNT(*) FROM sys.fn_helpcollations() WHERE name = '{UTF8_COLLATION}'"
+        ))
+        .await?
+        .into_row()
+        .await?
+        .and_then(|row| row.get::<i32, _>(0));
+    if found == Some(0) {
+        eprintln!("skipping: this server has no {UTF8_COLLATION} collation");
+        return Ok(None);
+    }
+    Ok(Some(conn))
 }
 
 /// A `sql_variant` holding a `varchar` in a `*_UTF8` collation carries the
@@ -36,7 +51,9 @@ async fn connect_with_utf8_support(enabled: bool) -> mssql::Result<Client> {
 /// decoded as Windows-1252 and came back as mojibake, with no error.
 #[tokio::test]
 async fn utf8_collation_sql_variant_decodes_as_utf8() -> mssql::Result<()> {
-    let mut conn = connect().await?;
+    let Some(mut conn) = connect().await? else {
+        return Ok(());
+    };
     // The varchar cast must carry the UTF-8 collation. A plain cast would use
     // the database's default code page and turn the Chinese characters to `?`.
     let sql = format!(
@@ -50,7 +67,9 @@ async fn utf8_collation_sql_variant_decodes_as_utf8() -> mssql::Result<()> {
 /// A value written to a `*_UTF8` `varchar` column reads back unchanged.
 #[tokio::test]
 async fn utf8_collation_column_round_trip() -> mssql::Result<()> {
-    let mut conn = connect().await?;
+    let Some(mut conn) = connect().await? else {
+        return Ok(());
+    };
     conn.simple_query(format!(
         "CREATE TABLE #u8_roundtrip (c varchar(50) COLLATE {UTF8_COLLATION} NULL)"
     ))
@@ -74,7 +93,9 @@ async fn utf8_collation_column_round_trip() -> mssql::Result<()> {
 /// unchanged.
 #[tokio::test]
 async fn utf8_collation_bulk_insert_round_trip() -> mssql::Result<()> {
-    let mut conn = connect().await?;
+    let Some(mut conn) = connect().await? else {
+        return Ok(());
+    };
     conn.simple_query(format!(
         "CREATE TABLE #u8_bulk (c varchar(50) COLLATE {UTF8_COLLATION} NULL)"
     ))
@@ -110,7 +131,9 @@ async fn utf8_support_changes_only_the_column_type() -> mssql::Result<()> {
         (false, ColumnType::NVarchar),
         (true, ColumnType::BigVarChar),
     ] {
-        let mut conn = connect_with_utf8_support(enabled).await?;
+        let Some(mut conn) = connect_with_utf8_support(enabled).await? else {
+            return Ok(());
+        };
         conn.simple_query(format!(
             "CREATE TABLE #u8_support (c varchar(50) COLLATE {UTF8_COLLATION} NULL)"
         ))
