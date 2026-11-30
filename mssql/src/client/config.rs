@@ -97,6 +97,7 @@ pub struct Config {
     pub(crate) readonly: bool,
     pub(crate) send_string_parameters_as_unicode: bool,
     pub(crate) lossy_codepage_decoding: bool,
+    pub(crate) lossy_utf16_decoding: bool,
     pub(crate) utf8_support: bool,
     pub(crate) handshake_timeout: Option<std::time::Duration>,
     pub(crate) command_timeout: Option<std::time::Duration>,
@@ -179,6 +180,7 @@ impl Default for Config {
             readonly: false,
             send_string_parameters_as_unicode: true,
             lossy_codepage_decoding: false,
+            lossy_utf16_decoding: false,
             utf8_support: false,
             handshake_timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
             command_timeout: Some(DEFAULT_COMMAND_TIMEOUT),
@@ -541,8 +543,8 @@ impl Config {
     /// is invalid in the column's code page becomes U+FFFD instead of failing
     /// the whole row with `Error::Encoding`. Useful for legacy data that was
     /// stored through a mismatched code page. Encoding (bulk insert,
-    /// parameters) stays strict either way. `nvarchar`/`ntext` are already
-    /// decoded leniently.
+    /// parameters) stays strict either way. For `nchar`/`nvarchar`/`ntext`,
+    /// see [`lossy_utf16_decoding`](Self::lossy_utf16_decoding).
     ///
     /// - Defaults to `false`.
     ///
@@ -554,6 +556,35 @@ impl Config {
     /// Whether [`lossy_codepage_decoding`](Self::lossy_codepage_decoding) is on.
     pub fn get_lossy_codepage_decoding(&self) -> bool {
         self.lossy_codepage_decoding
+    }
+
+    /// Decode `nchar`/`nvarchar`/`ntext` values, and `sql_variant` values
+    /// holding them, leniently: an unpaired UTF-16 surrogate becomes U+FFFD
+    /// instead of failing the row with `Error::Encoding`.
+    ///
+    /// Strict is the default because a replaced character is text the
+    /// server never stored, returned without an error. SQL Server itself
+    /// stores unchecked UCS-2, so legacy rows can hold lone surrogates;
+    /// turn this on to read them anyway. For `FOR JSON` and `FOR XML`
+    /// output, which SQL Server splits across rows (sometimes inside a
+    /// surrogate pair), use
+    /// [`QueryStream::copy_raw_into`](crate::QueryStream::copy_raw_into)
+    /// instead, or wrap the query as `SELECT (SELECT ... FOR JSON PATH)`
+    /// so it returns one value.
+    ///
+    /// An odd byte length is a protocol error either way, and `xml` values
+    /// are always decoded strictly. Encoding is unaffected.
+    ///
+    /// - Defaults to `false`.
+    ///
+    /// From upstream Tiberius #451 (its fix for #325).
+    pub fn lossy_utf16_decoding(&mut self, enabled: bool) {
+        self.lossy_utf16_decoding = enabled;
+    }
+
+    /// Whether [`lossy_utf16_decoding`](Self::lossy_utf16_decoding) is on.
+    pub fn get_lossy_utf16_decoding(&self) -> bool {
+        self.lossy_utf16_decoding
     }
 
     /// Tells the server this client handles UTF-8 encoded text (the
@@ -1107,6 +1138,12 @@ impl ConfigBuilder {
         self
     }
 
+    /// See [`Config::lossy_utf16_decoding`].
+    pub fn lossy_utf16_decoding(&mut self, enabled: bool) -> &mut Self {
+        self.inner.lossy_utf16_decoding(enabled);
+        self
+    }
+
     /// See [`Config::send_string_parameters_as_unicode`].
     pub fn send_string_parameters_as_unicode(&mut self, enabled: bool) -> &mut Self {
         self.inner.send_string_parameters_as_unicode(enabled);
@@ -1463,6 +1500,7 @@ mod tests {
             .handshake_timeout(Some(Duration::from_secs(1)))
             .command_timeout(None)
             .lossy_codepage_decoding(true)
+            .lossy_utf16_decoding(true)
             .send_string_parameters_as_unicode(false)
             .multi_subnet_failover(true)
             .build();
@@ -1473,6 +1511,8 @@ mod tests {
         assert!(matches!(config.trust, TrustConfig::CaCertificateOnly(_)));
         assert!(config.readonly);
         assert!(config.get_lossy_codepage_decoding());
+        assert!(config.get_lossy_utf16_decoding());
+        assert!(!Config::new().get_lossy_utf16_decoding());
         assert!(!config.send_string_parameters_as_unicode);
         assert!(config.get_multi_subnet_failover());
 

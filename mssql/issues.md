@@ -355,7 +355,8 @@ root cause is most likely elsewhere in their own environment or code.
 #276 (`sspi-rs` feature), #278 (`Row::cells()`, upstream PR #303),
 #283 (mitigated via `sspi-rs`), #302 (`SqlBulkCopyOption`), #311
 (`bulk_insert_columns`), #317 / #323 (TLS-backend priority selection),
-#325 (lossy UTF-16 decode), #337 (`MultiSubnetFailover`), #340
+#325 (lossy UTF-16 decode; an opt-in, `Config::lossy_utf16_decoding`, from
+4.0), #337 (`MultiSubnetFailover`), #340
 (`host_name_in_certificate`), #348 (tiberius-side flag correctly set;
 remaining gap is Prisma-side), #358 (money/smallmoney bulk insert), #367
 (`send_string_parameters_as_unicode`), #386 (async-net/async-io/futures-lite
@@ -445,7 +446,7 @@ build order is in [`plan.md`](plan.md).
 
 ## 🔒 Security / data integrity — not yet fixed
 
-- [ ] **#476** — `FOR JSON` / `FOR XML` output that SQL Server splits across
+- [x] **#476** — `FOR JSON` / `FOR XML` output that SQL Server splits across
   rows in the middle of a UTF-16 surrogate pair. Upstream reports an error.
   **This fork corrupts the data silently instead.** It ported upstream #426's
   lossy decoding without #451's opt-in, so NVARCHAR, NTEXT and `sql_variant`
@@ -457,8 +458,11 @@ build order is in [`plan.md`](plan.md).
     Verified live on SQL Server 2022 CU28 with both reproductions: decoded
     row by row they contain U+FFFD, and copied raw they are byte-exact;
   - **(b)** strict UTF-16 decoding by default again, with lossy as an
-    opt-in. **Decided 2026-11-29: yes, in 4.0** (it changes behaviour). See
-    `plan.md`.
+    opt-in. **Decided 2026-11-29: yes, in 4.0** (it changes behaviour).
+    **Done** on branch `release/4.0`: see commit "Decode UTF-16 strictly by
+    default". Verified live on SQL Server 2022 CU28: both reproductions
+    fail with `Error::Encoding` by default, contain U+FFFD with
+    `Config::lossy_utf16_decoding`, and copy raw byte-exact either way.
 
   Interim: document the workaround `SELECT (SELECT … FOR JSON PATH) AS j`,
   which returns a single `nvarchar(max)` cell. It is not verified live. The

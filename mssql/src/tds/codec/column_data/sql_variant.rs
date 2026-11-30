@@ -154,14 +154,9 @@ where
                 return Err(protocol(format!("odd nvarchar length {data_len}")));
             }
             let buf = read_bytes(src, data_len).await?;
-            let units: Vec<u16> = buf
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes(*c))
-                .collect();
-            // Lossy, like this crate's regular nvarchar decoding (e083aa7).
-            ColumnData::String(Some(String::from_utf16_lossy(&units).into()))
+            let lossy = src.context().lossy_utf16_decoding();
+            let s = super::string::decode_utf16le(&buf, lossy, "nvarchar sql_variant")?;
+            ColumnData::String(Some(s.into()))
         }
         VarLenType::BigBinary | VarLenType::BigVarBin => {
             expect("property bytes", prop_bytes, 2)?;
@@ -400,7 +395,7 @@ pub(crate) fn encode(dst: &mut bytes::BytesMut, value: ColumnData<'_>) -> crate:
 #[cfg(test)]
 mod tests {
     use super::decode;
-    use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
+    use crate::sql_read_bytes::{test_utils::IntoSqlReadBytes, SqlReadBytes};
     use crate::{tds::xml::XmlData, ColumnData, VarLenType};
     use bytes::{BufMut, BytesMut};
 
@@ -430,6 +425,24 @@ mod tests {
         assert_eq!(
             run(&variant(0xE7, &props, &text)).await.unwrap(),
             ColumnData::String(Some("hé".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_nvarchar_with_a_lone_surrogate_is_strict_unless_lossy() {
+        let props = [0x09, 0x04, 0xd0, 0x00, 0x34, 0x10, 0x00];
+        let bytes = variant(0xE7, &props, &[0x00, 0xd8]);
+        let err = run(&bytes).await.expect_err("strict by default");
+        assert!(
+            matches!(&err, crate::Error::Encoding(m) if m.contains("sql_variant")),
+            "{err:?}"
+        );
+
+        let mut src = BytesMut::from(&bytes[..]).into_sql_read_bytes();
+        src.context_mut().set_lossy_utf16_decoding(true);
+        assert_eq!(
+            decode(&mut src).await.unwrap(),
+            ColumnData::String(Some("\u{fffd}".into()))
         );
     }
 

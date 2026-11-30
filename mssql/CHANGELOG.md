@@ -23,6 +23,16 @@ forward.
   major release (spec/public-enum-evolution). Migration: add a wildcard
   arm (`_ => ...`) to every `match` on these enums outside this crate.
   Matching a single variant with `if let` or `matches!` needs no change.
+- `nchar`, `nvarchar` and `ntext` values, and `sql_variant` values holding
+  them, are decoded strictly again: an unpaired UTF-16 surrogate is now
+  `Error::Encoding` instead of U+FFFD. That includes `FOR JSON` and
+  `FOR XML` output that SQL Server splits across rows inside a surrogate
+  pair, which was corrupted without an error (upstream Tiberius #476).
+  Read that output with `QueryStream::copy_raw_into`. For legacy rows
+  holding lone surrogates, `Config::lossy_utf16_decoding(true)` (and
+  `ConfigBuilder`'s) restores the old replacement, now as an explicit
+  choice. From upstream Tiberius #451. Verified live on SQL Server 2022
+  with #476's reproductions.
 
 ### Added
 

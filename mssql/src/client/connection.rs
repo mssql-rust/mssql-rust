@@ -114,6 +114,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             context.set_spn(spn);
             context.set_send_string_parameters_as_unicode(config.send_string_parameters_as_unicode);
             context.set_lossy_codepage_decoding(config.lossy_codepage_decoding);
+            context.set_lossy_utf16_decoding(config.lossy_utf16_decoding);
             context
         };
 

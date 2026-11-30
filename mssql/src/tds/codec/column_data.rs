@@ -1513,7 +1513,19 @@ mod tests {
         collation: Option<Collation>,
         wire: &[u8],
     ) -> crate::Result<ColumnData<'static>> {
+        decode_wire_with(ty, len, collation, wire, false).await
+    }
+
+    /// [`decode_wire`] with `Config::lossy_utf16_decoding` set to `lossy`.
+    async fn decode_wire_with(
+        ty: VarLenType,
+        len: usize,
+        collation: Option<Collation>,
+        wire: &[u8],
+        lossy: bool,
+    ) -> crate::Result<ColumnData<'static>> {
         let reader = &mut BytesMut::from(wire).into_sql_read_bytes();
+        reader.context_mut().set_lossy_utf16_decoding(lossy);
         ColumnData::decode(
             reader,
             &TypeInfo::VarLenSized(VarLenContext::new(ty, len, collation)),
@@ -1625,43 +1637,102 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nvarchar_replaces_lone_surrogates() {
-        for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
-            let value = decode_wire(
+    async fn nvarchar_rejects_lone_surrogates_by_default() {
+        for payload in [&[0x00, 0xd8][..], &[0x00, 0xdc], &[0x3d, 0xd8, 0x41, 0x00]] {
+            let err = decode_wire(
                 VarLenType::NVarchar,
                 40,
                 Some(Collation::new(13632521, 52)),
-                &short_string_wire(&payload),
+                &short_string_wire(payload),
             )
             .await
-            .expect("malformed UTF-16 row values must remain readable");
-
-            assert_eq!(decoded_string(value).as_deref(), Some("\u{fffd}"));
+            .expect_err("strict decoding must reject an unpaired surrogate");
+            assert!(
+                matches!(&err, Error::Encoding(m) if m.contains("lossy_utf16_decoding")),
+                "{err:?}"
+            );
         }
     }
 
     #[tokio::test]
-    async fn nchar_replaces_lone_surrogates() {
-        for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
-            let value = decode_wire(
+    async fn nvarchar_replaces_lone_surrogates_when_lossy() {
+        for (payload, expected) in [
+            (&[0x00, 0xd8][..], "\u{fffd}"),
+            (&[0x00, 0xdc][..], "\u{fffd}"),
+            (&[0x3d, 0xd8, 0x41, 0x00][..], "\u{fffd}A"),
+        ] {
+            let value = decode_wire_with(
+                VarLenType::NVarchar,
+                40,
+                Some(Collation::new(13632521, 52)),
+                &short_string_wire(payload),
+                true,
+            )
+            .await
+            .expect("lossy decoding keeps malformed row values readable");
+
+            assert_eq!(decoded_string(value).as_deref(), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn nchar_rejects_lone_surrogates_by_default() {
+        for payload in [&[0x00, 0xd8][..], &[0x00, 0xdc], &[0x3d, 0xd8, 0x41, 0x00]] {
+            let err = decode_wire(
                 VarLenType::NChar,
                 40,
                 Some(Collation::new(13632521, 52)),
-                &short_string_wire(&payload),
+                &short_string_wire(payload),
             )
             .await
-            .expect("malformed UTF-16 row values must remain readable");
-
-            assert_eq!(decoded_string(value).as_deref(), Some("\u{fffd}"));
+            .expect_err("strict decoding must reject an unpaired surrogate");
+            assert!(
+                matches!(&err, Error::Encoding(m) if m.contains("lossy_utf16_decoding")),
+                "{err:?}"
+            );
         }
     }
 
     #[tokio::test]
-    async fn ntext_replaces_lone_surrogates() {
+    async fn nchar_replaces_lone_surrogates_when_lossy() {
+        for (payload, expected) in [
+            (&[0x00, 0xd8][..], "\u{fffd}"),
+            (&[0x00, 0xdc][..], "\u{fffd}"),
+            (&[0x3d, 0xd8, 0x41, 0x00][..], "\u{fffd}A"),
+        ] {
+            let value = decode_wire_with(
+                VarLenType::NChar,
+                40,
+                Some(Collation::new(13632521, 52)),
+                &short_string_wire(payload),
+                true,
+            )
+            .await
+            .expect("lossy decoding keeps malformed row values readable");
+
+            assert_eq!(decoded_string(value).as_deref(), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn ntext_rejects_lone_surrogates_by_default() {
         for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
-            let value = decode_wire(VarLenType::NText, 0, None, &ntext_wire(&payload))
+            let err = decode_wire(VarLenType::NText, 0, None, &ntext_wire(&payload))
                 .await
-                .expect("malformed UTF-16 row values must remain readable");
+                .expect_err("strict decoding must reject an unpaired surrogate");
+            assert!(
+                matches!(&err, Error::Encoding(m) if m.contains("ntext")),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ntext_replaces_lone_surrogates_when_lossy() {
+        for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
+            let value = decode_wire_with(VarLenType::NText, 0, None, &ntext_wire(&payload), true)
+                .await
+                .expect("lossy decoding keeps malformed row values readable");
 
             assert_eq!(decoded_string(value).as_deref(), Some("\u{fffd}"));
         }

@@ -16,6 +16,7 @@ pub(crate) struct Context {
     spn: Option<String>,
     send_string_parameters_as_unicode: bool,
     lossy_codepage_decoding: bool,
+    lossy_utf16_decoding: bool,
     /// Per-round-trip deadline for reading command results; set from
     /// `Config::command_timeout` only after login, so it never bounds the
     /// handshake. `None` means unbounded.
@@ -33,6 +34,7 @@ impl Context {
             spn: None,
             send_string_parameters_as_unicode: true,
             lossy_codepage_decoding: false,
+            lossy_utf16_decoding: false,
             command_timeout: None,
         }
     }
@@ -51,6 +53,14 @@ impl Context {
 
     pub fn lossy_codepage_decoding(&self) -> bool {
         self.lossy_codepage_decoding
+    }
+
+    pub fn set_lossy_utf16_decoding(&mut self, enabled: bool) {
+        self.lossy_utf16_decoding = enabled;
+    }
+
+    pub fn lossy_utf16_decoding(&self) -> bool {
+        self.lossy_utf16_decoding
     }
 
     pub(crate) fn command_timeout(&self) -> Option<std::time::Duration> {

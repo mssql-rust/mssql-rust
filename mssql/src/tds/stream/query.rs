@@ -323,9 +323,11 @@ impl<'a> QueryStream<'a> {
     /// For a result too large or too awkward to decode row by row, such as
     /// `FOR JSON` or `FOR XML` output. SQL Server splits that output across
     /// rows at arbitrary points, sometimes between the two halves of a
-    /// UTF-16 surrogate pair. Decoding each row as a string then turns each
-    /// half into U+FFFD, so the document is silently corrupted. Copying the
-    /// bytes keeps it intact (upstream Tiberius #476 and #479).
+    /// UTF-16 surrogate pair. Decoding each row as a string then fails with
+    /// `Error::Encoding`, or, with
+    /// [`Config::lossy_utf16_decoding`](crate::Config::lossy_utf16_decoding),
+    /// turns each half into U+FFFD. Copying the bytes keeps the document
+    /// intact (upstream Tiberius #476 and #479).
     ///
     /// Requirements:
     /// - Call it before reading any item. Looking at

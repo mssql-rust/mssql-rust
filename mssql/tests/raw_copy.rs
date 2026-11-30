@@ -61,11 +61,10 @@ async fn still_usable(conn: &mut Client) -> mssql::Result<()> {
 
 /// The reproductions from upstream issue #476: SQL Server splits `FOR JSON`
 /// and `FOR XML` output across rows between the halves of a surrogate pair.
-/// Decoded row by row, each half becomes U+FFFD with no error. Copied raw,
-/// the document is byte-exact.
+/// Decoded row by row, that is an error by default and U+FFFD with
+/// `lossy_utf16_decoding`. Copied raw, the document is byte-exact.
 #[tokio::test]
 async fn json_and_xml_split_mid_surrogate_pair_copy_intact() -> mssql::Result<()> {
-    let mut conn = connect().await?;
     let cases = [
         (
             "SELECT REPLICATE(CAST(N'a' AS nvarchar(max)), 2026) \
@@ -80,7 +79,20 @@ async fn json_and_xml_split_mid_surrogate_pair_copy_intact() -> mssql::Result<()
         ),
     ];
     for (sql, expected) in cases {
-        // The normal path: rows decoded one at a time, then joined.
+        // Strict by default: decoding the split rows is an error, not
+        // corrupted text.
+        let mut conn = connect().await?;
+        let Err(err) = conn.simple_query(sql).await?.into_first_result().await else {
+            panic!("strict decoding accepted a split surrogate pair: {sql}");
+        };
+        assert!(
+            matches!(&err, mssql::error::Error::Encoding(m) if m.contains("copy_raw_into")),
+            "{err:?}"
+        );
+        still_usable(&mut conn).await?;
+
+        // Lossy, as an explicit choice: each half becomes U+FFFD.
+        let mut conn = connect_with(|c| c.lossy_utf16_decoding(true)).await?;
         let rows = conn.simple_query(sql).await?.into_first_result().await?;
         assert!(rows.len() > 1, "the output must span rows: {sql}");
         let joined: String = rows
@@ -89,12 +101,15 @@ async fn json_and_xml_split_mid_surrogate_pair_copy_intact() -> mssql::Result<()
             .collect();
         assert!(
             joined.contains('\u{FFFD}'),
-            "decoded rows are corrupted: {sql}"
+            "lossy rows hold replacement characters: {sql}"
         );
         assert_ne!(joined, expected);
 
+        // Raw, under either setting: byte-exact.
         assert_eq!(copy(&mut conn, sql).await?, utf16le(&expected), "{sql}");
         still_usable(&mut conn).await?;
+        let mut conn = connect().await?;
+        assert_eq!(copy(&mut conn, sql).await?, utf16le(&expected), "{sql}");
     }
     Ok(())
 }

@@ -36,13 +36,52 @@ where
                 return Err(Error::Protocol("nvarchar: invalid plp length".into()));
             }
 
-            let buf: Vec<_> = buf.chunks(2).map(LittleEndian::read_u16).collect();
             let value = match ty {
-                NChar | NVarchar => String::from_utf16_lossy(&buf),
-                _ => String::from_utf16(&buf)?,
+                NChar | NVarchar => {
+                    decode_utf16le(&buf, src.context().lossy_utf16_decoding(), "nvarchar")?
+                }
+                _ => {
+                    let buf: Vec<_> = buf.chunks(2).map(LittleEndian::read_u16).collect();
+                    String::from_utf16(&buf)?
+                }
             };
             Ok(Some(value.into()))
         }
         _ => Ok(None),
     }
+}
+
+/// Decodes UTF-16LE text from `nchar`/`nvarchar`, `ntext` or a `sql_variant`
+/// holding either. The caller has already rejected an odd byte length, which
+/// is a framing error in both modes.
+///
+/// Strict by default: an unpaired surrogate is [`Error::Encoding`], since
+/// replacing it would hand back text the server never stored. That includes
+/// `FOR JSON` and `FOR XML` output, which SQL Server splits across rows,
+/// sometimes inside a surrogate pair (upstream Tiberius #476). With `lossy`
+/// (`Config::lossy_utf16_decoding`), each invalid unit becomes U+FFFD.
+pub(crate) fn decode_utf16le(bytes: &[u8], lossy: bool, what: &str) -> crate::Result<String> {
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c));
+    if lossy {
+        return Ok(char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect());
+    }
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .map_err(|_| {
+            Error::Encoding(
+                format!(
+                    "invalid UTF-16 (an unpaired surrogate) in an {what} value; \
+                     for FOR JSON or FOR XML output split across rows, use \
+                     QueryStream::copy_raw_into, or set \
+                     Config::lossy_utf16_decoding to replace it with U+FFFD"
+                )
+                .into(),
+            )
+        })
 }

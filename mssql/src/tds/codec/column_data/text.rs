@@ -44,14 +44,7 @@ where
             let mut bytes = Vec::new();
             crate::sql_read_bytes::read_bytes_into(src, &mut bytes, text_len).await?;
 
-            let buf: Vec<u16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes(*c))
-                .collect();
-
-            String::from_utf16_lossy(&buf[..])
+            super::string::decode_utf16le(&bytes, src.context().lossy_utf16_decoding(), "ntext")?
         }
     };
 
