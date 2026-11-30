@@ -16,6 +16,7 @@ topic between them; link to wherever it actually lives.
 | TLS trust configuration | The `mssql` crate's TLS backends and trust settings | [`../mssql/spec/tls-trust-configuration/index.md`](../mssql/spec/tls-trust-configuration/index.md) |
 | Sensitive data in logs | Every `tracing` event the `mssql` crate emits | [`../mssql/spec/sensitive-data-in-logs/index.md`](../mssql/spec/sensitive-data-in-logs/index.md) |
 | Public enum evolution | The `mssql` crate's public enums and semver | [`../mssql/spec/public-enum-evolution/index.md`](../mssql/spec/public-enum-evolution/index.md) |
+| SQL Server 2025 testing | The `mssql` crate's live tests, local test servers and CI | [`../mssql/spec/sql-server-2025-testing/index.md`](../mssql/spec/sql-server-2025-testing/index.md) |
 | Node current version | `mssql-rust.github.io/` toolchain | [`node-current-version/index.md`](node-current-version/index.md) |
 
 ## Why a topic lives where it does

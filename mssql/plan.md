@@ -139,6 +139,8 @@ inspection-only verification **only** if the entry says so explicitly.
 
 - **SQL Server 2025 on this arm64 host.** It crashed under QEMU before
   (tasks.md #413). Needed for #472, and for positive Strict + TLS 1.3 tests.
+  How to run it (image, tag, Rosetta, CI) is in
+  [`spec/sql-server-2025-testing`](spec/sql-server-2025-testing/index.md).
 - **Windows target / Windows host.** Needed for #465. CI's Windows lane
   covers NTLM-in-SPNEGO only.
 - **Kerberos KDC and a domain-joined SQL Server.** Needed for #458's SPN

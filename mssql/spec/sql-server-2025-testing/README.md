@@ -1,0 +1,87 @@
+# Testing against SQL Server 2025
+
+How the `mssql` crate is tested against SQL Server 2025. SQL Server 2025
+adds what no earlier version has: the `json` and `vector` types (upstream
+Tiberius #472), which need 17.0 CU11 or later. It is also a second server,
+after 2022, to verify TDS 8.0 Strict encryption and UTF8_SUPPORT against.
+A claim that the crate handles any of these is only as good as a live run
+against a real 2025 server.
+
+The key words MUST, MUST NOT, SHOULD and MAY follow RFC 2119 and RFC 8174.
+Requirements are cited by ID (for example `SS25-2`).
+
+## Requirements
+
+- **SS25-1. The image comes from Microsoft's container registry.** The
+  server MUST be `mcr.microsoft.com/mssql/server`, Microsoft's own image.
+  Mirrors, rebuilt images and third-party SQL Server images MUST NOT be
+  used. Tags are listed at
+  `https://mcr.microsoft.com/v2/mssql/server/tags/list`.
+- **SS25-2. The tag is pinned to a cumulative update.** The dockerfile
+  MUST name a specific tag of the form `2025-CU<n>-ubuntu-<version>`, at
+  CU11 or later, not `2025-latest`. A floating tag would change the
+  server under the test suite with no commit to show it. Moving to a newer
+  CU is a deliberate one-line change, made on its own and verified with
+  the full live suite.
+- **SS25-3. It fits the existing test-server layout.** The image MUST be
+  built by `docker/docker-mssql-2025.dockerfile`, written like the 2022
+  one: the same `certs/` and `docker-mssql.conf`, so the TLS tests see the
+  same server certificate. `docker-compose.yml` MUST have an `mssql-2025`
+  service with `platform: linux/amd64` on port 1433, like the others.
+  `docker/test-server.sh` then starts it with `IMAGE=mssql-2025`.
+- **SS25-4. Docker or Podman.** Either engine MAY run it; both run the
+  same image. Instructions SHOULD work with both
+  (`docker/test-server.sh` picks Podman when it is installed). Without
+  the dockerfile, the plain command is:
+
+  ```sh
+  podman run -d --name mssql2025 --platform linux/amd64 \
+    -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=<YourStrong@Passw0rd>' \
+    -p 1435:1433 mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+  ```
+
+- **SS25-5. Never disturb another server.** A developer machine may
+  already run other SQL Server containers. Tests MUST NOT stop, remove or
+  reconfigure a container they didn't start. To run 2025 next to one,
+  map a free host port (1435 above) and point
+  `MSSQL_TEST_CONNECTION_STRING` at it, for example
+  `server=tcp:localhost,1435;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true`.
+- **SS25-6. Wait for readiness.** The port opens before the server
+  accepts logins. Tests MUST wait for the log line
+  `SQL Server is now ready for client connections`, as the CI jobs and
+  `docker/test-server.sh` already do.
+- **SS25-7. x86_64 only; emulate with Rosetta, not QEMU.** The image is
+  `linux/amd64` only. On an arm64 host (Apple silicon), it SHOULD run
+  under Rosetta (Podman: `podman machine init --rosetta` on the
+  `applehv` provider; Docker Desktop: "Use Rosetta for x86_64/amd64
+  emulation"). SQL Server crashed under QEMU on this project's arm64
+  host (tasks.md #413). If it won't run locally, the verification MUST
+  happen on an x86_64 machine or in CI instead. It MUST NOT be claimed
+  from an inspection alone.
+- **SS25-8. CI covers it.** The `cargo-test-linux` job's `database`
+  matrix in `.github/workflows/test.yml` MUST include `2025` once the
+  image is in `docker-compose.yml`, so every pull request runs the live
+  suite against it.
+- **SS25-9. A verification names its build.** A note that something was
+  "verified live on SQL Server 2025" MUST name the CU, taken from
+  `SELECT @@VERSION` on the server used (for example "SQL Server 2025
+  CU11"). Tests that need 2025-only features MUST check the server
+  version and skip, with a message, on earlier servers, so the rest of
+  the matrix stays green.
+- **SS25-10. Test credentials only.** The SA password is the fixed test
+  value used everywhere else in this repo. A real password, connection
+  string or license key MUST NOT be committed.
+
+## Conformance on 2026-11-30
+
+- Conforms: SS25-1, SS25-4, SS25-5, SS25-6 and SS25-10 describe the
+  existing practice for 2017 to 2022. The tag list confirms
+  `2025-CU11-ubuntu-24.04` (and `-ubuntu-22.04`) exist, so SS25-2 can be
+  met.
+- Gaps:
+  - SS25-3: there is no `docker/docker-mssql-2025.dockerfile`, and no
+    `mssql-2025` service in `docker-compose.yml`;
+  - SS25-8: the CI matrix stops at 2022;
+  - SS25-7 and SS25-9: no 2025 run has been made yet, here or in CI.
+    That blocks plan.md's 4.0 item 4 (#472).
+- `CONTRIBUTING.md`'s "Running the tests" doesn't mention 2025 yet.
