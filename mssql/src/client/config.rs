@@ -1624,7 +1624,7 @@ mod tests {
             TrustConfig::CaCertificateLocation(path) => {
                 assert_eq!(Path::new("some/path.crt"), path)
             }
-            other => panic!("expected CaCertificateLocation, got {:?}", other),
+            _ => panic!("expected CaCertificateLocation"),
         }
     }
 
