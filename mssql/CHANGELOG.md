@@ -18,10 +18,13 @@ forward.
 
 - The rustls TLS backend now uses the `aws-lc-rs` provider instead of `ring`.
   This is the fallback when the application installs no process-wide
-  `CryptoProvider` and sets no `Config::rustls_crypto_provider`; `rustls`
-  then prefers the post-quantum hybrid `X25519MLKEM768` key exchange. The
-  `ring` crate leaves the dependency tree. Applications that install their
-  own provider are unaffected.
+  `CryptoProvider` and sets no `Config::rustls_crypto_provider`. The crate
+  also enables rustls's `prefer-post-quantum` feature, so the post-quantum
+  hybrid `X25519MLKEM768` key exchange is offered first and negotiated with
+  servers that support it; without that feature it was offered last and
+  X25519 was negotiated. The feature is process-wide, so an application's
+  own aws-lc-rs provider prefers the hybrid too. The `ring` crate leaves
+  the dependency tree.
 
 ### Changed (breaking)
 

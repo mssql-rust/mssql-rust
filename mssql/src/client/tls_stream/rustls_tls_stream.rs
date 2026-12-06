@@ -588,6 +588,15 @@ mod handshake_error_tests {
             .is_ok());
     }
 
+    /// The fallback provider offers the post-quantum hybrid first. Without
+    /// rustls's `prefer-post-quantum` feature it comes last and X25519 is
+    /// negotiated instead.
+    #[test]
+    fn the_fallback_provider_prefers_the_post_quantum_hybrid() {
+        let first = aws_lc_rs::default_provider().kx_groups[0].name();
+        assert_eq!(first, tokio_rustls::rustls::NamedGroup::X25519MLKEM768);
+    }
+
     // trust_cert_ca adds the CA to the platform roots; trust_cert_ca_only
     // trusts it alone.
     #[test]

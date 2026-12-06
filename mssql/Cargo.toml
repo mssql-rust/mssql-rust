@@ -202,6 +202,18 @@ default-features = false
 features = ["aws_lc_rs", "tls12", "logging"]
 optional = true
 
+# Only to turn on `prefer-post-quantum`, which puts X25519MLKEM768 first in
+# aws-lc-rs's key exchange groups. tokio-rustls can't enable it, and without
+# it (default-features = false) the hybrid is offered last and X25519 is
+# what gets negotiated. Renamed because a dependency called `rustls` would
+# collide with the `rustls` feature.
+[dependencies.rustls_]
+version = "0.23.46"
+default-features = false
+features = ["prefer-post-quantum"]
+optional = true
+package = "rustls"
+
 [dependencies.rustls-native-certs]
 version = "0.8"
 optional = true
@@ -288,6 +300,7 @@ integrated-auth-gssapi = ["libgssapi"]
 bigdecimal = ["bigdecimal_"]
 rustls = [
     "tokio-rustls",
+    "rustls_",
     "tokio-util",
     "rustls-native-certs",
     "rustls-webpki",

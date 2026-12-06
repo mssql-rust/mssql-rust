@@ -27,6 +27,7 @@ const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docker/certs/mtls");
 #[derive(Debug)]
 struct Seen {
     alpn: Option<Vec<u8>>,
+    group: Option<rustls::NamedGroup>,
     client_cert: Option<CertificateDer<'static>>,
     handshake: Result<(), String>,
 }
@@ -72,6 +73,7 @@ async fn serve_once(require_client_cert: bool) -> (u16, oneshot::Receiver<Seen>)
                 let (_, conn) = tls.get_ref();
                 let seen = Seen {
                     alpn: conn.alpn_protocol().map(<[u8]>::to_vec),
+                    group: conn.negotiated_key_exchange_group().map(|g| g.name()),
                     client_cert: conn.peer_certificates().and_then(|c| c.first().cloned()),
                     handshake: Ok(()),
                 };
@@ -82,6 +84,7 @@ async fn serve_once(require_client_cert: bool) -> (u16, oneshot::Receiver<Seen>)
             }
             Err(e) => Seen {
                 alpn: None,
+                group: None,
                 client_cert: None,
                 handshake: Err(e.to_string()),
             },
@@ -123,6 +126,24 @@ async fn strict_handshake_is_raw_tls_with_tds8_alpn() {
     assert_eq!(seen.handshake, Ok(()), "{seen:?}");
     assert_eq!(seen.alpn.as_deref(), Some(&b"tds/8.0"[..]));
     assert!(seen.client_cert.is_none());
+}
+
+/// With no provider installed by the application, the client's default
+/// (aws-lc-rs) offers the post-quantum hybrid, and a server that supports it
+/// picks it. Without rustls's `prefer-post-quantum` feature the hybrid is
+/// offered last and the handshake silently settles on X25519; see
+/// spec/post-quantum-cryptography.
+#[tokio::test]
+async fn default_provider_negotiates_the_post_quantum_hybrid() {
+    let (port, seen) = serve_once(false).await;
+    let _ = connect_strict(port, false).await;
+    let seen = seen.await.unwrap();
+    assert_eq!(seen.handshake, Ok(()), "{seen:?}");
+    assert_eq!(
+        seen.group,
+        Some(rustls::NamedGroup::X25519MLKEM768),
+        "{seen:?}"
+    );
 }
 
 #[tokio::test]
