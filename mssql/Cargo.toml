@@ -199,7 +199,7 @@ optional = true
 [dependencies.tokio-rustls]
 version = "0.26"
 default-features = false
-features = ["ring", "tls12", "logging"]
+features = ["aws_lc_rs", "tls12", "logging"]
 optional = true
 
 [dependencies.rustls-native-certs]

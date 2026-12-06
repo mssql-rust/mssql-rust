@@ -7,7 +7,7 @@
 use mssql::{
     rustls::{
         client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        crypto::{ring, CryptoProvider},
+        crypto::{aws_lc_rs, CryptoProvider},
         pki_types::{CertificateDer, ServerName, UnixTime},
         CertificateError, DigitallySignedStruct, Error as RustlsError, SignatureScheme,
     },
@@ -60,7 +60,7 @@ impl RecordingVerifier {
     fn new(accept: bool) -> Arc<Self> {
         Arc::new(Self {
             accept,
-            provider: Arc::new(ring::default_provider()),
+            provider: Arc::new(aws_lc_rs::default_provider()),
             seen: Mutex::new(Vec::new()),
         })
     }

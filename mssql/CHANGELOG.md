@@ -14,6 +14,15 @@ forward.
 
 ## Unreleased
 
+### Changed
+
+- The rustls TLS backend now uses the `aws-lc-rs` provider instead of `ring`.
+  This is the fallback when the application installs no process-wide
+  `CryptoProvider` and sets no `Config::rustls_crypto_provider`; `rustls`
+  then prefers the post-quantum hybrid `X25519MLKEM768` key exchange. The
+  `ring` crate leaves the dependency tree. Applications that install their
+  own provider are unaffected.
+
 ### Changed (breaking)
 
 - `QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLevel`

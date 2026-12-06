@@ -19,7 +19,7 @@ use tokio_rustls::{
             danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
             WantsClientCert,
         },
-        crypto::{ring, CryptoProvider},
+        crypto::{aws_lc_rs, CryptoProvider},
         pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime},
         ClientConfig, ConfigBuilder, DigitallySignedStruct, Error as RustlsError, RootCertStore,
         SignatureScheme, WantsVerifier,
@@ -316,13 +316,13 @@ fn client_config(config: &Config) -> crate::Result<ClientConfig> {
     // `Config::rustls_crypto_provider`, else a process-wide provider if
     // the application installed one (`CryptoProvider::install_default`),
     // e.g. aws-lc-rs or a FIPS provider; otherwise this crate's default,
-    // ring. Ported from upstream Tiberius 7235f4c, with the fallback kept
-    // at ring.
+    // aws-lc-rs. Ported from upstream Tiberius 7235f4c, with the fallback
+    // at aws-lc-rs.
     let provider = config
         .rustls_crypto_provider
         .clone()
         .or_else(|| CryptoProvider::get_default().cloned())
-        .unwrap_or_else(|| Arc::new(ring::default_provider()));
+        .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
 
     // TDS 8.0 Strict (TLS directly on TCP) may negotiate TLS 1.2 or 1.3.
     // The older TDS 7.x handshake (TLS records wrapped in PRELOGIN
@@ -577,12 +577,12 @@ mod handshake_error_tests {
     }
 
     #[test]
-    fn process_default_provider_is_honored_or_falls_back_to_ring() {
+    fn process_default_provider_is_honored_or_falls_back_to_aws_lc_rs() {
         // Whatever is installed (nothing, in this test binary), building a
         // config with the resolved provider must work.
         let provider = CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
         assert!(ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .is_ok());
@@ -806,7 +806,7 @@ mod component_tests {
     }
 
     fn ring_provider() -> Arc<CryptoProvider> {
-        Arc::new(ring::default_provider())
+        Arc::new(aws_lc_rs::default_provider())
     }
 
     /// Verifies against the test CA, as `trust_cert_ca_only` would, and
@@ -1015,14 +1015,14 @@ mod component_tests {
 
     #[test]
     fn the_configured_provider_is_used() {
-        use tokio_rustls::rustls::crypto::ring::cipher_suite;
+        use tokio_rustls::rustls::crypto::aws_lc_rs::cipher_suite;
         let only_chacha = CryptoProvider {
             cipher_suites: vec![
                 cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
                 cipher_suite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
                 cipher_suite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
             ],
-            ..ring::default_provider()
+            ..aws_lc_rs::default_provider()
         };
         for encryption in [
             crate::EncryptionLevel::Required,
@@ -1044,10 +1044,10 @@ mod component_tests {
     /// crate doesn't fall back to 1.3 for it.
     #[test]
     fn a_tls13_only_provider_is_an_error_below_strict() {
-        use tokio_rustls::rustls::crypto::ring::cipher_suite;
+        use tokio_rustls::rustls::crypto::aws_lc_rs::cipher_suite;
         let tls13_only = CryptoProvider {
             cipher_suites: vec![cipher_suite::TLS13_AES_128_GCM_SHA256],
-            ..ring::default_provider()
+            ..aws_lc_rs::default_provider()
         };
         let mut config = config(crate::EncryptionLevel::Required);
         config.rustls_crypto_provider(Arc::new(tls13_only));
