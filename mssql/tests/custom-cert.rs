@@ -14,6 +14,19 @@ use tokio_util::compat::TokioAsyncWriteCompatExt;
 #[allow(dead_code)]
 static LOGGER_SETUP: Once = Once::new();
 
+/// The server's port, from `MSSQL_TEST_CONNECTION_STRING` like the other
+/// live suites, so these can run against a server on another port. The host
+/// stays `localhost`: the test certificate is issued for that name, and CI
+/// sometimes writes the address as `127.0.0.1`.
+fn server() -> (&'static str, u16) {
+    let port = std::env::var("MSSQL_TEST_CONNECTION_STRING")
+        .ok()
+        .and_then(|s| Config::from_ado_string(&s).ok())
+        .and_then(|c| c.get_addr().rsplit_once(':')?.1.parse().ok())
+        .unwrap_or(1433);
+    ("localhost", port)
+}
+
 #[test]
 #[cfg(any(
     feature = "rustls",
@@ -28,7 +41,10 @@ fn connect_to_custom_cert_instance_ado() -> Result<()> {
     let rt = Runtime::new()?;
 
     rt.block_on(async {
-        let mut config = Config::from_ado_string("server=tcp:localhost,1433;IntegratedSecurity=true;TrustServerCertificateCA=docker/certs/customCA.crt")?;
+        let mut config = {
+            let (host, port) = server();
+            Config::from_ado_string(&format!("server=tcp:{host},{port};IntegratedSecurity=true;TrustServerCertificateCA=docker/certs/customCA.crt"))?
+        };
         config.authentication(AuthMethod::sql_server(
             "sa",
             "<YourStrong@Passw0rd>",
@@ -65,9 +81,10 @@ fn connect_to_custom_cert_instance_jdbc() -> Result<()> {
 
     rt.block_on(async {
         // Careful: the / in the TrustServerCertificateCA needs to be escaped
-        let mut config = Config::from_jdbc_string(
-            "jdbc:sqlserver://localhost:1433;TrustServerCertificateCA=docker{/}certs{/}customCA.crt",
-        )?;
+        let (host, port) = server();
+        let mut config = Config::from_jdbc_string(&format!(
+            "jdbc:sqlserver://{host}:{port};TrustServerCertificateCA=docker{{/}}certs{{/}}customCA.crt"
+        ))?;
         config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
@@ -108,8 +125,9 @@ fn connect_to_custom_cert_instance_via_bundle_bytes() -> Result<()> {
         let ca_bytes = std::fs::read("docker/certs/customCA.crt")?;
 
         let mut config = Config::new();
-        config.host("localhost");
-        config.port(1433);
+        let (host, port) = server();
+        config.host(host);
+        config.port(port);
         config.trust_cert_ca_bundle(ca_bytes);
         config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
 
@@ -165,8 +183,9 @@ fn connect_to_custom_cert_instance_via_multi_cert_bundle() -> Result<()> {
         let bundle = [decoy.as_slice(), &real].concat();
 
         let mut config = Config::new();
-        config.host("localhost");
-        config.port(1433);
+        let (host, port) = server();
+        config.host(host);
+        config.port(port);
         config.trust_cert_ca_bundle(bundle);
         config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
 
@@ -212,8 +231,9 @@ fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -
 
     rt.block_on(async {
         let mut config = Config::new();
-        config.host("localhost");
-        config.port(1433);
+        let (host, port) = server();
+        config.host(host);
+        config.port(port);
         config.trust_webpki_roots();
         config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
 
@@ -261,8 +281,9 @@ fn connect_with_strict_encryption_fails_cleanly_against_a_non_tds80_server() -> 
 
     rt.block_on(async {
         let mut config = Config::new();
-        config.host("localhost");
-        config.port(1433);
+        let (host, port) = server();
+        config.host(host);
+        config.port(port);
         config.encryption(EncryptionLevel::Strict);
         config.trust_cert();
         config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
