@@ -155,6 +155,10 @@ forward.
 
 ### Fixed
 
+- `QueryStream::columns` now preserves stored-procedure `OUTPUT` parameters
+  and `RETURN` status tokens encountered while scanning past trailing tokens
+  for the next result set.
+
 - Windows authentication on Windows (`winauth`) uses SSPI's `Negotiate`
   package instead of NTLM, for both `AuthMethod::Integrated` and
   `AuthMethod::windows`: Kerberos when the server's SPN is registered,

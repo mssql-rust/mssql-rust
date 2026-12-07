@@ -304,9 +304,6 @@ impl<'a> QueryStream<'a> {
         }
     }
 
-    /// Note a token that [`forward_to_metadata`](Self::forward_to_metadata)
-    /// or [`poll_next`](Stream::poll_next) is about to discard, if it's one
-    /// [`into_output_params`](Self::into_output_params) surfaces later.
     pub(crate) fn with_raw_rows(
         token_stream: BoxStream<'a, crate::Result<ReceivedToken>>,
         raw_rows: Arc<AtomicBool>,
@@ -431,6 +428,10 @@ impl<'a> QueryStream<'a> {
         Ok(written)
     }
 
+    /// Note a token that [`columns`](Self::columns),
+    /// [`forward_to_metadata`](Self::forward_to_metadata), or
+    /// [`poll_next`](Stream::poll_next) is about to discard, if it's one
+    /// [`into_output_params`](Self::into_output_params) surfaces later.
     fn note_return_token(&mut self, token: ReceivedToken) {
         match token {
             ReceivedToken::ReturnValue(rv) => self.return_values.push(rv),
@@ -548,7 +549,9 @@ impl<'a> QueryStream<'a> {
                         break;
                     }
                     _ => {
-                        self.token_stream.try_next().await?;
+                        if let Some(token) = self.token_stream.try_next().await? {
+                            self.note_return_token(token);
+                        }
                         continue;
                     }
                 },
@@ -1186,5 +1189,39 @@ mod collect_results_tests {
 
         let mut query = query_stream(vec![Err(Error::Protocol("boom".into()))]);
         assert!(query.forward_to_metadata().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn columns_preserves_procedure_return_values_and_status() {
+        let mut row1 = TokenRow::new();
+        row1.push(crate::ColumnData::I32(Some(1)));
+        let mut row2 = TokenRow::new();
+        row2.push(crate::ColumnData::I32(Some(1)));
+
+        let mut without_columns = query_stream(vec![
+            Ok(ReceivedToken::NewResultset(wire_metadata())),
+            Ok(ReceivedToken::Row(row1)),
+            Ok(return_value("@out", 42)),
+            Ok(ReceivedToken::ReturnStatus(7)),
+        ]);
+        assert!(without_columns.try_next().await.unwrap().is_some());
+        assert!(without_columns.try_next().await.unwrap().is_some());
+        let expected = without_columns.into_output_params().await.unwrap();
+
+        let mut with_columns = query_stream(vec![
+            Ok(ReceivedToken::NewResultset(wire_metadata())),
+            Ok(ReceivedToken::Row(row2)),
+            Ok(return_value("@out", 42)),
+            Ok(ReceivedToken::ReturnStatus(7)),
+        ]);
+        assert!(with_columns.try_next().await.unwrap().is_some());
+        assert!(with_columns.try_next().await.unwrap().is_some());
+        assert!(with_columns.columns().await.unwrap().is_some());
+        let actual = with_columns.into_output_params().await.unwrap();
+
+        assert_eq!(expected.get::<i32>("@out"), Some(42));
+        assert_eq!(expected.return_status(), Some(7));
+        assert_eq!(actual.get::<i32>("@out"), expected.get::<i32>("@out"));
+        assert_eq!(actual.return_status(), expected.return_status());
     }
 }

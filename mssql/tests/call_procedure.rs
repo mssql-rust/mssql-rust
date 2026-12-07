@@ -134,6 +134,54 @@ async fn result_set_rows_before_output_params_are_still_readable() -> mssql::Res
     Ok(())
 }
 
+#[tokio::test]
+async fn columns_after_rows_preserves_output_params_and_return_status() -> mssql::Result<()> {
+    use futures_util::stream::TryStreamExt;
+    use mssql::QueryItem;
+
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@out INT OUTPUT) AS
+         BEGIN SELECT 1 AS col; SET @out = 42; RETURN 7; END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+
+    let mut stream_without_columns = conn
+        .call_procedure(proc.as_str(), &[ProcParam::output("@out", &0i32)])
+        .await?;
+    while let Some(item) = stream_without_columns.try_next().await? {
+        if let QueryItem::Row(row) = item {
+            assert_eq!(Some(1i32), row.get("col"));
+        }
+    }
+    let expected = stream_without_columns.into_output_params().await?;
+
+    let mut stream_with_columns = conn
+        .call_procedure(proc.as_str(), &[ProcParam::output("@out", &0i32)])
+        .await?;
+    assert!(matches!(
+        stream_with_columns.try_next().await?,
+        Some(QueryItem::Metadata(_))
+    ));
+    assert!(matches!(
+        stream_with_columns.try_next().await?,
+        Some(QueryItem::Row(_))
+    ));
+    assert!(stream_with_columns.columns().await?.is_some());
+    let actual = stream_with_columns.into_output_params().await?;
+
+    assert_eq!(Some(42i32), expected.get("@out"));
+    assert_eq!(Some(7), expected.return_status());
+    assert_eq!(actual.get::<i32>("@out"), expected.get("@out"));
+    assert_eq!(actual.return_status(), expected.return_status());
+
+    Ok(())
+}
+
 // A NULL placeholder can't carry a type on its own for a direct RPC call
 // (unlike `execute`/`query`'s separate `sp_executesql` type-declaration
 // string) - SQL Server rejects it, so this is checked client-side with a
