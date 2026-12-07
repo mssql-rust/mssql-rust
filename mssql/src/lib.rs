@@ -154,7 +154,7 @@
 //! # tcp.set_nodelay(true)?;
 //! # let mut client = Client::connect(config, tcp.compat_write()).await?;
 //! let params = vec![String::from("foo"), String::from("bar")];
-//! let mut select = Query::new("SELECT @P1, @P2, @P3");
+//! let mut select = Query::new("SELECT @P1, @P2");
 //!
 //! for param in params.into_iter() {
 //!     select.bind(param);

@@ -86,7 +86,7 @@
 	<h1 class="hero-headline">{SITE_NAME}</h1>
 	<p class="hero-tagline">
 		A native, asynchronous Rust client for Microsoft SQL Server, speaking the TDS protocol
-		directly — no ODBC, no unsafe FFI.
+		directly — no ODBC or C driver layer.
 	</p>
 	<ButtonGroup label="Primary actions" class="hero-actions">
 		<ActionLink class="button" href={DOCS_RS}>Read the docs</ActionLink>
@@ -135,7 +135,10 @@
 
 <ArticleLayout label="Supported SQL Server versions" class="versions-section">
 	<h2>Supported SQL Server versions</h2>
-	<p>Tested against these versions on every commit, in CI, over a real TLS connection:</p>
+	<p>
+		Tested against these versions in CI on crate pull requests and pushes to
+		<code class="code">main</code>, over a real TLS connection:
+	</p>
 	<div class="version-badges">
 		<Badge type="success">2022</Badge>
 		<Badge type="success">2019</Badge>

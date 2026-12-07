@@ -42,14 +42,46 @@ async fn main() -> anyhow::Result<()> {
     tcp.set_nodelay(true)?;
 
     let mut client = Client::connect(config, tcp.compat_write()).await?;
+    verify_query(&mut client).await?;
+
+    Ok(())
+}
+
+async fn verify_query(
+    client: &mut Client<tokio_util::compat::Compat<TcpStream>>,
+) -> anyhow::Result<()> {
     let params = vec![String::from("foo"), String::from("bar")];
-    let mut select = Query::new("SELECT @P1, @P2, @P3");
+    let mut select = Query::new("SELECT @P1, @P2");
 
     for param in params.into_iter() {
         select.bind(param);
     }
 
-    let _res = select.query(&mut client).await?;
+    let row = select
+        .query(client)
+        .await?
+        .into_row()
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("expected one row"))?;
+    assert_eq!(Some("foo"), row.get::<&str, _>(0));
+    assert_eq!(Some("bar"), row.get::<&str, _>(1));
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn example_query_returns_bound_strings() -> anyhow::Result<()> {
+        let Ok(conn_str) = env::var("MSSQL_TEST_CONNECTION_STRING") else {
+            return Ok(());
+        };
+        let config = Config::from_ado_string(&conn_str)?;
+        let tcp = TcpStream::connect(config.get_addr()).await?;
+        tcp.set_nodelay(true)?;
+        let mut client = Client::connect(config, tcp.compat_write()).await?;
+        verify_query(&mut client).await
+    }
 }
