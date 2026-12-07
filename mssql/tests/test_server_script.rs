@@ -1,0 +1,194 @@
+#![cfg(unix)]
+//! Offline lifecycle tests for `docker/test-server.sh` using a recording fake
+//! container engine (`SS25-5` container ownership and collision safety).
+
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct FakeEngine {
+    dir: PathBuf,
+    engine: PathBuf,
+    log: PathBuf,
+}
+
+impl FakeEngine {
+    fn new(inspect_line: Option<&str>, running_line: &str) -> Self {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "mssql-test-server-script-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let engine = dir.join("fake-engine.sh");
+        let log = dir.join("calls.log");
+        let inspect_file = dir.join("inspect.txt");
+        if let Some(line) = inspect_line {
+            fs::write(&inspect_file, format!("{line}\n")).unwrap();
+        }
+        let running_file = dir.join("running.txt");
+        fs::write(&running_file, format!("{running_line}\n")).unwrap();
+
+        let script = r#"#!/usr/bin/env bash
+set -euo pipefail
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+printf '%s\n' "$*" >> "$dir/calls.log"
+case "${1:-}" in
+  container)
+    if [ "${2:-}" = "inspect" ]; then
+      if [ "${4:-}" = "{{.State.Running}}" ]; then
+        cat "$dir/running.txt"
+        exit 0
+      fi
+      if [ -f "$dir/inspect.txt" ]; then
+        cat "$dir/inspect.txt"
+        exit 0
+      fi
+      exit 1
+    fi
+    ;;
+  logs)
+    echo "SQL Server is now ready for client connections"
+    exit 0
+    ;;
+  build|run|rm)
+    exit 0
+    ;;
+esac
+exit 0
+"#;
+        fs::write(&engine, script).unwrap();
+        let mut perms = fs::metadata(&engine).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&engine, perms).unwrap();
+
+        Self { dir, engine, log }
+    }
+
+    fn run(&self, subcommand: &str, envs: &[(&str, &str)]) -> Output {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("docker/test-server.sh");
+        let mut cmd = Command::new("bash");
+        cmd.arg(script).arg(subcommand);
+        cmd.env("ENGINE", &self.engine);
+        cmd.env("NAME", "audit-existing");
+        cmd.env_remove("IMAGE");
+        cmd.env_remove("PORT");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        cmd.output().unwrap()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Drop for FakeEngine {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn unowned_existing_container_is_never_removed_by_up_or_down() {
+    let fake = FakeEngine::new(Some("<no value>|<no value>|<no value>|true"), "true");
+
+    let up = fake.run("up", &[]);
+    assert!(!up.status.success(), "up should refuse unowned collision");
+    let stderr_up = String::from_utf8_lossy(&up.stderr);
+    assert!(stderr_up.contains("SS25-5"), "{stderr_up}");
+
+    let down = fake.run("down", &[]);
+    assert!(
+        !down.status.success(),
+        "down should refuse unowned container"
+    );
+    let stderr_down = String::from_utf8_lossy(&down.stderr);
+    assert!(stderr_down.contains("SS25-5"), "{stderr_down}");
+
+    let calls = fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("rm ") || c.starts_with("run ")),
+        "unexpected rm/run calls: {calls:?}"
+    );
+}
+
+#[test]
+fn unoccupied_name_creates_labeled_container_without_rm() {
+    let fake = FakeEngine::new(None, "true");
+
+    let up = fake.run("up", &[("IMAGE", "mssql-2025"), ("PORT", "1435")]);
+    assert!(
+        up.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&up.stdout),
+        String::from_utf8_lossy(&up.stderr)
+    );
+
+    let calls = fake.calls();
+    assert!(!calls.iter().any(|c| c.starts_with("rm ")), "{calls:?}");
+    assert!(calls.iter().any(|c| c.starts_with("build ")), "{calls:?}");
+    let run_call = calls.iter().find(|c| c.starts_with("run ")).unwrap();
+    assert!(run_call.contains("--label io.mssql-rust.test-server=true"));
+    assert!(run_call.contains("--label io.mssql-rust.image=mssql-2025"));
+    assert!(run_call.contains("--label io.mssql-rust.port=1435"));
+}
+
+#[test]
+fn healthy_matching_owned_container_is_reused_without_build_run_or_rm() {
+    let fake = FakeEngine::new(Some("true|azure-sql-edge|1433|true"), "true");
+
+    let up = fake.run("up", &[]);
+    assert!(
+        up.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+
+    let calls = fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("build ") || c.starts_with("run ") || c.starts_with("rm ")),
+        "{calls:?}"
+    );
+    assert!(calls.iter().any(|c| c.starts_with("logs ")), "{calls:?}");
+}
+
+#[test]
+fn owned_container_with_mismatched_image_or_port_is_protected_and_matching_down_removes() {
+    let fake = FakeEngine::new(Some("true|mssql-2022|1434|true"), "true");
+
+    let up = fake.run("up", &[("IMAGE", "mssql-2025"), ("PORT", "1435")]);
+    assert!(!up.status.success());
+    let down_mismatch = fake.run("down", &[("IMAGE", "mssql-2025"), ("PORT", "1435")]);
+    assert!(!down_mismatch.status.success());
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("rm ")),
+        "{:?}",
+        fake.calls()
+    );
+
+    let down_match = fake.run("down", &[("IMAGE", "mssql-2022"), ("PORT", "1434")]);
+    assert!(
+        down_match.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&down_match.stderr)
+    );
+    assert!(fake.calls().iter().any(|c| c == "rm -f audit-existing"));
+}

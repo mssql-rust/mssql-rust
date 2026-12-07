@@ -22,6 +22,9 @@
 
 set -euo pipefail
 
+IMAGE_SET="${IMAGE+1}"
+PORT_SET="${PORT+1}"
+
 ENGINE="${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}"
 NAME="${NAME:-mssql-test-mssql}"
 PORT="${PORT:-1433}"
@@ -33,56 +36,97 @@ case "$IMAGE" in
   *) PLATFORM=() ;;
 esac
 
+inspect_container() {
+  "$ENGINE" container inspect \
+    --format '{{index .Config.Labels "io.mssql-rust.test-server"}}|{{index .Config.Labels "io.mssql-rust.image"}}|{{index .Config.Labels "io.mssql-rust.port"}}|{{.State.Running}}' \
+    "$NAME" 2>/dev/null
+}
+
+wait_until_ready() {
+  # The port opens well before the server will answer, so poll the log
+  # rather than the socket.
+  #
+  # The log is captured into a variable and matched there, rather than
+  # piped into `grep -q`. Under `set -o pipefail`, `grep -q` exits on the
+  # first match, the writer upstream dies of SIGPIPE, and the pipeline
+  # reports failure even though the match succeeded — so the wait never
+  # ends.
+  echo -n "waiting for SQL Server"
+  for _ in $(seq 1 120); do
+    logs="$("$ENGINE" logs "$NAME" 2>&1 || true)"
+
+    case "$logs" in
+      *"SQL Server is now ready for client connections"*)
+        echo " — ready"
+        exit 0
+        ;;
+    esac
+
+    running="$("$ENGINE" container inspect --format '{{.State.Running}}' "$NAME" 2>/dev/null || true)"
+    case "$running" in
+      true) ;;
+      *)
+        echo " — container exited:"
+        "$ENGINE" logs --tail 30 "$NAME" || true
+        exit 1
+        ;;
+    esac
+
+    echo -n .
+    sleep 2
+  done
+  echo " — gave up; last lines:"
+  "$ENGINE" logs --tail 30 "$NAME"
+  exit 1
+}
+
 case "${1:-up}" in
   up)
+    if existing="$(inspect_container)"; then
+      IFS='|' read -r owned existing_image existing_port is_running <<<"$existing"
+      if [ "$owned" != "true" ]; then
+        echo "error: container '$NAME' already exists and is not owned by test-server.sh (SS25-5); set NAME and PORT to run beside it" >&2
+        exit 1
+      fi
+      if [ "$existing_image" != "$IMAGE" ] || [ "$existing_port" != "$PORT" ]; then
+        echo "error: owned test-server container '$NAME' uses image '$existing_image' on port '$existing_port', not '$IMAGE' on port '$PORT'" >&2
+        exit 1
+      fi
+      if [ "$is_running" != "true" ]; then
+        echo "error: owned test-server container '$NAME' exists but is stopped; run '$0 down' first or pick another NAME" >&2
+        exit 1
+      fi
+      echo "reusing healthy test-server container '$NAME' (engine: $ENGINE   image: $IMAGE   port: $PORT)"
+      wait_until_ready
+    fi
     echo "engine: $ENGINE   image: $IMAGE   port: $PORT"
     "$ENGINE" build -q ${PLATFORM[@]+"${PLATFORM[@]}"} -f "$HERE/docker-$IMAGE.dockerfile" -t "$NAME:local" "$HERE"
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
     "$ENGINE" run -d ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
+      --label io.mssql-rust.test-server=true \
+      --label "io.mssql-rust.image=$IMAGE" \
+      --label "io.mssql-rust.port=$PORT" \
       -e ACCEPT_EULA=Y \
       -e "MSSQL_SA_PASSWORD=$PASSWORD" \
       -e "SA_PASSWORD=$PASSWORD" \
       -p "$PORT:1433" \
       "$NAME:local" >/dev/null
-
-    # The port opens well before the server will answer, so poll the log
-    # rather than the socket.
-    #
-    # The log is captured into a variable and matched there, rather than
-    # piped into `grep -q`. Under `set -o pipefail`, `grep -q` exits on the
-    # first match, the writer upstream dies of SIGPIPE, and the pipeline
-    # reports failure even though the match succeeded — so the wait never
-    # ends.
-    echo -n "waiting for SQL Server"
-    for _ in $(seq 1 120); do
-      logs="$("$ENGINE" logs "$NAME" 2>&1 || true)"
-
-      case "$logs" in
-        *"SQL Server is now ready for client connections"*)
-          echo " — ready"
-          exit 0
-          ;;
-      esac
-
-      running="$("$ENGINE" ps --format '{{.Names}}' || true)"
-      case "$running" in
-        *"$NAME"*) ;;
-        *)
-          echo " — container exited:"
-          "$ENGINE" logs --tail 30 "$NAME" || true
-          exit 1
-          ;;
-      esac
-
-      echo -n .
-      sleep 2
-    done
-    echo " — gave up; last lines:"
-    "$ENGINE" logs --tail 30 "$NAME"
-    exit 1
+    wait_until_ready
     ;;
   down)
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+    if ! existing="$(inspect_container)"; then
+      echo "$NAME is not running"
+      exit 0
+    fi
+    IFS='|' read -r owned existing_image existing_port _is_running <<<"$existing"
+    if [ "$owned" != "true" ]; then
+      echo "error: refusing to remove '$NAME' because it is not owned by test-server.sh (SS25-5)" >&2
+      exit 1
+    fi
+    if { [ -n "$IMAGE_SET" ] && [ "$existing_image" != "$IMAGE" ]; } || { [ -n "$PORT_SET" ] && [ "$existing_port" != "$PORT" ]; }; then
+      echo "error: refusing to remove owned test-server container '$NAME' (image '$existing_image', port '$existing_port' does not match requested '$IMAGE' / '$PORT')" >&2
+      exit 1
+    fi
+    "$ENGINE" rm -f "$NAME" >/dev/null
     echo "removed $NAME"
     ;;
   logs)
