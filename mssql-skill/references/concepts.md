@@ -47,8 +47,9 @@ before treating it as final.
   `Query::new("SELECT @P1")`, then `.bind(value)` or `.bind_iter(values)`,
   then `.query(&mut client)` / `.execute(&mut client)`. `Query::placeholders`
   builds a SQL `IN (...)` placeholder list (SQL Server has no array
-  parameter), and `Query::MAX_PARAMETERS` is the server's
-  2100-parameter-per-statement limit — see
+  parameter), and `Query::MAX_PARAMETERS` is the
+  2098-parameter-per-query limit (`sp_executesql` uses 2 of the server's
+  2100 RPC parameter slots) — see
   [`examples/in_list.rs`](../../mssql/examples/in_list.rs).
 - **`Row`** — one row of a result set. `row.get(idx_or_name)` panics on a
   missing/out-of-range/type-mismatched column and is meant for

@@ -448,6 +448,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
     where
         'a: 'b,
     {
+        if params.len() > crate::ProcParam::MAX_PARAMETERS {
+            return Err(crate::Error::Conversion(
+                format!(
+                    "too many procedure parameters: {} bound, maximum is {}",
+                    params.len(),
+                    crate::ProcParam::MAX_PARAMETERS
+                )
+                .into(),
+            ));
+        }
+
         if let Some(p) = params
             .iter()
             .find(|p| p.output && p.value.is_untyped_null())
@@ -1114,8 +1125,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             .context()
             .send_string_parameters_as_unicode();
         let mut param_str = String::new();
+        let mut bound_count = 0usize;
 
         for (i, param) in params.enumerate() {
+            bound_count = i
+                .checked_add(1)
+                .ok_or_else(|| crate::num::overflow("query_parameter_count"))?;
+            let param_number = bound_count;
             // A value whose ToSql/IntoSql conversion failed (e.g. a date
             // before 0001-01-01) is rejected before anything is sent. This
             // is the single choke point of execute, query, into_query,
@@ -1143,7 +1159,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             if i > 0 {
                 param_str.push(',')
             }
-            param_str.push_str(&format!("@P{} ", i + 1));
+            param_str.push_str(&format!("@P{param_number} "));
 
             let type_info = if !unicode && matches!(param, ColumnData::String(Some(_))) {
                 param_str.push_str("varchar(max)");
@@ -1154,12 +1170,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             };
 
             rpc_params.push(RpcParam {
-                name: Cow::Owned(format!("@P{}", i + 1)),
+                name: Cow::Owned(format!("@P{param_number}")),
                 flags: BitFlags::empty(),
                 value: param,
                 type_info,
                 table: None,
             });
+        }
+
+        if rpc_params.len() > crate::ProcParam::MAX_PARAMETERS {
+            return Err(crate::Error::Conversion(
+                format!(
+                    "too many query parameters: {} bound, maximum is {} (sp_executesql uses 2 of SQL Server's {} RPC parameter slots)",
+                    bound_count,
+                    crate::Query::MAX_PARAMETERS,
+                    crate::ProcParam::MAX_PARAMETERS,
+                )
+                .into(),
+            ));
         }
 
         if let Some(params) = rpc_params.iter_mut().find(|x| x.name == "params") {

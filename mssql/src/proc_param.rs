@@ -23,6 +23,16 @@ pub(crate) struct TableParam<'a> {
 }
 
 impl<'a> ProcParam<'a> {
+    /// The largest number of parameters a stored-procedure RPC accepts
+    /// (`2100`), matching SQL Server's RPC parameter limit.
+    ///
+    /// Queries executed via `sp_executesql` ([`Query`](crate::Query),
+    /// [`Client::query`](crate::Client::query),
+    /// [`Client::execute`](crate::Client::execute)) use two slots for the SQL
+    /// statement and parameter declarations, so their usable limit is
+    /// [`Query::MAX_PARAMETERS`](crate::Query::MAX_PARAMETERS) (`2098`).
+    pub const MAX_PARAMETERS: usize = 2100;
+
     /// A plain input parameter - the common case, equivalent to how
     /// [`Client::query`](crate::Client::query)/[`execute`](crate::Client::execute)
     /// already take their parameters.

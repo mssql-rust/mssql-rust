@@ -28,6 +28,12 @@ forward.
 
 ### Changed (breaking)
 
+- `Query::MAX_PARAMETERS` is now `2098` (down from `2100`), matching the usable
+  user-parameter limit of `sp_executesql` (which reserves two RPC slots for
+  `@stmt` and `@params`). Direct stored-procedure calls can still bind up to
+  `ProcParam::MAX_PARAMETERS` (`2100`). Migration: divide chunk sizes against
+  `Query::MAX_PARAMETERS` (e.g. `Query::MAX_PARAMETERS / 3 == 699`, down from
+  `700`).
 - `QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLevel`
   and `Error` are now `#[non_exhaustive]`, so later releases can add
   stream items, SQL Server types (SQL Server 2025's `json` and `vector`),
@@ -62,6 +68,9 @@ forward.
 
 ### Added
 
+- `ProcParam::MAX_PARAMETERS` (`2100`) documents SQL Server's direct
+  stored-procedure RPC parameter limit separately from
+  `Query::MAX_PARAMETERS` (`2098`).
 - `Config::service_principal_name` (and `ConfigBuilder`'s, plus
   `Config::get_service_principal_name`) sets the SPN that Kerberos and NTLM
   authentication use, instead of `MSSQLSvc/{host}:{port}`, for servers
@@ -155,6 +164,9 @@ forward.
 
 ### Fixed
 
+- `Query::execute`, `Query::query`, `Client::execute`, `Client::query`,
+  and `Client::call_procedure` now reject excess bound parameters locally
+  with `Error::Conversion` before sending anything on the wire.
 - `QueryStream::columns` now preserves stored-procedure `OUTPUT` parameters
   and `RETURN` status tokens encountered while scanning past trailing tokens
   for the next result set.

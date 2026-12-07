@@ -466,3 +466,30 @@ async fn table_valued_parameter_with_more_column_types() -> mssql::Result<()> {
         .await?;
     result
 }
+
+#[tokio::test]
+async fn call_procedure_rejects_over_2100_parameters_locally() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let params: Vec<_> = (1..=2101)
+        .map(|i| ProcParam::input(format!("@p{i}"), &0i32))
+        .collect();
+    let err = conn
+        .call_procedure("##does_not_matter", &params)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, mssql::error::Error::Conversion(_)),
+        "expected Conversion error, got {err:?}"
+    );
+    assert!(err.to_string().contains("2100"), "{err}");
+
+    let row = conn
+        .simple_query("SELECT 1")
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some(1i32), row.get(0));
+
+    Ok(())
+}

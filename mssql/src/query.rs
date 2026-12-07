@@ -76,12 +76,19 @@ impl<'a> Query<'a> {
         self.params.len()
     }
 
-    /// The largest number of parameters SQL Server accepts in one statement.
+    /// The largest number of parameters a [`Query`] can bind in one
+    /// statement (`2098`).
     ///
-    /// A statement carrying more is rejected by the server with
-    /// "The incoming request has too many parameters. The server supports a
-    /// maximum of 2100 parameters." — which arrives only after the whole
-    /// batch has been sent.
+    /// SQL Server accepts at most `2100` parameters in a single RPC request.
+    /// `Query` (and [`Client::query`](crate::Client::query)/[`execute`](crate::Client::execute))
+    /// executes via `sp_executesql`, whose `@stmt` and `@params` arguments use
+    /// two of those slots, leaving `2098` user parameters on this path (direct
+    /// stored-procedure calls via
+    /// [`Client::call_procedure`](crate::Client::call_procedure) can pass up to
+    /// [`ProcParam::MAX_PARAMETERS`](crate::ProcParam::MAX_PARAMETERS) = `2100`).
+    /// Binding more than this is rejected client-side with
+    /// [`Error::Conversion`](crate::error::Error::Conversion) before anything
+    /// is sent.
     ///
     /// This matters most for an `IN` list or a multi-row `INSERT`, where the
     /// count comes from the length of a collection rather than from the SQL
@@ -95,9 +102,9 @@ impl<'a> Query<'a> {
     /// # use mssql::Query;
     /// // A three-column INSERT: three parameters per row.
     /// let rows_per_statement = Query::MAX_PARAMETERS / 3;
-    /// assert_eq!(rows_per_statement, 700);
+    /// assert_eq!(rows_per_statement, 699);
     /// ```
-    pub const MAX_PARAMETERS: usize = 2100;
+    pub const MAX_PARAMETERS: usize = 2098;
 
     /// Build a `@P1, @P2, …` placeholder list for `count` parameters,
     /// numbered from `first`.
@@ -133,14 +140,20 @@ impl<'a> Query<'a> {
     pub fn placeholders(first: usize, count: usize) -> String {
         use std::fmt::Write;
 
-        let mut out = String::with_capacity(count * 6);
+        let mut out = String::new();
+        if let Some(cap) = count.checked_mul(6) {
+            let _ = out.try_reserve(cap);
+        }
 
         for index in 0..count {
             if index > 0 {
                 out.push_str(", ");
             }
+            let param_number = first
+                .checked_add(index)
+                .expect("placeholder index overflow");
             // Writing into a String cannot fail.
-            let _ = write!(out, "@P{}", first + index);
+            let _ = write!(out, "@P{param_number}");
         }
 
         out
@@ -305,8 +318,8 @@ mod tests {
 
     #[test]
     fn the_parameter_limit_is_the_documented_tds_maximum() {
-        assert_eq!(Query::MAX_PARAMETERS, 2100);
+        assert_eq!(Query::MAX_PARAMETERS, 2098);
         // The chunking arithmetic the docs describe.
-        assert_eq!(Query::MAX_PARAMETERS / 3, 700);
+        assert_eq!(Query::MAX_PARAMETERS / 3, 699);
     }
 }

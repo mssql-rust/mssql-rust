@@ -3822,3 +3822,45 @@ where
 
     Ok(())
 }
+
+#[test_on_runtimes]
+async fn query_parameter_limit_boundary_accepts_2098_and_rejects_2099_locally<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let mut ok_query = Query::new(format!("SELECT @P{}", Query::MAX_PARAMETERS));
+    ok_query.bind_iter(1..=2098i32);
+    let row = ok_query.query(&mut conn).await?.into_row().await?.unwrap();
+    assert_eq!(Some(2098i32), row.get(0));
+
+    let mut over_query = Query::new("SELECT @P1");
+    over_query.bind_iter(1..=2099i32);
+    let err = over_query.query(&mut conn).await.unwrap_err();
+    assert!(
+        matches!(err, mssql::error::Error::Conversion(_)),
+        "expected Conversion error, got {err:?}"
+    );
+    assert!(err.to_string().contains("2098"), "{err}");
+
+    let mut exec_over = Query::new("SELECT @P1");
+    exec_over.bind_iter(1..=2099i32);
+    let err = exec_over.execute(&mut conn).await.unwrap_err();
+    assert!(
+        matches!(err, mssql::error::Error::Conversion(_)),
+        "expected Conversion error, got {err:?}"
+    );
+
+    // Nothing was sent on the wire for either over-limit call, so the
+    // connection remains usable.
+    let row = conn
+        .simple_query("SELECT 1")
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some(1i32), row.get(0));
+
+    Ok(())
+}

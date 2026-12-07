@@ -4,7 +4,7 @@
 //! placeholder per value — binding a comma-separated string to `IN (@P1)`
 //! matches nothing rather than failing. [`Query::placeholders`] builds the
 //! placeholder list, [`Query::bind_iter`] binds each value in order, and
-//! [`Query::MAX_PARAMETERS`] is the server's 2100-parameter-per-statement
+//! [`Query::MAX_PARAMETERS`] is the 2098-parameter-per-query limit
 //! limit (relevant for a long `IN` list or a multi-row `INSERT`, since it's
 //! reached by data volume rather than something a fixed set of tests would
 //! catch, and the server only reports it after the whole batch is sent).
