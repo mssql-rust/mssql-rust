@@ -10,7 +10,7 @@ description: Maintain the mssql-rust monorepo (the `mssql` crate, a maintenance 
 Paths below are relative to the repo root. This skill is the task-oriented layer (checklists and commands); judgment calls are best learned from how `mssql/tasks.md` and `mssql/issues.md` already made them.
 
 1. `AGENTS.md` (root). Spec-driven: read `spec/` before work; spec wins over other files. Then the one matching `agents/` guide: `pr-triage.md`, `release.md`, `rust.md`, `site.md`. `CLAUDE.md` points back to AGENTS.md.
-2. Crate specs in `mssql/spec/`: `ai-release-authorization`, `dependabot`, `public-enum-evolution`, `rust-msrv-n-minus-2`, `sensitive-data-in-logs`, `sql-server-2025-testing`, `tls-trust-configuration`. Root `spec/`: `index.md`, `llms-json-and-llms-txt`, `monorepo-github-pages`, `node-current-version`, `rust-checked-arithmetic`.
+2. Crate specs in `mssql/spec/`: `ai-release-authorization`, `dependabot`, `public-enum-evolution`, `rust-msrv-n-minus-2`, `sensitive-data-in-logs`, `sql-server-2025-testing`, `tls-trust-configuration`. Root `spec/`: `index.md`, `llms-json-and-llms-txt`, `monorepo-github-pages`, `node-current-version`, `post-quantum-cryptography`, `rust-checked-arithmetic`.
 3. `mssql/plan.md` (ordered releases), `mssql/tasks.md` (upstream PR triage), `mssql/issues.md` (upstream issue triage), `mssql/CHANGELOG.md` "Unreleased". Read whole entries; they show the expected reasoning.
 4. `AI_STATEMENT.md`, `CONTRIBUTING.md`, `mssql/CONTRIBUTING.md`.
 

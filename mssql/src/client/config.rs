@@ -479,10 +479,10 @@ impl Config {
 
     /// The rustls [`CryptoProvider`] for this connection's TLS: its cipher
     /// suites, key exchange groups and signature algorithms, for example
-    /// aws-lc-rs or a FIPS provider. It doesn't change the trust settings.
+    /// a FIPS or custom provider. It doesn't change the trust settings.
     ///
     /// - Defaults to the process-wide provider, if the application installed
-    ///   one with `CryptoProvider::install_default`, and otherwise to ring.
+    ///   one with `CryptoProvider::install_default`, and otherwise to aws-lc-rs.
     ///
     /// The provider must support TLS 1.2, or connecting at any encryption
     /// level but `Strict` fails. rustls backend only.

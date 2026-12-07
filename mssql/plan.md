@@ -125,7 +125,7 @@ Group these so users take one migration, not several.
 
 | Item | Moves to Build when |
 | --- | --- |
-| #456 ring-free rustls feature | someone asks for a build without ring (aws-lc-fips, rustls-openssl, symcrypt) |
+| #456 provider-neutral rustls feature | someone asks for a build without `aws-lc-rs` (e.g. `aws-lc-fips`, `rustls-openssl`, `symcrypt`) — `a8a0647`/`0c08132` already switched `rustls` from `ring` to `aws-lc-rs` (`prefer-post-quantum`) and `deny.toml` bans `ring` |
 | #458 external-auth trait | #465's internal SSPI loop has landed **and** someone asks for a pluggable provider |
 | #30 prepared statements | someone shows a workload where `sp_executesql` plan reuse falls short |
 | #54 Always Encrypted | a funded design, an external crypto review, and Microsoft test vectors exist |

@@ -719,15 +719,16 @@ findings are in [`issues.md`](issues.md)'s matching section.
   4.0 window, after #475, once a SQL Server 2025 (17.0 CU11+) image runs on
   this host or in CI. #413's entry records the ARM/QEMU crash that may block
   this.
-- [ ] **#456 (+ issue #457) — provider-neutral rustls.** Mostly moot here.
-  The fork never pulled in AWS-LC: `Cargo.toml:171-175` uses
-  `default-features = false` with ring, and `cargo tree -e normal` shows no
-  aws-lc. A process-installed provider is already honoured
-  (`rustls_tls_stream.rs:309-311`). What remains is a feature that also
-  drops ring, for aws-lc-fips, rustls-openssl or symcrypt users. Porting it
+- [ ] **#456 (+ issue #457) — provider-neutral rustls.** Updated 2026-12-07:
+  `a8a0647` and `0c08132` switched the `rustls` backend from `ring` to
+  `aws-lc-rs` (with `prefer-post-quantum` for `X25519MLKEM768`), and
+  `deny.toml` now bans `ring`. A process-installed or per-`Config` provider
+  is already honoured (`rustls_tls_stream.rs`, `Config::rustls_crypto_provider`).
+  What remains is a provider-neutral feature that also drops `aws-lc-rs`,
+  for `aws-lc-fips`, `rustls-openssl` or `symcrypt` users. Porting it
   means renaming 78 `feature = "rustls"` gates across 11 files, including
-  the backend-priority gates (`tls_stream.rs:16-20,44-47`). **Move to Build**
-  when someone asks for a ring-free build.
+  the backend-priority gates (`tls_stream.rs`). **Move to Build**
+  when someone asks for a `rustls` build without `aws-lc-rs`.
 - [ ] **#458 (external-auth trait).** `ExternalAuth`/`AuthFuture` would be
   a lasting public trait commitment. As written it sends follow-up tokens as
   0x10, not 0x11 (contrary to this fork's #351 fix). It filters empty tokens,

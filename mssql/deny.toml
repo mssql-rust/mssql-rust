@@ -22,7 +22,6 @@ ignore = [
 allow = [
   "Apache-2.0",
   "BSD-1-Clause",
-  "BSD-2-Clause",
   "BSD-3-Clause",
   "CDLA-Permissive-2.0", # webpki-roots' CA data
   "ISC",
@@ -41,6 +40,11 @@ ignore = true
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+  # spec/post-quantum-cryptography: ring has no post-quantum key exchange,
+  # and selecting rustls's ring feature silently removes X25519MLKEM768.
+  { name = "ring" },
+]
 
 [sources]
 unknown-registry = "deny"

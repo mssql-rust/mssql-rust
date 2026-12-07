@@ -814,7 +814,7 @@ mod component_tests {
         Arc::new(roots)
     }
 
-    fn ring_provider() -> Arc<CryptoProvider> {
+    fn default_provider() -> Arc<CryptoProvider> {
         Arc::new(aws_lc_rs::default_provider())
     }
 
@@ -829,7 +829,7 @@ mod component_tests {
 
     impl CountingVerifier {
         fn new(reject: bool) -> Arc<Self> {
-            let inner = WebPkiServerVerifier::builder_with_provider(test_roots(), ring_provider())
+            let inner = WebPkiServerVerifier::builder_with_provider(test_roots(), default_provider())
                 .build()
                 .unwrap();
             Arc::new(Self {
@@ -893,7 +893,7 @@ mod component_tests {
 
     impl FixedResolver {
         fn new() -> Arc<Self> {
-            let key = CertifiedKey::from_der(chain("client"), key("client"), &ring_provider());
+            let key = CertifiedKey::from_der(chain("client"), key("client"), &default_provider());
             Arc::new(Self(Arc::new(key.unwrap())))
         }
     }
@@ -910,11 +910,11 @@ mod component_tests {
 
     fn server() -> ServerConnection {
         let client_verifier =
-            WebPkiClientVerifier::builder_with_provider(test_roots(), ring_provider())
+            WebPkiClientVerifier::builder_with_provider(test_roots(), default_provider())
                 .allow_unauthenticated()
                 .build()
                 .unwrap();
-        let mut config = ServerConfig::builder_with_provider(ring_provider())
+        let mut config = ServerConfig::builder_with_provider(default_provider())
             .with_protocol_versions(tokio_rustls::rustls::ALL_VERSIONS)
             .unwrap()
             .with_client_cert_verifier(client_verifier)
@@ -982,7 +982,7 @@ mod component_tests {
             let mut config = config(encryption);
             config.rustls_server_cert_verifier(verifier.clone());
             config.rustls_client_cert_resolver(FixedResolver::new());
-            config.rustls_crypto_provider(ring_provider());
+            config.rustls_crypto_provider(default_provider());
 
             let server = handshake(&config).unwrap();
             assert_eq!(server.protocol_version(), Some(version), "{encryption:?}");

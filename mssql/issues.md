@@ -661,8 +661,7 @@ optional check is in `plan.md`. Done: see commit "Reject Numeric values
 over 38 digits before sending". Verified live: without it the server
 returns error 8017; with it the client returns `Error::Conversion` and the
 connection stays usable. #459 is superseded: the fork has no
-`cancel_query` (see `tasks.md`). #457 is moot because the fork never built
-AWS-LC (see `tasks.md` #456). #462 doesn't apply: there is no chrono
+`cancel_query` (see `tasks.md`). #457 now asks for a provider-neutral `rustls` feature without `aws-lc-rs`, since `a8a0647` switched from `ring` to `aws-lc-rs` (see `tasks.md` #456). #462 doesn't apply: there is no chrono
 backend, and the jiff decode (`jiff.rs:119-151`) and time decode
 (`time.rs:97-120`) treat the wire value as UTC and apply the offset once.
 Both are pinned by tests. #28 is covered by `begin_transaction` /
