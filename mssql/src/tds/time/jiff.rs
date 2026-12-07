@@ -13,8 +13,6 @@
 //! Writing a `Timestamp` sends a `datetime2` in UTC; writing a `ZonedDateTime` sends a
 //! `datetimeoffset` carrying the zone's UTC offset at that instant.
 
-#[cfg(not(feature = "tds73"))]
-use super::DateTime as DateTime1;
 #[cfg(feature = "tds73")]
 use super::{DateTime2, DateTimeOffset, Time};
 use crate::tds::codec::ColumnData;
@@ -67,7 +65,6 @@ fn from_sec_fragments(sec_fragments: i64) -> crate::Result<civil::Time> {
 }
 
 #[inline]
-#[cfg(feature = "tds73")]
 fn from_mins(mins: u32) -> crate::Result<civil::Time> {
     let nanos = i64::from(mins)
         .checked_mul(60 * 1_000_000_000)
@@ -89,12 +86,6 @@ fn to_nanos(time: civil::Time) -> u64 {
         + u64::from(time.minute().unsigned_abs()) * 60_000_000_000
         + u64::from(time.second().unsigned_abs()) * 1_000_000_000
         + u64::from(time.subsec_nanosecond().unsigned_abs())
-}
-
-#[inline]
-#[cfg(not(feature = "tds73"))]
-fn to_sec_fragments(time: civil::Time) -> u32 {
-    super::legacy_fragments(to_nanos(time))
 }
 
 #[cfg(feature = "tds73")]
@@ -132,7 +123,7 @@ fn timestamp_to_dt2(ts: &Timestamp) -> crate::Result<DateTime2> {
 
 #[cfg(feature = "tds73")]
 fn zoned_to_dto(z: &ZonedDateTime) -> crate::Result<DateTimeOffset> {
-    let offset = super::offset_minutes(z.offset().seconds());
+    let offset = super::try_offset_minutes(z.offset().seconds())?;
     Ok(DateTimeOffset::new(
         timestamp_to_dt2(&z.timestamp())?,
         offset,
@@ -236,23 +227,21 @@ into_sql!(self_,
 
 #[cfg(not(feature = "tds73"))]
 to_sql!(self_,
-        civil::DateTime: (super::fallible(ColumnData::DateTime), {
-            let days = super::try_legacy_days(to_days(self_.date(), 1900));
-            days.map(|days| DateTime1::new(days, to_sec_fragments(self_.time())))
-        });
+        civil::DateTime: (super::fallible(ColumnData::DateTime), super::try_legacy_datetime(to_days(self_.date(), 1900), to_nanos(self_.time())));
 );
 
 #[cfg(not(feature = "tds73"))]
 into_sql!(self_,
-        civil::DateTime: (super::fallible(ColumnData::DateTime), {
-            let days = super::try_legacy_days(to_days(self_.date(), 1900));
-            days.map(|days| DateTime1::new(days, to_sec_fragments(self_.time())))
-        });
+        civil::DateTime: (super::fallible(ColumnData::DateTime), super::try_legacy_datetime(to_days(self_.date(), 1900), to_nanos(self_.time())));
 );
 
 #[cfg(not(feature = "tds73"))]
 from_sql!(
     civil::DateTime:
+        ColumnData::SmallDateTime(ref dt) => dt.map(|dt| Ok::<_, crate::Error>(civil::DateTime::from_parts(
+            from_days(i64::from(dt.days), 1900)?,
+            from_mins(u32::from(dt.seconds_fragments))?,
+        ))).transpose()?,
         ColumnData::DateTime(ref dt) => dt.map(|dt| Ok::<_, crate::Error>(civil::DateTime::from_parts(
             from_days(i64::from(dt.days), 1900)?,
             from_sec_fragments(i64::from(dt.seconds_fragments))?
@@ -478,5 +467,92 @@ mod tests {
         );
         // 40 hours is more than jiff's +/-25:59:59 offset limit.
         assert!(dto_to_zoned(&DateTimeOffset::new(dt2, 2_400)).is_err());
+    }
+
+    #[test]
+    fn datetimeoffset_rejects_subminute_and_out_of_range_offsets() {
+        let dt = civil::date(2026, 12, 7).at(12, 0, 0, 0);
+        let to_zoned = |secs| {
+            let tz = TimeZone::fixed(Offset::from_seconds(secs).unwrap());
+            tz.to_timestamp(dt).unwrap().to_zoned_datetime(tz)
+        };
+        for secs in [3_630, -3_630, 14 * 3600 + 60, -(14 * 3600 + 60)] {
+            let zoned = to_zoned(secs);
+            assert!(
+                matches!(zoned.to_sql(), ColumnData::Invalid(_)),
+                "expected Invalid for offset {secs}s"
+            );
+            assert!(
+                matches!(zoned.into_sql(), ColumnData::Invalid(_)),
+                "expected Invalid for into_sql offset {secs}s"
+            );
+        }
+
+        for (secs, expected_minutes) in [(14 * 3600, 840), (-14 * 3600, -840)] {
+            let zoned = to_zoned(secs);
+            let ColumnData::DateTimeOffset(Some(dto)) = zoned.to_sql() else {
+                panic!("expected DateTimeOffset for {secs}s");
+            };
+            assert_eq!(dto.offset(), expected_minutes);
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "tds73")))]
+mod legacy_tests {
+    use super::*;
+    use crate::tds::time::{DateTime, SmallDateTime};
+    use crate::{FromSql, IntoSql, ToSql};
+
+    #[test]
+    fn legacy_datetime_round_trips_all_300_ticks_and_last_tick_of_day() {
+        for tick in 0..300u32 {
+            let wire = DateTime::new(0, tick);
+            let dt = civil::DateTime::from_sql(&ColumnData::DateTime(Some(wire)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                dt.to_sql(),
+                ColumnData::DateTime(Some(wire)),
+                "tick {tick} failed round-trip"
+            );
+            assert_eq!(dt.into_sql(), ColumnData::DateTime(Some(wire)));
+        }
+
+        let last_tick = DateTime::new(0, 86_400 * 300 - 1);
+        let dt = civil::DateTime::from_sql(&ColumnData::DateTime(Some(last_tick)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(dt.to_sql(), ColumnData::DateTime(Some(last_tick)));
+    }
+
+    #[test]
+    fn legacy_datetime_carries_at_midnight_and_rejects_past_max_date() {
+        let day_dec7 = civil::date(2026, 12, 7);
+        let day_dec8 = civil::date(2026, 12, 8);
+        let near_midnight = day_dec7.at(23, 59, 59, 999_000_000);
+        let ColumnData::DateTime(Some(wire)) = near_midnight.to_sql() else {
+            panic!("expected DateTime");
+        };
+        assert_eq!(i64::from(wire.days()), to_days(day_dec8, 1900));
+        assert_eq!(wire.seconds_fragments(), 0);
+
+        let max_day = civil::date(9999, 12, 31);
+        let max_tick = max_day.at(23, 59, 59, 997_000_000);
+        assert!(matches!(max_tick.to_sql(), ColumnData::DateTime(Some(_))));
+
+        let overflow = max_day.at(23, 59, 59, 999_000_000);
+        assert!(matches!(overflow.to_sql(), ColumnData::Invalid(_)));
+    }
+
+    #[test]
+    fn legacy_smalldatetime_decodes_value_and_null() {
+        let sdt = ColumnData::SmallDateTime(Some(SmallDateTime::new(46_361, 62)));
+        let dt = civil::DateTime::from_sql(&sdt).unwrap().unwrap();
+        assert_eq!(dt, civil::date(2026, 12, 7).at(1, 2, 0, 0));
+        assert_eq!(
+            civil::DateTime::from_sql(&ColumnData::SmallDateTime(None)).unwrap(),
+            None
+        );
     }
 }

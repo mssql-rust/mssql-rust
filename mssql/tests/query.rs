@@ -3659,3 +3659,166 @@ where
 
     Ok(())
 }
+
+#[cfg(all(feature = "tds73", feature = "time"))]
+#[test_on_runtimes]
+async fn datetimeoffset_time_rejects_subminute_and_out_of_range_offsets<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use mssql::time::time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+
+    let dt = PrimitiveDateTime::new(
+        Date::from_calendar_date(2026, Month::December, 7).unwrap(),
+        Time::from_hms(12, 0, 0).unwrap(),
+    );
+    for (h, m, s) in [(1, 0, 30), (-1, 0, -30), (14, 1, 0), (-14, -1, 0)] {
+        let bad = dt.assume_offset(UtcOffset::from_hms(h, m, s).unwrap());
+        let err = conn.query("SELECT @P1", &[&bad]).await.unwrap_err();
+        assert!(
+            matches!(err, mssql::error::Error::Conversion(_)),
+            "expected Conversion error for {h}:{m}:{s}, got {err:?}"
+        );
+    }
+
+    for (h, expected_minutes) in [(14, 840i32), (-14, -840i32)] {
+        let ok = dt.assume_offset(UtcOffset::from_hms(h, 0, 0).unwrap());
+        let row = conn
+            .query("SELECT @P1, DATEPART(TZOFFSET, @P1)", &[&ok])
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        let back: OffsetDateTime = row.get(0).unwrap();
+        assert_eq!(back, ok);
+        assert_eq!(row.get::<i32, _>(1), Some(expected_minutes));
+    }
+
+    Ok(())
+}
+
+#[cfg(all(feature = "tds73", feature = "jiff"))]
+#[test_on_runtimes]
+async fn datetimeoffset_jiff_rejects_subminute_and_out_of_range_offsets<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use jiff::{
+        civil,
+        tz::{Offset, TimeZone},
+    };
+
+    let dt = civil::date(2026, 12, 7).at(12, 0, 0, 0);
+    let to_zoned = |secs| {
+        let tz = TimeZone::fixed(Offset::from_seconds(secs).unwrap());
+        tz.to_timestamp(dt).unwrap().to_zoned_datetime(tz)
+    };
+    for secs in [3_630, -3_630, 14 * 3600 + 60, -(14 * 3600 + 60)] {
+        let bad = to_zoned(secs);
+        let err = conn.query("SELECT @P1", &[&bad]).await.unwrap_err();
+        assert!(
+            matches!(err, mssql::error::Error::Conversion(_)),
+            "expected Conversion error for {secs}s, got {err:?}"
+        );
+    }
+
+    for (secs, expected_minutes) in [(14 * 3600, 840i32), (-14 * 3600, -840i32)] {
+        let ok = to_zoned(secs);
+        let row = conn
+            .query("SELECT @P1, DATEPART(TZOFFSET, @P1)", &[&ok])
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        let back: jiff::ZonedDateTime = row.get(0).unwrap();
+        assert_eq!(back.timestamp(), ok.timestamp());
+        assert_eq!(back.offset(), ok.offset());
+        assert_eq!(row.get::<i32, _>(1), Some(expected_minutes));
+    }
+
+    Ok(())
+}
+
+#[cfg(all(not(feature = "tds73"), feature = "time"))]
+#[test_on_runtimes]
+async fn legacy_time_round_trips_datetime_and_reads_smalldatetime<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use mssql::time::time::{Date, Month, PrimitiveDateTime, Time};
+
+    let row = conn
+        .simple_query(
+            "SELECT CAST('2026-12-07T00:00:00.003' AS datetime), \
+                    CAST('2026-12-07 01:02:00' AS smalldatetime), \
+                    CAST(NULL AS smalldatetime)",
+        )
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+
+    let dt: PrimitiveDateTime = row.get(0).unwrap();
+    let sdt: PrimitiveDateTime = row.get(1).unwrap();
+    assert_eq!(
+        sdt,
+        PrimitiveDateTime::new(
+            Date::from_calendar_date(2026, Month::December, 7).unwrap(),
+            Time::from_hms(1, 2, 0).unwrap(),
+        )
+    );
+    assert_eq!(None, row.get::<PrimitiveDateTime, _>(2));
+
+    let back = conn
+        .query("SELECT CONVERT(varchar(23), @P1, 126)", &[&dt])
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some("2026-12-07T00:00:00.003"), back.get(0));
+
+    Ok(())
+}
+
+#[cfg(all(not(feature = "tds73"), feature = "jiff"))]
+#[test_on_runtimes]
+async fn legacy_jiff_round_trips_datetime_and_reads_smalldatetime<S>(
+    mut conn: mssql::Client<S>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use jiff::civil;
+
+    let row = conn
+        .simple_query(
+            "SELECT CAST('2026-12-07T00:00:00.003' AS datetime), \
+                    CAST('2026-12-07 01:02:00' AS smalldatetime), \
+                    CAST(NULL AS smalldatetime)",
+        )
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+
+    let dt: civil::DateTime = row.get(0).unwrap();
+    let sdt: civil::DateTime = row.get(1).unwrap();
+    assert_eq!(sdt, civil::date(2026, 12, 7).at(1, 2, 0, 0));
+    assert_eq!(None, row.get::<civil::DateTime, _>(2));
+
+    let back = conn
+        .query("SELECT CONVERT(varchar(23), @P1, 126)", &[&dt])
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some("2026-12-07T00:00:00.003"), back.get(0));
+
+    Ok(())
+}

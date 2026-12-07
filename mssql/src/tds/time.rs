@@ -120,7 +120,7 @@ impl SmallDateTime {
         self.days
     }
 
-    /// 1/300 of a second, so a value of 300 equals 1 second (since midnight)
+    /// Minutes since midnight (0..1440; the field name is historical).
     pub fn seconds_fragments(self) -> u16 {
         self.seconds_fragments
     }
@@ -234,16 +234,29 @@ impl PartialEq for Time {
     }
 }
 
-/// Minutes of a UTC offset given in seconds. Both date/time crates bound an
-/// offset to +-25:59:59 (93 599 s), so the result is within +-1559 minutes.
+/// Minutes of a UTC offset given in seconds, for SQL Server `datetimeoffset`.
+///
+/// SQL Server represents offsets in whole minutes within `-14:00..=+14:00`
+/// (`-840..=840` minutes). A sub-minute offset or an offset outside `+-14:00`
+/// is rejected with `Error::Conversion` rather than truncated (RCA-IN-2).
 #[cfg(all(feature = "tds73", any(feature = "jiff", feature = "time")))]
-pub(crate) fn offset_minutes(seconds: i32) -> i16 {
-    #[expect(
-        clippy::as_conversions,
-        reason = "RCA-EXC-2: jiff and time both bound a UTC offset to +-93599 s, so seconds / 60 is within +-1559, well inside i16"
-    )]
-    let minutes = (seconds / 60) as i16;
-    minutes
+pub(crate) fn try_offset_minutes(seconds: i32) -> crate::Result<i16> {
+    if seconds.checked_rem(60) != Some(0) {
+        return Err(crate::Error::Conversion(
+            "UTC offset for SQL Server datetimeoffset must be a whole number of minutes".into(),
+        ));
+    }
+    let Some(minutes) = seconds.checked_div(60) else {
+        return Err(crate::Error::Conversion(
+            "UTC offset out of range for SQL Server datetimeoffset (-14:00..=+14:00)".into(),
+        ));
+    };
+    match i16::try_from(minutes) {
+        Ok(minutes) if (-840..=840).contains(&minutes) => Ok(minutes),
+        _ => Err(crate::Error::Conversion(
+            "UTC offset out of range for SQL Server datetimeoffset (-14:00..=+14:00)".into(),
+        )),
+    }
 }
 
 /// A day count since 0001-01-01 as the 3-byte wire [`Date`].
@@ -301,16 +314,47 @@ pub(crate) fn try_legacy_days(days: i64) -> crate::Result<i32> {
     }
 }
 
-/// A legacy `datetime` second-fraction count (1/300 s since midnight), from
-/// nanoseconds since midnight (always below 86 400 * 10^9).
+/// Encodes a legacy `datetime` (days since 1900-01-01 and 1/300-second ticks
+/// since midnight), rounding nanoseconds to the nearest 1/300-second tick
+/// (half-up).
+///
+/// A time in the final half-tick of the day (e.g. `23:59:59.999`) rounds to
+/// `86_400 * 300` ticks, carrying one day into `days_since_1900` with `0`
+/// ticks — matching SQL Server's own `CAST(... AS datetime)`. Carrying past
+/// `9999-12-31` fails [`try_legacy_days`] with `Error::Conversion`.
 #[cfg(all(not(feature = "tds73"), any(feature = "jiff", feature = "time")))]
-pub(crate) fn legacy_fragments(nanos_since_midnight: u64) -> u32 {
-    #[expect(
-        clippy::as_conversions,
-        reason = "RCA-EXC-2: nanos < 86_400 * 10^9, so nanos * 300 / 10^9 < 25_920_000, inside u32"
-    )]
-    let fragments = (nanos_since_midnight * 300 / 1_000_000_000) as u32;
-    fragments
+pub(crate) fn try_legacy_datetime(
+    days_since_1900: i64,
+    nanos_since_midnight: u64,
+) -> crate::Result<DateTime> {
+    const NANOS_PER_SEC: u64 = 1_000_000_000;
+    const HALF_NANOS_PER_SEC: u64 = 500_000_000;
+    const NANOS_PER_DAY: u64 = 86_400 * NANOS_PER_SEC;
+    const TICKS_PER_DAY: u64 = 86_400 * 300;
+
+    if nanos_since_midnight >= NANOS_PER_DAY {
+        return Err(crate::Error::Conversion(
+            "time of day out of range for SQL Server datetime".into(),
+        ));
+    }
+    let rounded_ticks = nanos_since_midnight
+        .checked_mul(300)
+        .and_then(|scaled| scaled.checked_add(HALF_NANOS_PER_SEC))
+        .and_then(|scaled| scaled.checked_div(NANOS_PER_SEC))
+        .ok_or_else(|| crate::num::overflow("datetime_fragments"))?;
+
+    let (days, fragments) = if rounded_ticks == TICKS_PER_DAY {
+        let next_day = days_since_1900
+            .checked_add(1)
+            .ok_or_else(|| crate::num::overflow("datetime_days"))?;
+        (next_day, 0u32)
+    } else {
+        let fragments = u32::try_from(rounded_ticks)
+            .map_err(|_| crate::num::overflow("datetime_fragments"))?;
+        (days_since_1900, fragments)
+    };
+
+    Ok(DateTime::new(try_legacy_days(days)?, fragments))
 }
 
 #[cfg(feature = "tds73")]
@@ -672,11 +716,17 @@ mod coverage_tests {
 
     #[cfg(all(feature = "tds73", any(feature = "jiff", feature = "time")))]
     #[test]
-    fn offset_minutes_covers_the_full_offset_range() {
-        assert_eq!(offset_minutes(0), 0);
-        assert_eq!(offset_minutes(3600), 60);
-        assert_eq!(offset_minutes(-93_599), -1559);
-        assert_eq!(offset_minutes(93_599), 1559);
+    fn try_offset_minutes_validates_whole_minutes_and_sql_range() {
+        assert_eq!(try_offset_minutes(0).unwrap(), 0);
+        assert_eq!(try_offset_minutes(3600).unwrap(), 60);
+        assert_eq!(try_offset_minutes(-50_400).unwrap(), -840);
+        assert_eq!(try_offset_minutes(50_400).unwrap(), 840);
+        assert!(try_offset_minutes(3_630).is_err());
+        assert!(try_offset_minutes(-3_630).is_err());
+        assert!(try_offset_minutes(-50_460).is_err());
+        assert!(try_offset_minutes(50_460).is_err());
+        assert!(try_offset_minutes(-93_599).is_err());
+        assert!(try_offset_minutes(93_599).is_err());
     }
 
     #[test]

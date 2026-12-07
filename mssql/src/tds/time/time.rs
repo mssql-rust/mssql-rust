@@ -44,7 +44,6 @@ fn from_nanos(nanos: u64) -> crate::Result<Time> {
 }
 
 #[inline]
-#[cfg(feature = "tds73")]
 fn from_secs(secs: u64) -> crate::Result<Time> {
     let nanos = secs
         .checked_mul(1_000_000_000)
@@ -65,12 +64,6 @@ fn from_sec_fragments(sec_fragments: u64) -> crate::Result<Time> {
 #[inline]
 fn to_days(date: Date, start_year: i32) -> i64 {
     (date - Date::from_calendar_date(start_year, Month::January, 1).unwrap()).whole_days()
-}
-
-#[inline]
-#[cfg(not(feature = "tds73"))]
-fn to_sec_fragments(from: Time) -> u32 {
-    super::legacy_fragments(to_nanos(from))
 }
 
 #[cfg(feature = "tds73")]
@@ -141,7 +134,7 @@ fn datetime_to_dt2(dt: PrimitiveDateTime) -> crate::Result<super::DateTime2> {
 
 #[cfg(feature = "tds73")]
 fn offset_to_dto(odt: OffsetDateTime) -> crate::Result<super::DateTimeOffset> {
-    let offset = super::offset_minutes(odt.offset().whole_seconds());
+    let offset = super::try_offset_minutes(odt.offset().whole_seconds())?;
     let utc = odt.checked_to_offset(UtcOffset::UTC).ok_or_else(|| {
         crate::Error::Conversion(
             "date out of range for SQL Server datetimeoffset (0001-01-01..9999-12-31 in UTC)"
@@ -169,8 +162,7 @@ to_sql!(self_,
 
 #[cfg(not(feature = "tds73"))]
 fn datetime_to_legacy(dt: PrimitiveDateTime) -> crate::Result<super::DateTime> {
-    let days = super::try_legacy_days(to_days(dt.date(), 1900))?;
-    Ok(super::DateTime::new(days, to_sec_fragments(dt.time())))
+    super::try_legacy_datetime(to_days(dt.date(), 1900), to_nanos(dt.time()))
 }
 
 #[cfg(not(feature = "tds73"))]
@@ -181,6 +173,10 @@ to_sql!(self_,
 #[cfg(not(feature = "tds73"))]
 from_sql!(
     PrimitiveDateTime:
+    ColumnData::SmallDateTime(ref dt) => dt.map(|dt| Ok::<_, crate::Error>(PrimitiveDateTime::new(
+        from_days(i64::from(dt.days), 1900)?,
+        from_secs(u64::from(dt.seconds_fragments).checked_mul(60).ok_or_else(|| out_of_range("time of day"))?)?,
+    ))).transpose()?,
     ColumnData::DateTime(ref dt) => dt.map(|dt| {
         Ok::<_, crate::Error>(from_days(i64::from(dt.days), 1900)?.with_time(from_sec_fragments(u64::from(dt.seconds_fragments))?))
     }).transpose()?
@@ -426,7 +422,103 @@ mod tests {
     fn checked_conversion_helpers_reject_extreme_inputs() {
         assert!(from_nanos(86_400 * 1_000_000_000).is_err());
         assert!(from_sec_fragments(u64::MAX).is_err());
-        #[cfg(feature = "tds73")]
+        assert!(from_secs(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn datetimeoffset_rejects_subminute_and_out_of_range_offsets() {
+        let dt = PrimitiveDateTime::new(
+            day(2026, Month::December, 7),
+            Time::from_hms(12, 0, 0).unwrap(),
+        );
+        for (h, m, s) in [(1, 0, 30), (-1, 0, -30), (14, 1, 0), (-14, -1, 0)] {
+            let odt = dt.assume_offset(UtcOffset::from_hms(h, m, s).unwrap());
+            assert!(
+                matches!(odt.to_sql(), ColumnData::Invalid(_)),
+                "expected Invalid for offset {h}:{m}:{s}"
+            );
+        }
+
+        for (h, expected_minutes) in [(14, 840), (-14, -840)] {
+            let odt = dt.assume_offset(UtcOffset::from_hms(h, 0, 0).unwrap());
+            let ColumnData::DateTimeOffset(Some(dto)) = odt.to_sql() else {
+                panic!("expected DateTimeOffset for {h}:00");
+            };
+            assert_eq!(dto.offset(), expected_minutes);
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "tds73")))]
+mod legacy_tests {
+    use super::*;
+    use crate::tds::time as tds;
+    use crate::{FromSql, ToSql};
+
+    #[test]
+    fn legacy_datetime_round_trips_all_300_ticks_and_last_tick_of_day() {
+        for tick in 0..300u32 {
+            let wire = tds::DateTime::new(0, tick);
+            let dt = PrimitiveDateTime::from_sql(&ColumnData::DateTime(Some(wire)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                dt.to_sql(),
+                ColumnData::DateTime(Some(wire)),
+                "tick {tick} failed round-trip"
+            );
+        }
+
+        let last_tick = tds::DateTime::new(0, 86_400 * 300 - 1);
+        let dt = PrimitiveDateTime::from_sql(&ColumnData::DateTime(Some(last_tick)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(dt.to_sql(), ColumnData::DateTime(Some(last_tick)));
+    }
+
+    #[test]
+    fn legacy_datetime_carries_at_midnight_and_rejects_past_max_date() {
+        let day_dec7 = Date::from_calendar_date(2026, Month::December, 7).unwrap();
+        let day_dec8 = Date::from_calendar_date(2026, Month::December, 8).unwrap();
+        let near_midnight = PrimitiveDateTime::new(
+            day_dec7,
+            Time::from_hms_milli(23, 59, 59, 999).unwrap(),
+        );
+        let ColumnData::DateTime(Some(wire)) = near_midnight.to_sql() else {
+            panic!("expected DateTime");
+        };
+        assert_eq!(wire.days() as i64, to_days(day_dec8, 1900));
+        assert_eq!(wire.seconds_fragments(), 0);
+
+        let max_day = Date::from_calendar_date(9999, Month::December, 31).unwrap();
+        let max_tick = PrimitiveDateTime::new(
+            max_day,
+            Time::from_hms_milli(23, 59, 59, 997).unwrap(),
+        );
+        assert!(matches!(max_tick.to_sql(), ColumnData::DateTime(Some(_))));
+
+        let overflow = PrimitiveDateTime::new(
+            max_day,
+            Time::from_hms_milli(23, 59, 59, 999).unwrap(),
+        );
+        assert!(matches!(overflow.to_sql(), ColumnData::Invalid(_)));
+    }
+
+    #[test]
+    fn legacy_smalldatetime_decodes_value_and_null() {
+        let sdt = ColumnData::SmallDateTime(Some(tds::SmallDateTime::new(46_361, 62)));
+        let dt = PrimitiveDateTime::from_sql(&sdt).unwrap().unwrap();
+        assert_eq!(
+            dt,
+            PrimitiveDateTime::new(
+                Date::from_calendar_date(2026, Month::December, 7).unwrap(),
+                Time::from_hms(1, 2, 0).unwrap(),
+            )
+        );
+        assert_eq!(
+            PrimitiveDateTime::from_sql(&ColumnData::SmallDateTime(None)).unwrap(),
+            None
+        );
         assert!(from_secs(u64::MAX).is_err());
     }
 }

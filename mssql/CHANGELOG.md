@@ -158,6 +158,16 @@ forward.
 - `QueryStream::columns` now preserves stored-procedure `OUTPUT` parameters
   and `RETURN` status tokens encountered while scanning past trailing tokens
   for the next result set.
+- Legacy `DATETIME` parameter writes (`tds73` disabled) now round to the
+  nearest 1/300-second SQL Server tick (carrying across midnight, and
+  rejecting a carry past `9999-12-31` with `Error::Conversion`) instead of
+  truncating downward on read-then-write round-trips.
+- `DATETIMEOFFSET` parameter writes (`time` and `jiff`) now reject sub-minute
+  UTC offsets and offsets outside `-14:00..=+14:00` with `Error::Conversion`
+  instead of truncating seconds and shifting the local time.
+- Reading `SMALLDATETIME` into `time::PrimitiveDateTime` or
+  `jiff::civil::DateTime` now works with `tds73` disabled, matching the
+  documented mapping.
 
 - Windows authentication on Windows (`winauth`) uses SSPI's `Negotiate`
   package instead of NTLM, for both `AuthMethod::Integrated` and
