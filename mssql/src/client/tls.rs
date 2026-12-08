@@ -343,7 +343,9 @@ impl<S: AsyncWrite + Unpin> TlsPreloginWrapper<S> {
 
             header
                 .encode(&mut &mut self.wr_buf[0..HEADER_BYTES])
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Could not encode header."))?;
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "Could not encode header.")
+                })?;
 
             self.header_written = true;
         }
@@ -520,7 +522,12 @@ mod tests {
 
         let written = &wrapper.stream.as_ref().unwrap().written;
         assert_eq!(
-            &[PacketType::PreLogin as u8, PacketStatus::EndOfMessage as u8, 0, 14][..],
+            &[
+                PacketType::PreLogin as u8,
+                PacketStatus::EndOfMessage as u8,
+                0,
+                14
+            ][..],
             &written[..4]
         );
         assert_eq!(&[1, 1, 2, 3, 3, 3][..], &written[HEADER_BYTES..]);
