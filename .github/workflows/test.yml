@@ -59,8 +59,11 @@ jobs:
       # Windows builds with a Unix-only auth backend and no `winauth`. Only
       # the library: the test targets' dev-dependencies need a Windows C
       # toolchain to cross-compile.
+      # rust-toolchain.toml pins the toolchain cargo uses here, so the
+      # target installed above for `stable` isn't the one needed.
       - name: Clippy (Windows target, Unix-only auth features)
         run: |
+          rustup target add x86_64-pc-windows-msvc
           cargo clippy --lib --target x86_64-pc-windows-msvc --no-default-features --features=tds73,integrated-auth-gssapi -- -D warnings
           cargo clippy --lib --target x86_64-pc-windows-msvc --no-default-features --features=tds73,sspi-rs -- -D warnings
 
