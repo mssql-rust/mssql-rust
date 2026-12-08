@@ -68,11 +68,17 @@ Known gaps, each tracked as work rather than accepted:
   runs everywhere, macOS included, since the test certificates became
   short-lived. SChannel cannot be pointed at a test system store, so on
   Windows only the rejection tests run.
-- TLS-TRUST-4: native-tls conforms since 2026-12-08: it requires TLS 1.2
-  and caps at 1.2 below Strict. vendored-openssl still sets no cap:
-  `opentls` 0.2.1 makes `max_protocol_version` a no-op and doesn't expose
-  ALPN. Capping vendored-openssl at 1.2 did not change the `custom-cert`
-  flake (issues.md). Bringing it into line is still open.
+- TLS-TRUST-4: conforms on all three backends since 2026-12-08. rustls,
+  native-tls and vendored-openssl require TLS 1.2, cap at 1.2 below
+  Strict, and ask for `tds/8.0` on Strict. vendored-openssl now builds its
+  connector on the `openssl` crate directly, because `opentls` 0.2.1 made
+  `max_protocol_version` a no-op and didn't expose ALPN. The
+  `client_hello_tests` in `native_tls_stream.rs` and
+  `opentls_tls_stream.rs` read the ClientHello each level sends. On macOS,
+  native-tls (Secure Transport) offers at most TLS 1.2 even on Strict.
+  Live Strict (TDS 8.0) logins weren't tested: neither local server has
+  a TLS certificate configured, which SQL Server requires for Strict, and
+  CI sets no `MSSQL_TEST_STRICT_CONNECTION_STRING`.
 - TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
   against Azure SQL until `424f2ce` (issues.md #175).
 - TLS-TRUST-5: conforms. `Config::rustls_server_cert_verifier`,

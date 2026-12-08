@@ -15,9 +15,134 @@ use futures_util::io::{AsyncRead, AsyncWrite};
 /// neither of the others is.
 #[cfg(any(
     feature = "rustls",
-    all(feature = "native-tls", not(feature = "vendored-openssl"))
+    feature = "native-tls",
+    feature = "vendored-openssl"
 ))]
 pub(crate) const TDS_ALPN_PROTOCOL_NAME: &str = "tds/8.0";
+
+/// Reads the first ClientHello a TLS backend writes, for tests that check
+/// what each encryption level offers (TLS-TRUST-4).
+#[cfg(all(test, any(feature = "native-tls", feature = "vendored-openssl")))]
+pub(crate) mod client_hello {
+    use futures_util::io::{AsyncRead, AsyncWrite};
+    use std::{
+        io,
+        pin::Pin,
+        sync::{Arc, Mutex},
+        task::{Context, Poll},
+    };
+
+    /// A transport that keeps what is written and is at end of stream, so a
+    /// handshake sends its ClientHello and then fails.
+    #[derive(Default)]
+    pub(crate) struct Recorder(pub(crate) Arc<Mutex<Vec<u8>>>);
+
+    impl AsyncRead for Recorder {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut [u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(0))
+        }
+    }
+
+    impl AsyncWrite for Recorder {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// The TLS versions (from `supported_versions`, else `legacy_version`)
+    /// and ALPN protocols a ClientHello offers.
+    #[derive(Debug, Default, PartialEq)]
+    pub(crate) struct Offer {
+        pub(crate) versions: Vec<u16>,
+        pub(crate) alpn: Vec<Vec<u8>>,
+    }
+
+    pub(crate) fn parse(wire: &[u8]) -> Offer {
+        struct Reader<'a>(&'a [u8]);
+        impl<'a> Reader<'a> {
+            fn take(&mut self, n: usize) -> &'a [u8] {
+                let (head, tail) = self.0.split_at(n);
+                self.0 = tail;
+                head
+            }
+            fn u8(&mut self) -> usize {
+                usize::from(self.take(1)[0])
+            }
+            fn u16(&mut self) -> usize {
+                let b = self.take(2);
+                usize::from(u16::from_be_bytes([b[0], b[1]]))
+            }
+            fn vec8(&mut self) -> &'a [u8] {
+                let n = self.u8();
+                self.take(n)
+            }
+            fn vec16(&mut self) -> &'a [u8] {
+                let n = self.u16();
+                self.take(n)
+            }
+        }
+
+        let mut r = Reader(wire);
+        assert_eq!(0x16, r.u8(), "not a handshake record");
+        r.take(2);
+        let mut record = Reader(r.vec16());
+        assert_eq!(1, record.u8(), "not a ClientHello");
+        record.take(3);
+        let legacy = record.u16() as u16;
+        record.take(32);
+        let n = record.u8();
+        record.take(n);
+        let n = record.u16();
+        record.take(n);
+        let n = record.u8();
+        record.take(n);
+
+        let mut offer = Offer::default();
+        if !record.0.is_empty() {
+            let mut extensions = Reader(record.vec16());
+            while !extensions.0.is_empty() {
+                let ty = extensions.u16();
+                let mut data = Reader(extensions.vec16());
+                match ty {
+                    0x002b => {
+                        let mut list = Reader(data.vec8());
+                        while !list.0.is_empty() {
+                            offer.versions.push(list.u16() as u16);
+                        }
+                    }
+                    0x0010 => {
+                        let mut list = Reader(data.vec16());
+                        while !list.0.is_empty() {
+                            offer.alpn.push(list.vec8().to_vec());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if offer.versions.is_empty() {
+            offer.versions.push(legacy);
+        }
+        // GREASE values (0x?a?a) aren't versions.
+        offer.versions.retain(|v| v & 0x0f0f != 0x0a0a);
+        offer
+    }
+}
 
 /// Splits a byte buffer holding one or more concatenated PEM-encoded X.509
 /// certificates (a "CA bundle", e.g. curl's `ca-bundle.crt`) into the

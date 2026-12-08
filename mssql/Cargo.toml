@@ -231,6 +231,18 @@ version = "0.2.1"
 optional = true
 features = ["io-async-std", "vendored"]
 
+# The vendored-openssl backend uses OpenSSL directly (TLS-TRUST-4: opentls
+# can't cap the TLS version or set ALPN). Both are already in the graph
+# through opentls, which stays for `From<opentls::Error> for Error`.
+[dependencies.openssl]
+version = "0.10.82"
+optional = true
+features = ["vendored"]
+
+[dependencies.openssl-probe]
+version = "0.1.6"
+optional = true
+
 [dev-dependencies.uuid]
 version = "1.29"
 features = ["v4"]
@@ -306,7 +318,7 @@ rustls = [
     "rustls-webpki",
 ]
 native-tls = ["async-native-tls", "dep:native-tls-crate"]
-vendored-openssl = ["opentls"]
+vendored-openssl = ["opentls", "dep:openssl", "dep:openssl-probe"]
 # Pure-Rust NTLM (via the `sspi` crate) for Windows/Integrated auth on Unix,
 # without needing a real Kerberos ticket cache (unlike
 # `integrated-auth-gssapi`). Named `sspi-rs` (matching upstream's naming

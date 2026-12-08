@@ -152,3 +152,43 @@ mod pem_identity_tests {
         assert!(load_identity(&source).is_ok());
     }
 }
+
+/// TLS-TRUST-4: what each encryption level offers, read from the ClientHello.
+#[cfg(test)]
+mod client_hello_tests {
+    use super::*;
+    use crate::client::tls_stream::client_hello::{parse, Offer, Recorder};
+
+    async fn offer(level: crate::EncryptionLevel) -> Offer {
+        let mut config = Config::new();
+        config.host("localhost");
+        config.encryption(level);
+        let recorder = Recorder::default();
+        let wire = recorder.0.clone();
+        assert!(create_tls_stream(&config, recorder).await.is_err());
+        let wire = wire.lock().unwrap();
+        parse(&wire)
+    }
+
+    #[tokio::test]
+    async fn below_strict_offers_only_tls_1_2_and_no_alpn() {
+        for level in [
+            crate::EncryptionLevel::Off,
+            crate::EncryptionLevel::Required,
+        ] {
+            let offer = offer(level).await;
+            assert_eq!(vec![0x0303], offer.versions, "{level:?}: {offer:?}");
+            assert!(offer.alpn.is_empty(), "{level:?}: {offer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn strict_asks_for_tds_8_alpn() {
+        let offer = offer(crate::EncryptionLevel::Strict).await;
+        assert_eq!(vec![b"tds/8.0".to_vec()], offer.alpn, "{offer:?}");
+        assert!(offer.versions.contains(&0x0303), "{offer:?}");
+        assert!(offer.versions.iter().all(|v| *v >= 0x0303), "{offer:?}");
+        // Secure Transport (macOS) stops at TLS 1.2; elsewhere 1.3 may be
+        // offered too, which Strict allows.
+    }
+}

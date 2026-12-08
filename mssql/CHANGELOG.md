@@ -178,6 +178,12 @@ forward.
   only for `EncryptionLevel::Strict`, as the rustls backend already did
   (TLS-TRUST-4). Below Strict the handshake is wrapped in TDS packets,
   which TLS 1.3 breaks.
+- The vendored-openssl backend now uses the `openssl` crate directly
+  instead of `opentls`'s connector. It requires TLS 1.2, offers TLS 1.3
+  only for `EncryptionLevel::Strict` (opentls's version cap had no
+  effect), and asks for the `tds/8.0` ALPN protocol on Strict instead of
+  warning that it can't. CA certificates are found with `openssl-probe`
+  without setting the process's `SSL_CERT_FILE`/`SSL_CERT_DIR`.
 - `Query::execute`, `Query::query`, `Client::execute`, `Client::query`,
   and `Client::call_procedure` now reject excess bound parameters locally
   with `Error::Conversion` before sending anything on the wire.
