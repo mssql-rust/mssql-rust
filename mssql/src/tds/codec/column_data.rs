@@ -119,6 +119,16 @@ pub enum ColumnData<'a> {
     Invalid(Cow<'static, str>),
 }
 
+fn string_type_name(byte_len: usize) -> &'static str {
+    if byte_len <= 4000 {
+        "nvarchar(4000)"
+    } else if byte_len <= MAX_NVARCHAR_SIZE {
+        "nvarchar(max)"
+    } else {
+        "ntext(max)"
+    }
+}
+
 impl<'a> ColumnData<'a> {
     /// A [`ColumnData::Invalid`] carrying the message of a failed conversion.
     #[cfg(any(feature = "jiff", feature = "time"))]
@@ -149,11 +159,7 @@ impl<'a> ColumnData<'a> {
             ColumnData::F64(_) => "float(53)".into(),
             ColumnData::Bit(_) => "bit".into(),
             ColumnData::String(None) => "nvarchar(4000)".into(),
-            ColumnData::String(Some(ref s)) if s.len() <= 4000 => "nvarchar(4000)".into(),
-            ColumnData::String(Some(ref s)) if s.len() <= MAX_NVARCHAR_SIZE => {
-                "nvarchar(max)".into()
-            }
-            ColumnData::String(_) => "ntext(max)".into(),
+            ColumnData::String(Some(ref s)) => string_type_name(s.len()).into(),
             ColumnData::Guid(_) => "uniqueidentifier".into(),
             ColumnData::Binary(Some(ref b)) if b.len() <= 8000 => "varbinary(8000)".into(),
             ColumnData::Binary(_) => "varbinary(max)".into(),
@@ -1526,11 +1532,30 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, Error::BulkInput(_)));
 
-        let long = "x".repeat(MAX_NVARCHAR_SIZE + 1);
+        assert_eq!("nvarchar(4000)", ColumnData::String(None).type_name());
         assert_eq!(
-            "ntext(max)",
-            ColumnData::String(Some(Cow::Owned(long))).type_name()
+            "nvarchar(4000)",
+            ColumnData::String(Some(Cow::Borrowed(""))).type_name()
         );
+        assert_eq!(
+            "nvarchar(4000)",
+            ColumnData::String(Some(Cow::Owned("x".repeat(4000)))).type_name()
+        );
+        assert_eq!(
+            "nvarchar(max)",
+            ColumnData::String(Some(Cow::Owned("x".repeat(4001)))).type_name()
+        );
+        for (len, expected) in [
+            (0, "nvarchar(4000)"),
+            (4000, "nvarchar(4000)"),
+            (4001, "nvarchar(max)"),
+            (MAX_NVARCHAR_SIZE - 1, "nvarchar(max)"),
+            (MAX_NVARCHAR_SIZE, "nvarchar(max)"),
+            (MAX_NVARCHAR_SIZE + 1, "ntext(max)"),
+            (usize::MAX, "ntext(max)"),
+        ] {
+            assert_eq!(expected, string_type_name(len), "byte_len={len}");
+        }
     }
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
     use crate::tds::Collation;
