@@ -42,7 +42,9 @@ Requirements are cited by ID (for example `LOG-2`).
   this branch. It now goes to DEBUG, the ERROR event carries only
   code/state/class/line, and the test
   `server_message_text_is_not_logged_above_debug` covers it.
-- LOG-5: a few lifecycle events are still INFO: `Performing a TLS handshake`
-  (`rustls_tls_stream.rs:303`) and `Using default/webpki-roots trust
-  configuration` (rustls, native-tls, opentls). They contain no sensitive
-  data. Move them to DEBUG.
+- LOG-5: conforms since 2026-12-08. The routine TLS events (`Performing a
+  TLS handshake`, `Using default/webpki-roots trust configuration`, `Using
+  the caller's certificate verifier`) are DEBUG in rustls, native-tls and
+  opentls; only `Trusting the server certificate without validation` stays
+  WARN. The test `trust_configuration_events_are_debug_except_trust_all`
+  covers it.

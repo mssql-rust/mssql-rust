@@ -25,6 +25,10 @@ forward.
   X25519 was negotiated. The feature is process-wide, so an application's
   own aws-lc-rs provider prefers the hybrid too. The `ring` crate leaves
   the dependency tree.
+- Routine TLS events (starting the handshake, which trust configuration is
+  used) are logged at DEBUG instead of INFO, so applications that open many
+  connections no longer get them at their default log level. Skipping
+  certificate validation is still a WARN.
 
 ### Changed (breaking)
 

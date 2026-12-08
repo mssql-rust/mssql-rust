@@ -378,18 +378,18 @@ fn client_config(config: &Config) -> crate::Result<ClientConfig> {
                 .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
         }
         TrustConfig::RustlsVerifier(verifier) => {
-            event!(Level::INFO, "Using the caller's certificate verifier.");
+            event!(Level::DEBUG, "Using the caller's certificate verifier.");
             builder
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::clone(verifier))
         }
         TrustConfig::Default => {
-            event!(Level::INFO, "Using default trust configuration.");
+            event!(Level::DEBUG, "Using default trust configuration.");
             builder.with_native_roots()?
         }
         #[cfg(feature = "rustls-webpki-roots")]
         TrustConfig::WebPkiRoots => {
-            event!(Level::INFO, "Using webpki-roots trust configuration.");
+            event!(Level::DEBUG, "Using webpki-roots trust configuration.");
             builder.with_webpki_roots()
         }
     };
@@ -426,7 +426,7 @@ fn client_config(config: &Config) -> crate::Result<ClientConfig> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
     pub(super) async fn new(config: &Config, stream: S) -> crate::Result<Self> {
-        event!(Level::INFO, "Performing a TLS handshake");
+        event!(Level::DEBUG, "Performing a TLS handshake");
 
         let connector = TlsConnector::from(Arc::new(client_config(config)?));
 
@@ -1111,5 +1111,86 @@ mod component_tests {
         config.rustls_server_cert_verifier(CountingVerifier::new(false));
         assert!(matches!(config.trust, TrustConfig::RustlsVerifier(_)));
         assert!(format!("{config:?}").contains("RustlsVerifier"));
+    }
+
+    /// LOG-5: choosing a trust configuration is routine and logs at DEBUG;
+    /// only skipping validation (`trust_cert`) is a WARN.
+    #[test]
+    fn trust_configuration_events_are_debug_except_trust_all() {
+        use std::sync::Mutex;
+        use tracing::{span, Event, Metadata, Subscriber};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<(Level, String)>>);
+
+        impl Subscriber for Capture {
+            fn enabled(&self, meta: &Metadata<'_>) -> bool {
+                meta.is_event()
+            }
+            fn event(&self, event: &Event<'_>) {
+                let level = *event.metadata().level();
+                let mut seen = self.0.lock().unwrap();
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        if field.name() == "message" {
+                            seen.push((level, format!("{value:?}")));
+                        }
+                    },
+                );
+            }
+            fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+                unreachable!()
+            }
+            fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+            fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+            fn enter(&self, _: &span::Id) {}
+            fn exit(&self, _: &span::Id) {}
+        }
+
+        fn events(config: &Config) -> Vec<(Level, String)> {
+            // See connection.rs's result_token_traces_omit_data_values for
+            // why a second, silent dispatcher is kept alive.
+            let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+            let capture = Arc::new(Capture::default());
+            let _guard = tracing::subscriber::set_default(capture.clone());
+            client_config(config).unwrap();
+            let seen = capture.0.lock().unwrap().clone();
+            seen
+        }
+
+        let default = events(&Config::new());
+        assert!(
+            default.iter().any(|(level, m)| *level == Level::DEBUG
+                && m.contains("Using default trust configuration")),
+            "{default:?}"
+        );
+
+        let mut verifier = Config::new();
+        verifier.rustls_server_cert_verifier(CountingVerifier::new(false));
+        let verifier = events(&verifier);
+        assert!(
+            verifier
+                .iter()
+                .any(|(level, m)| *level == Level::DEBUG
+                    && m.contains("caller's certificate verifier")),
+            "{verifier:?}"
+        );
+
+        for seen in [&default, &verifier] {
+            assert!(
+                seen.iter().all(|(level, _)| *level >= Level::DEBUG),
+                "an event above DEBUG: {seen:?}"
+            );
+        }
+
+        let mut trust_all = Config::new();
+        trust_all.trust_cert();
+        let trust_all = events(&trust_all);
+        assert!(
+            trust_all
+                .iter()
+                .any(|(level, m)| *level == Level::WARN && m.contains("without validation")),
+            "{trust_all:?}"
+        );
     }
 }
