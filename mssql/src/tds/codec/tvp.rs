@@ -37,7 +37,7 @@ fn b_varchar(dst: &mut BytesMut, s: &str, what: &str) -> crate::Result<()> {
 /// fixed-length type (MS-TDS 2.2.5.5.5.3), e.g. INTN for INT.
 pub(crate) fn tvp_column_type(ty: TypeInfo) -> TypeInfo {
     let TypeInfo::FixedLen(fixed) = ty else {
-        return ty;
+        return ty.for_sending();
     };
     let (vty, len) = match fixed {
         FixedLenType::Int1 => (VarLenType::Intn, 1),

@@ -248,6 +248,9 @@ where
             "FeatureExtAck with {} features",
             ack.features.len()
         );
+        for feature in &ack.features {
+            self.conn.context_mut().note_feature_ack(feature);
+        }
         Ok(ReceivedToken::FeatureExtAck(ack))
     }
 

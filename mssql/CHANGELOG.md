@@ -72,6 +72,35 @@ forward.
 
 ### Added
 
+- SQL Server 2025's `json` and `vector` types. From upstream Tiberius #472,
+  reworked:
+  - `Config::json_support` and `Config::vector_support` (and
+    `ConfigBuilder`'s), off by default, request the JSONSUPPORT and
+    VECTORSUPPORT (version 1, `float32`) login features. With them, the
+    server reports `ColumnType::Json` and `ColumnType::Vector`. Without
+    them it sends both as text, as before.
+  - `json` reads as a string (`row.get::<&str, _>()`) either way. The
+    server sends it as UTF-8 when UTF8_SUPPORT was negotiated and as
+    UTF-16 otherwise, so it is decoded by what the session negotiated,
+    not by guessing from the bytes.
+  - The new `mssql::vector::Vector` holds `float32` elements.
+    `Vector::new` and `TryFrom<Vec<f32>>` reject an empty vector, NaN
+    and infinities. `row.get::<Vector, _>()` reads the binary and the
+    JSON-array text form; `&Vector` borrows the binary form. A `Vector`
+    parameter is sent in binary when vectors were negotiated and as text
+    otherwise. Sent as text, a vector function such as `VECTOR_DISTANCE`
+    needs `CAST(@P1 AS vector(n))`.
+  - Bulk inserts write `json` columns as `nvarchar(max)`, because SQL
+    Server rejects the `json` type from a bulk-load client. A `vector`
+    with the wrong number of elements is a `BulkInput` error before
+    anything is sent.
+  - Every length and element count is checked, unlike the upstream PR.
+
+  Verified live on SQL Server 2025 CU11 (17.0.5065.9) with every
+  combination of the three login features (`tests/json_vector.rs`).
+  Each test skips on older servers.
+
+
 - `ProcParam::MAX_PARAMETERS` (`2100`) documents SQL Server's direct
   stored-procedure RPC parameter limit separately from
   `Query::MAX_PARAMETERS` (`2098`).
@@ -168,6 +197,18 @@ forward.
 
 ### Fixed
 
+- Reading a `json` or `vector` column from SQL Server 2025 could fail with
+  `invalid or unsupported column type: 244`. A session that didn't
+  negotiate JSONSUPPORT still receives the `json` type when the server
+  reuses result metadata cached by a session that did, such as SqlClient
+  6 or SSMS running the same query text. Reproduced on 2025 CU11 with a
+  temporary table. Both types are now decoded whatever was negotiated.
+- A bulk insert into a `json` column with `Config::utf8_support` on
+  garbled non-ASCII text. The server describes such a column as
+  `varchar(max)` with no collation, so the `INSERT BULK` statement
+  declared none, and the server read the UTF-8 bytes in the database's
+  code page. A `varchar(max)` the catalog lists no collation for is now
+  sent as `nvarchar(max)`.
 - On macOS, the native-tls backend (the default) couldn't complete the TLS
   handshake with SQL Server below `EncryptionLevel::Strict`: every
   connection failed with `connection closed via error`. Security.framework

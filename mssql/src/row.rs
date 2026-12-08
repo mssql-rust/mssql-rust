@@ -105,6 +105,12 @@ pub enum ColumnType {
     NText,
     /// An SQL variant type.
     SSVariant,
+    /// A `json` value (SQL Server 2025), read as a string. Reported only
+    /// with [`Config::json_support`](crate::Config::json_support).
+    Json,
+    /// A `vector` value (SQL Server 2025). Reported only with
+    /// [`Config::vector_support`](crate::Config::vector_support).
+    Vector,
 }
 
 impl From<&TypeInfo> for ColumnType {
@@ -195,6 +201,8 @@ impl From<&TypeInfo> for ColumnType {
                 VarLenType::SSVariant => Self::SSVariant,
             },
             TypeInfo::Xml { .. } => Self::Xml,
+            TypeInfo::Json => Self::Json,
+            TypeInfo::Vector { .. } => Self::Vector,
         }
     }
 }

@@ -701,7 +701,19 @@ findings are in [`issues.md`](issues.md)'s matching section.
 
 ## Defer
 
-- [ ] **#472 — SQL Server 2025 `json` and `vector`.** No new dependencies,
+- [x] **#472 — SQL Server 2025 `json` and `vector`.** Done: see commit
+  "feat(types): add SQL Server 2025 json and vector (upstream #472)".
+  Built in the 4.0 window, as the condition below said; reimplemented against this fork rather than
+  patched. Every defect listed here is fixed:
+  - lengths and element counts are checked;
+  - `Vector::new` rejects NaN, infinities and an empty vector;
+  - `json` is decoded by the negotiated UTF8_SUPPORT, not by sniffing.
+    Verified: the server sends UTF-8 with it and UTF-16 without.
+
+  `for_negotiated` applies in `call_procedure` too. Bulk loads send
+  `json` as `nvarchar(max)`. Verified live on SQL Server 2025 CU11
+  (17.0.5065.9) with every combination of UTF8_SUPPORT, JSONSUPPORT and
+  VECTORSUPPORT (`tests/json_vector.rs`). The original notes follow. No new dependencies,
   no unsafe, and server-driven sizes are bounded by the fork's PLP cap.
   Defects:
   - `encoded_len() as u16` is written before the dimension check, so it

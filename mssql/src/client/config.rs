@@ -99,6 +99,8 @@ pub struct Config {
     pub(crate) lossy_codepage_decoding: bool,
     pub(crate) lossy_utf16_decoding: bool,
     pub(crate) utf8_support: bool,
+    pub(crate) json_support: bool,
+    pub(crate) vector_support: bool,
     pub(crate) handshake_timeout: Option<std::time::Duration>,
     pub(crate) command_timeout: Option<std::time::Duration>,
     pub(crate) multi_subnet_failover: bool,
@@ -182,6 +184,8 @@ impl Default for Config {
             lossy_codepage_decoding: false,
             lossy_utf16_decoding: false,
             utf8_support: false,
+            json_support: false,
+            vector_support: false,
             handshake_timeout: Some(DEFAULT_HANDSHAKE_TIMEOUT),
             command_timeout: Some(DEFAULT_COMMAND_TIMEOUT),
             multi_subnet_failover: false,
@@ -611,6 +615,52 @@ impl Config {
     /// Whether [`utf8_support`](Self::utf8_support) is requested.
     pub fn get_utf8_support(&self) -> bool {
         self.utf8_support
+    }
+
+    /// Asks the server to send `json` values (SQL Server 2025 and later) as
+    /// `json` (the JSONSUPPORT feature extension).
+    ///
+    /// By default the server converts them to a string type. With this on,
+    /// a server that supports it reports them as
+    /// [`ColumnType::Json`](crate::ColumnType::Json). Both read as a string
+    /// (`row.get::<&str, _>()`), so only code that looks at the column type
+    /// sees a difference. A server that does not support it ignores the
+    /// request.
+    ///
+    /// - Defaults to `false`.
+    ///
+    /// Upstream Tiberius #472.
+    pub fn json_support(&mut self, enabled: bool) {
+        self.json_support = enabled;
+    }
+
+    /// Whether [`json_support`](Self::json_support) is requested.
+    pub fn get_json_support(&self) -> bool {
+        self.json_support
+    }
+
+    /// Asks the server to send `vector` values (SQL Server 2025 and later)
+    /// in binary (the VECTORSUPPORT feature extension, version 1).
+    ///
+    /// By default the server sends a `vector` as `varchar(max)` JSON-array
+    /// text. With this on, a server that supports it sends `float32`
+    /// vectors as [`ColumnType::Vector`](crate::ColumnType::Vector), and
+    /// [`Vector`](crate::vector::Vector) parameters are sent in binary
+    /// rather than as text. `row.get::<Vector, _>()` reads either form.
+    /// Only version 1 (`float32`) is requested, so other element types still
+    /// arrive as text. A server that does not support it ignores the
+    /// request.
+    ///
+    /// - Defaults to `false`.
+    ///
+    /// Upstream Tiberius #472.
+    pub fn vector_support(&mut self, enabled: bool) {
+        self.vector_support = enabled;
+    }
+
+    /// Whether [`vector_support`](Self::vector_support) is requested.
+    pub fn get_vector_support(&self) -> bool {
+        self.vector_support
     }
 
     /// Bounds the whole connection handshake after the TCP connect: PRELOGIN,
@@ -1129,6 +1179,18 @@ impl ConfigBuilder {
     /// See [`Config::utf8_support`].
     pub fn utf8_support(&mut self, enabled: bool) -> &mut Self {
         self.inner.utf8_support(enabled);
+        self
+    }
+
+    /// See [`Config::json_support`].
+    pub fn json_support(&mut self, enabled: bool) -> &mut Self {
+        self.inner.json_support(enabled);
+        self
+    }
+
+    /// See [`Config::vector_support`].
+    pub fn vector_support(&mut self, enabled: bool) -> &mut Self {
+        self.inner.vector_support(enabled);
         self
     }
 

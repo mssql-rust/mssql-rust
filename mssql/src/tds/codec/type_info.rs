@@ -1,7 +1,7 @@
 use asynchronous_codec::BytesMut;
 use bytes::BufMut;
 
-use crate::{tds::Collation, xml::XmlSchema, Error, SqlReadBytes};
+use crate::{tds::Collation, vector::VectorElementType, xml::XmlSchema, Error, SqlReadBytes};
 use std::{convert::TryFrom, sync::Arc};
 
 use super::Encode;
@@ -54,6 +54,57 @@ pub enum TypeInfo {
         /// The size, in bytes.
         size: usize,
     },
+    /// A `json` column (SQL Server 2025), sent as `json` only when
+    /// [`Config::json_support`](crate::Config::json_support) was negotiated.
+    /// Values are UTF-8 text in PLP chunks.
+    Json,
+    /// A `vector(n)` column (SQL Server 2025), sent as `vector` only when
+    /// [`Config::vector_support`](crate::Config::vector_support) was
+    /// negotiated.
+    Vector {
+        /// The number of elements, `n`.
+        dimensions: u16,
+        /// The element type.
+        element_type: VectorElementType,
+    },
+}
+
+/// The TYPE_INFO byte of `json` (MS-TDS JSONTYPE). Kept out of
+/// [`VarLenType`] since it has no length or collation.
+pub(crate) const JSON_TYPE: u8 = 0xF4;
+/// The TYPE_INFO byte of `vector` (MS-TDS VECTORTYPE): then a `u16` value
+/// size and the element type.
+pub(crate) const VECTOR_TYPE: u8 = 0xF5;
+
+impl TypeInfo {
+    /// How a column of this type is described when the client sends rows:
+    /// in bulk-load COLMETADATA and in table-valued parameters. A `json`
+    /// column is described as `nvarchar(max)` (UTF-16), and the server
+    /// converts it: SQL Server 2025 rejects the `json` type there ("Invalid
+    /// column type from bcp client").
+    pub(crate) fn for_sending(self) -> Self {
+        match self {
+            TypeInfo::Json => TypeInfo::VarLenSized(VarLenContext::new(
+                VarLenType::NVarchar,
+                MAX_LENGTH_DECLARED,
+                Some(Collation::new(0, 0)),
+            )),
+            other => other,
+        }
+    }
+
+    /// The TYPE_INFO of a `vector` with `dimensions` elements.
+    pub(crate) fn vector_size(
+        dimensions: u16,
+        element_type: VectorElementType,
+    ) -> crate::Result<u16> {
+        usize::from(dimensions)
+            .checked_mul(element_type.size())
+            .and_then(|n| n.checked_add(crate::vector::HEADER_SIZE))
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| *n != u16::MAX)
+            .ok_or_else(|| crate::num::overflow("vector_size"))
+    }
 }
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]
@@ -319,6 +370,15 @@ impl Encode<BytesMut> for TypeInfo {
                     dst.put_u8(0);
                 }
             }
+            TypeInfo::Json => dst.put_u8(JSON_TYPE),
+            TypeInfo::Vector {
+                dimensions,
+                element_type,
+            } => {
+                dst.put_u8(VECTOR_TYPE);
+                dst.put_u16_le(TypeInfo::vector_size(dimensions, element_type)?);
+                dst.put_u8(element_type.to_u8());
+            }
         }
 
         Ok(())
@@ -334,6 +394,32 @@ impl TypeInfo {
 
         if let Ok(ty) = FixedLenType::try_from(ty) {
             return Ok(TypeInfo::FixedLen(ty));
+        }
+
+        if ty == JSON_TYPE {
+            return Ok(TypeInfo::Json);
+        }
+
+        if ty == VECTOR_TYPE {
+            // The value size, then the element type. The size must be the
+            // header plus a whole number (at least one) of elements, so a
+            // value can be checked against it.
+            let size = src.read_u16_le().await?;
+            let element_type = VectorElementType::from_u8(src.read_u8().await?)?;
+            let elements = usize::from(size)
+                .checked_sub(crate::vector::HEADER_SIZE)
+                .filter(|n| *n > 0 && n % element_type.size() == 0);
+            let Some(dimensions) =
+                elements.and_then(|n| u16::try_from(n / element_type.size()).ok())
+            else {
+                return Err(Error::Protocol(
+                    format!("invalid vector column size {size}").into(),
+                ));
+            };
+            return Ok(TypeInfo::Vector {
+                dimensions,
+                element_type,
+            });
         }
 
         match VarLenType::try_from(ty) {
@@ -593,6 +679,61 @@ mod tests {
 
             assert_eq!(nti, ti)
         }
+    }
+
+    #[tokio::test]
+    async fn json_and_vector_type_info_round_trip() {
+        let vector = TypeInfo::Vector {
+            dimensions: 3,
+            element_type: VectorElementType::Float32,
+        };
+        for (ti, wire) in [
+            (TypeInfo::Json, vec![JSON_TYPE]),
+            (vector, vec![VECTOR_TYPE, 8 + 3 * 4, 0, 0x00]),
+        ] {
+            let mut buf = BytesMut::new();
+            ti.clone().encode(&mut buf).unwrap();
+            assert_eq!(&buf[..], &wire[..]);
+            let decoded = TypeInfo::decode(&mut buf.into_sql_read_bytes())
+                .await
+                .unwrap();
+            assert_eq!(decoded, ti);
+        }
+    }
+
+    #[tokio::test]
+    async fn decode_rejects_a_vector_size_or_element_type_it_cannot_read() {
+        // A size that is no whole number of elements, only a header, or the
+        // NULL marker; then float16 (0x01), which VECTORSUPPORT 1 excludes.
+        for (size, element) in [
+            (8 + 3 * 4 + 1, 0x00),
+            (8, 0x00),
+            (0xffff, 0x00),
+            (3, 0x00),
+            (14, 0x01),
+        ] {
+            let mut buf = BytesMut::new();
+            buf.put_u8(VECTOR_TYPE);
+            buf.put_u16_le(size);
+            buf.put_u8(element);
+            let err = TypeInfo::decode(&mut buf.into_sql_read_bytes())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, Error::Protocol(_)),
+                "{size} {element}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn vector_size_is_checked() {
+        let f32 = VectorElementType::Float32;
+        assert_eq!(TypeInfo::vector_size(1998, f32).unwrap(), 8 + 1998 * 4);
+        let max = u16::try_from(crate::vector::MAX_DIMENSIONS).unwrap();
+        assert!(TypeInfo::vector_size(max, f32).unwrap() < u16::MAX);
+        assert!(TypeInfo::vector_size(max + 1, f32).is_err());
+        assert!(TypeInfo::vector_size(u16::MAX, f32).is_err());
     }
 
     // sql_variant (0x62): TYPE_INFO is the type byte plus a u32 max length.

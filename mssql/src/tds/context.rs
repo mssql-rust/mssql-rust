@@ -21,6 +21,11 @@ pub(crate) struct Context {
     /// `Config::command_timeout` only after login, so it never bounds the
     /// handshake. `None` means unbounded.
     command_timeout: Option<std::time::Duration>,
+    /// What the server acknowledged in FEATUREEXTACK at login: UTF8_SUPPORT,
+    /// and the JSONSUPPORT and VECTORSUPPORT versions (0: not negotiated).
+    utf8_negotiated: bool,
+    json_version: u8,
+    vector_version: u8,
 }
 
 impl Context {
@@ -36,6 +41,9 @@ impl Context {
             lossy_codepage_decoding: false,
             lossy_utf16_decoding: false,
             command_timeout: None,
+            utf8_negotiated: false,
+            json_version: 0,
+            vector_version: 0,
         }
     }
 
@@ -61,6 +69,32 @@ impl Context {
 
     pub fn lossy_utf16_decoding(&self) -> bool {
         self.lossy_utf16_decoding
+    }
+
+    /// Records one acknowledged feature from the login's FEATUREEXTACK.
+    pub(crate) fn note_feature_ack(&mut self, ack: &FeatureAck) {
+        match ack {
+            FeatureAck::Utf8Support(supported) => self.utf8_negotiated = *supported,
+            FeatureAck::JsonSupport(version) => self.json_version = *version,
+            FeatureAck::VectorSupport(version) => self.vector_version = *version,
+            FeatureAck::FedAuth(_) => {}
+        }
+    }
+
+    /// Whether the server acknowledged UTF8_SUPPORT.
+    pub(crate) fn utf8_negotiated(&self) -> bool {
+        self.utf8_negotiated
+    }
+
+    /// Whether the server agreed to send and accept native `json`.
+    #[allow(dead_code)]
+    pub(crate) fn json_negotiated(&self) -> bool {
+        self.json_version > 0
+    }
+
+    /// Whether the server agreed to send and accept native `vector`.
+    pub(crate) fn vector_negotiated(&self) -> bool {
+        self.vector_version > 0
     }
 
     pub(crate) fn command_timeout(&self) -> Option<std::time::Duration> {

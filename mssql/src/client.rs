@@ -485,6 +485,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
 
         self.connection.flush_stream().await?;
 
+        let vectors = self.connection.context().vector_negotiated();
         let rpc_params = params
             .iter()
             .map(|p| {
@@ -497,7 +498,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                 RpcParam {
                     name: p.name.clone(),
                     flags,
-                    value: p.value.clone(),
+                    value: p.value.clone().for_negotiated(vectors),
                     type_info: None,
                     table: None,
                 }
@@ -900,6 +901,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             })
             .collect();
 
+        // How the rows describe each column, which the INSERT BULK column
+        // list must declare too. `json` goes as `nvarchar(max)`. So does a
+        // `varchar(max)` the catalog lists no collation for: no real
+        // character column lacks one, so it is a type the server presents as
+        // UTF-8 text (`json` or `vector` without JSONSUPPORT/VECTORSUPPORT),
+        // and declared as `varchar(max)` without its collation the server
+        // would read the UTF-8 bytes in the database's code page.
+        let columns: Vec<_> = columns
+            .into_iter()
+            .map(|mut column| {
+                let text_without_collation = matches!(
+                    &column.base.ty,
+                    TypeInfo::VarLenSized(ctx)
+                        if ctx.r#type() == VarLenType::BigVarChar && ctx.is_max_length()
+                ) && column_collation(&column.col_name, &collations)
+                    .is_none();
+                column.base.ty = if text_without_collation {
+                    TypeInfo::Json.for_sending()
+                } else {
+                    column.base.ty.for_sending()
+                };
+                column
+            })
+            .collect();
+
         // now start bulk upload
         self.connection.flush_stream().await?;
         let col_data = bulk_column_list(&columns, &collations)?;
@@ -1124,6 +1150,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             .connection
             .context()
             .send_string_parameters_as_unicode();
+        let vectors = self.connection.context().vector_negotiated();
         let mut param_str = String::new();
         let mut bound_count = 0usize;
 
@@ -1137,6 +1164,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             // is the single choke point of execute, query, into_query,
             // Query::execute/query and the sp_executesql helpers.
             param.reject_invalid()?;
+            let param = param.for_negotiated(vectors);
 
             // SQL Server has no documented wire encoding for a NaN or
             // infinite float parameter - sending one round-trips to a

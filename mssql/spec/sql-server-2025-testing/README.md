@@ -84,8 +84,9 @@ Requirements are cited by ID (for example `SS25-2`).
   `linux/amd64` (`IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435
   ./docker/test-server.sh up` runs it beside another server).
 - Conforms: SS25-8. `cargo-test-linux` runs `2025` across all seven
-  feature sets, with `continue-on-error` for 2025 only until #472 lands;
-  then it becomes blocking like the rest.
+  feature sets. The jobs were `continue-on-error` until #472 landed; since
+  2026-12-08 they block like the rest. All seven passed on PR #34 before
+  that.
 - Gaps:
   - SS25-7 and SS25-9: no 2025 run has been made yet. On this
     project's Apple silicon host (Podman 6.2.1, `applehv` machine with
@@ -108,3 +109,27 @@ Requirements are cited by ID (for example `SS25-2`).
     microsoft/mssql-docker#943 and #955 and doesn't support emulation.
     OrbStack is reported to run 2025, but this project doesn't use it.
 - `CONTRIBUTING.md`'s "Running the tests" doesn't mention 2025 yet.
+
+## Conformance on 2026-12-08
+
+- Conforms: SS25-9. The live runs name their build: SQL Server 2025
+  CU11 (17.0.5065.9). `tests/json_vector.rs` checks
+  `ProductMajorVersion` and skips, with a message, below 17.
+- SS25-7: met another way. The Linux image still can't run under Rosetta
+  here, so local runs use SQL Server 2025 CU11 for Windows in a Windows
+  Server 2025 VM under QEMU, provisioned by
+  `bin/install-windows-server-2025-evaluation-x64-sql-server-with-macos-qemu.sh`.
+  That is the Windows build of the same CU, not the image SS25-1 names,
+  so CI's Linux image remains the check of record.
+- #472 landed: the full live suite passed against that VM (959 passed;
+  the 4 `custom-cert` failures need the repo CA's server certificate,
+  which the VM doesn't have).
+- Found while doing it, and recorded in the CHANGELOG:
+  - The server sends `json` as UTF-8 when UTF8_SUPPORT was negotiated
+    and as UTF-16 otherwise.
+  - It can hand a session the `json` column type cached by a session
+    that negotiated JSONSUPPORT. Reproduced with a temporary table.
+  - It rejects the `json` type in bulk-load COLMETADATA
+    (error 4816).
+  - Sent as text, a `vector` parameter needs a `CAST` in vector
+    functions (error 8116).

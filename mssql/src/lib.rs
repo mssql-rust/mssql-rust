@@ -368,7 +368,7 @@ pub use tds::{
     },
     numeric,
     stream::{BatchDone, BatchItem, BatchStream, OutputParams, OwnedQueryStream, QueryStream},
-    time, xml, EncryptionLevel,
+    time, vector, xml, EncryptionLevel,
 };
 pub use to_sql::{IntoSql, ToSql};
 pub use uuid::Uuid;

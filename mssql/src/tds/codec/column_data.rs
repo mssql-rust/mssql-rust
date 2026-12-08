@@ -13,6 +13,7 @@ mod float;
 mod guid;
 mod image;
 mod int;
+mod json;
 mod money;
 pub(crate) use money::{scaled_to_f64, scaled_to_numeric};
 mod plp;
@@ -22,6 +23,7 @@ mod text;
 #[cfg(feature = "tds73")]
 mod time;
 mod var_len;
+mod vector;
 mod xml;
 
 use super::{Encode, FixedLenType, TypeInfo, VarLenContext, VarLenType};
@@ -29,7 +31,7 @@ use crate::num::{convert, overflow};
 #[cfg(feature = "tds73")]
 use crate::tds::time::{Date, DateTime2, DateTimeOffset, Time};
 use crate::{
-    tds::{time::DateTime, time::SmallDateTime, xml::XmlData, Numeric},
+    tds::{time::DateTime, time::SmallDateTime, vector::Vector, xml::XmlData, Numeric},
     FromSql, FromSqlOwned, IntoSql, SqlReadBytes, ToSql,
 };
 use bytes::BufMut;
@@ -102,6 +104,12 @@ pub enum ColumnData<'a> {
     #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
     /// DateTime2 value with an offset.
     DateTimeOffset(Option<DateTimeOffset>),
+    /// A `vector` (SQL Server 2025). Columns arrive as this only with
+    /// [`Config::vector_support`](crate::Config::vector_support); without it
+    /// they arrive as [`ColumnData::String`] holding JSON-array text. As a
+    /// parameter it is sent in binary when the connection negotiated vectors,
+    /// and as that text otherwise.
+    Vector(Option<Cow<'a, Vector>>),
     /// A value that could not be converted to a SQL Server value, for
     /// example a date before 0001-01-01 given to a [`ToSql`] or [`IntoSql`]
     /// implementation (which cannot return an error). It carries the
@@ -179,7 +187,22 @@ impl<'a> ColumnData<'a> {
             ColumnData::DateTime2(_) => "datetime2".into(),
             #[cfg(feature = "tds73")]
             ColumnData::DateTimeOffset(_) => "datetimeoffset".into(),
+            ColumnData::Vector(Some(ref v)) => format!("vector({})", v.dimensions()).into(),
+            // A NULL has no dimensions; it is sent like a NULL string.
+            ColumnData::Vector(None) => "nvarchar(4000)".into(),
             ColumnData::Invalid(_) => "invalid".into(),
+        }
+    }
+
+    /// The form of this value to send on a connection that did or didn't
+    /// negotiate native vectors: without them, or for a NULL (which has no
+    /// dimensions to declare), a vector goes as its JSON-array text, which
+    /// SQL Server converts.
+    pub(crate) fn for_negotiated(self, vectors: bool) -> Self {
+        match self {
+            ColumnData::Vector(Some(v)) if vectors => ColumnData::Vector(Some(v)),
+            ColumnData::Vector(v) => ColumnData::String(v.map(|v| Cow::Owned(v.to_string()))),
+            other => other,
         }
     }
 
@@ -232,6 +255,7 @@ impl<'a> ColumnData<'a> {
             ColumnData::DateTime2(v) => v.is_none(),
             #[cfg(feature = "tds73")]
             ColumnData::DateTimeOffset(v) => v.is_none(),
+            ColumnData::Vector(v) => v.is_none(),
             ColumnData::Invalid(_) => false,
         }
     }
@@ -292,6 +316,11 @@ impl<'a> ColumnData<'a> {
                 _ => unreachable!("VarLenSizedPrecision is only constructed for Decimaln/Numericn"),
             },
             TypeInfo::Xml { schema, size } => xml::decode(src, *size, schema.clone()).await?,
+            TypeInfo::Json => json::decode(src).await?,
+            TypeInfo::Vector {
+                dimensions,
+                element_type,
+            } => vector::decode(src, TypeInfo::vector_size(*dimensions, *element_type)?).await?,
         };
 
         Ok(res)
@@ -1027,6 +1056,43 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 dst.extend_from_slice(&headers);
                 dto.encode(&mut *dst)?;
             }
+            (ColumnData::Vector(opt), Some(TypeInfo::Vector { dimensions, .. })) => {
+                if let Some(v) = &opt {
+                    if v.dimensions() != usize::from(*dimensions) {
+                        return Err(crate::Error::BulkInput(
+                            format!(
+                                "a vector of {} elements for a vector({dimensions}) column",
+                                v.dimensions()
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                vector::encode(&mut **dst, opt.as_deref())?;
+            }
+            // A `vector` column reported as a string type: the connection
+            // didn't negotiate vectors, so send the JSON-array text.
+            (ColumnData::Vector(opt), Some(TypeInfo::VarLenSized(vlc)))
+                if matches!(
+                    vlc.r#type(),
+                    VarLenType::BigVarChar
+                        | VarLenType::BigChar
+                        | VarLenType::NVarchar
+                        | VarLenType::NChar
+                ) =>
+            {
+                ColumnData::String(opt.map(|v| Cow::Owned(v.to_string()))).encode(dst)?;
+            }
+            (ColumnData::Vector(Some(v)), None) => {
+                // TYPE_INFO, then the value.
+                TypeInfo::Vector {
+                    dimensions: u16::try_from(v.dimensions())
+                        .map_err(|_| overflow("vector_dimensions"))?,
+                    element_type: v.element_type(),
+                }
+                .encode(&mut **dst)?;
+                vector::encode(&mut **dst, Some(&v))?;
+            }
             (ColumnData::Xml(opt), Some(TypeInfo::Xml { .. })) => {
                 if let Some(xml) = opt {
                     xml.into_owned().encode(dst)?;
@@ -1274,6 +1340,53 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{value:?}: {error}"));
             assert!(!buf.is_empty(), "{value:?}");
         }
+    }
+
+    #[test]
+    fn a_vector_parameter_is_binary_only_when_negotiated() {
+        let vector = Vector::new(vec![1.0, 2.0]).unwrap();
+        let value = ColumnData::Vector(Some(Cow::Borrowed(&vector)));
+        assert_eq!(value.type_name(), "vector(2)");
+
+        let text = value.clone().for_negotiated(false);
+        assert_eq!(text, ColumnData::String(Some("[1,2]".into())));
+        assert_eq!(value.clone().for_negotiated(true), value);
+        // A NULL has no dimensions to declare, so it goes as a NULL string.
+        assert_eq!(
+            ColumnData::Vector(None).for_negotiated(true),
+            ColumnData::String(None)
+        );
+        assert_eq!(
+            ColumnData::I32(Some(1)).for_negotiated(true),
+            ColumnData::I32(Some(1))
+        );
+
+        // As a parameter: TYPE_INFO (type, size, element type), then the
+        // value with its u16 length.
+        let mut buf = BytesMut::new();
+        value
+            .encode(&mut BytesMutWithTypeInfo::new(&mut buf))
+            .unwrap();
+        let size = 8 + 2 * 4;
+        assert_eq!(&buf[..4], &[0xF5, size, 0, 0x00]);
+        assert_eq!(&buf[4..6], &[size, 0]);
+        assert_eq!(&buf[6..8], &[0xA9, 0x01]);
+        assert_eq!(buf.len(), 6 + usize::from(size));
+    }
+
+    #[test]
+    fn a_vector_for_a_column_of_other_dimensions_is_rejected() {
+        let vector = Vector::new(vec![1.0, 2.0, 3.0]).unwrap();
+        let ty = TypeInfo::Vector {
+            dimensions: 2,
+            element_type: crate::vector::VectorElementType::Float32,
+        };
+        let mut buf = BytesMut::new();
+        let err = ColumnData::Vector(Some(Cow::Owned(vector)))
+            .encode(&mut BytesMutWithTypeInfo::new(&mut buf).with_type_info(&ty))
+            .unwrap_err();
+        assert!(matches!(err, Error::BulkInput(_)), "{err:?}");
+        assert!(buf.is_empty());
     }
 
     // A typed NULL parameter: TYPE_INFO, then a zero value length.

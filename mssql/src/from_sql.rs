@@ -1,4 +1,4 @@
-use crate::{tds::Numeric, xml::XmlData, ColumnData};
+use crate::{tds::Numeric, vector::Vector, xml::XmlData, ColumnData};
 use uuid::Uuid;
 
 /// A conversion trait from a TDS type by-reference.
@@ -24,6 +24,7 @@ use uuid::Uuid;
 /// |`Decimal` (with feature flag `rust_decimal`, see [`crate::numeric`])|`numeric`/`decimal`/`money`/`smallmoney`|
 /// |`BigDecimal` (with feature flag `bigdecimal`, see [`crate::numeric`])|`numeric`/`decimal`/`money`/`smallmoney`|
 /// |[`XmlData`](crate::xml::XmlData)|`xml`|
+/// |[`Vector`](crate::vector::Vector)|`vector`, in binary or as JSON-array text|
 /// |`jiff::civil::DateTime` (with feature flag `jiff`)|`datetime`/`datetime2`/`smalldatetime`|
 /// |`jiff::civil::Date` (with feature flag `jiff`)|`date`|
 /// |`jiff::civil::Time` (with feature flag `jiff`)|`time`|
@@ -128,6 +129,53 @@ impl<'a> FromSql<'a> for &'a XmlData {
             ColumnData::Xml(data) => Ok(data.as_ref().map(|s| s.as_ref())),
             v => Err(crate::Error::Conversion(
                 format!("cannot interpret {:?} as a String value", v).into(),
+            )),
+        }
+    }
+}
+
+/// Reads a `vector` in binary (with
+/// [`Config::vector_support`](crate::Config::vector_support)) or as the
+/// JSON-array text the server sends otherwise.
+impl FromSqlOwned for Vector {
+    fn from_sql_owned(value: ColumnData<'static>) -> crate::Result<Option<Self>> {
+        match value {
+            ColumnData::Vector(v) => Ok(v.map(std::borrow::Cow::into_owned)),
+            ColumnData::String(s) => s.map(|s| s.parse()).transpose(),
+            v => Err(crate::Error::Conversion(
+                format!("cannot interpret {v:?} as a Vector value").into(),
+            )),
+        }
+    }
+}
+
+/// Reads a `vector` in either form by copying it; `&Vector` borrows one
+/// sent in binary.
+impl<'a> FromSql<'a> for Vector {
+    fn from_sql(value: &'a ColumnData<'static>) -> crate::Result<Option<Self>> {
+        match value {
+            ColumnData::Vector(v) => Ok(v.as_deref().cloned()),
+            ColumnData::String(s) => s.as_deref().map(str::parse).transpose(),
+            v => Err(crate::Error::Conversion(
+                format!("cannot interpret {v:?} as a Vector value").into(),
+            )),
+        }
+    }
+}
+
+/// Borrows a `vector` sent in binary, which needs
+/// [`Config::vector_support`](crate::Config::vector_support). Read
+/// [`Vector`] by value to accept the text form too.
+impl<'a> FromSql<'a> for &'a Vector {
+    fn from_sql(value: &'a ColumnData<'static>) -> crate::Result<Option<Self>> {
+        match value {
+            ColumnData::Vector(v) => Ok(v.as_deref()),
+            ColumnData::String(None) => Ok(None),
+            v => Err(crate::Error::Conversion(
+                format!(
+                    "cannot borrow {v:?} as a Vector: read Vector by value, or turn on Config::vector_support"
+                )
+                .into(),
             )),
         }
     }
@@ -277,5 +325,36 @@ mod widening_tests {
         assert!(Vec::<u8>::from_sql_owned(ColumnData::I32(Some(1))).is_err());
         assert!(<&XmlData>::from_sql(&ColumnData::I32(Some(1))).is_err());
         assert!(XmlData::from_sql_owned(ColumnData::I32(Some(1))).is_err());
+    }
+
+    #[test]
+    fn vector_reads_from_binary_and_text() {
+        use std::borrow::Cow;
+        let v = Vector::new(vec![1.0, 2.0]).unwrap();
+
+        let binary = ColumnData::Vector(Some(Cow::Owned(v.clone())));
+        assert_eq!(<&Vector>::from_sql(&binary).unwrap(), Some(&v));
+        assert_eq!(Vector::from_sql(&binary).unwrap(), Some(v.clone()));
+        assert_eq!(Vector::from_sql_owned(binary).unwrap(), Some(v.clone()));
+
+        let text = ColumnData::String(Some(Cow::Borrowed("[1.0000000e+000,2.0000000e+000]")));
+        assert_eq!(Vector::from_sql(&text).unwrap(), Some(v.clone()));
+        assert!(<&Vector>::from_sql(&text).is_err());
+        assert_eq!(Vector::from_sql_owned(text).unwrap(), Some(v));
+
+        assert_eq!(
+            Vector::from_sql_owned(ColumnData::Vector(None)).unwrap(),
+            None
+        );
+        assert_eq!(
+            Vector::from_sql_owned(ColumnData::String(None)).unwrap(),
+            None
+        );
+        assert_eq!(
+            <&Vector>::from_sql(&ColumnData::String(None)).unwrap(),
+            None
+        );
+        assert!(Vector::from_sql_owned(ColumnData::I32(Some(1))).is_err());
+        assert!(Vector::from_sql(&ColumnData::String(Some(Cow::Borrowed("[NaN]")))).is_err());
     }
 }

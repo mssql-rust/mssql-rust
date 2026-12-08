@@ -134,6 +134,8 @@ impl<'a> Display for MetaDataColumn<'a> {
                 _ => return Err(std::fmt::Error),
             },
             TypeInfo::Xml { .. } => write!(f, "xml")?,
+            TypeInfo::Json => write!(f, "json")?,
+            TypeInfo::Vector { dimensions, .. } => write!(f, "vector({dimensions})")?,
         }
 
         Ok(())
@@ -237,6 +239,8 @@ impl BaseMetaDataColumn {
                 VarLenType::SSVariant => ColumnData::String(None),
             },
             TypeInfo::Xml { .. } => ColumnData::Xml(None),
+            TypeInfo::Json => ColumnData::String(None),
+            TypeInfo::Vector { .. } => ColumnData::Vector(None),
         }
     }
 }

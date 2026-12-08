@@ -1,4 +1,7 @@
-use crate::{Error, SqlReadBytes, FEA_EXT_FEDAUTH, FEA_EXT_TERMINATOR, FEA_EXT_UTF8_SUPPORT};
+use crate::{
+    Error, SqlReadBytes, FEA_EXT_FEDAUTH, FEA_EXT_JSON_SUPPORT, FEA_EXT_TERMINATOR,
+    FEA_EXT_UTF8_SUPPORT, FEA_EXT_VECTOR_SUPPORT, JSON_SUPPORT_VERSION, VECTOR_SUPPORT_VERSION,
+};
 use futures_util::AsyncReadExt;
 
 #[derive(Debug)]
@@ -19,6 +22,11 @@ pub enum FeatureAck {
     /// The server's UTF8_SUPPORT answer: whether it sends and receives
     /// UTF-8 encoded data on this connection.
     Utf8Support(bool),
+    /// The JSONSUPPORT version the server will use: native `json` values.
+    JsonSupport(u8),
+    /// The VECTORSUPPORT version the server will use: native `vector`
+    /// values.
+    VectorSupport(u8),
 }
 
 impl TokenFeatureExtAck {
@@ -59,6 +67,31 @@ impl TokenFeatureExtAck {
                 }
                 let flags = src.read_u8().await?;
                 features.push(FeatureAck::Utf8Support(flags & 1 == 1));
+            } else if feature_id == FEA_EXT_JSON_SUPPORT || feature_id == FEA_EXT_VECTOR_SUPPORT {
+                let (name, requested) = if feature_id == FEA_EXT_JSON_SUPPORT {
+                    ("JSONSUPPORT", JSON_SUPPORT_VERSION)
+                } else {
+                    ("VECTORSUPPORT", VECTOR_SUPPORT_VERSION)
+                };
+                let data_len = src.read_u32_le().await?;
+                if data_len != 1 {
+                    return Err(Error::Protocol(
+                        format!("invalid {name} data length: {data_len}").into(),
+                    ));
+                }
+                // A version above the one requested would be a value layout
+                // this client can't decode (a vector version 2 adds float16).
+                let version = src.read_u8().await?;
+                if version == 0 || version > requested {
+                    return Err(Error::Protocol(
+                        format!("{name} acknowledged at unsupported version {version}").into(),
+                    ));
+                }
+                features.push(if feature_id == FEA_EXT_JSON_SUPPORT {
+                    FeatureAck::JsonSupport(version)
+                } else {
+                    FeatureAck::VectorSupport(version)
+                });
             } else {
                 return Err(Error::Protocol(
                     format!("unsupported FEATUREEXTACK feature: {}", feature_id).into(),
@@ -136,6 +169,53 @@ mod tests {
         match decode(&bytes).await.unwrap_err() {
             Error::Protocol(msg) => {
                 assert!(msg.contains("invalid UTF8_SUPPORT data length"), "{msg}")
+            }
+            other => panic!("expected Error::Protocol, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn json_and_vector_support_acks() {
+        let mut bytes = vec![FEA_EXT_JSON_SUPPORT];
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(1);
+        bytes.push(FEA_EXT_VECTOR_SUPPORT);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(1);
+        bytes.push(FEA_EXT_TERMINATOR);
+
+        let ack = decode(&bytes).await.unwrap();
+        assert!(matches!(
+            ack.features[..],
+            [FeatureAck::JsonSupport(1), FeatureAck::VectorSupport(1)]
+        ));
+    }
+
+    #[tokio::test]
+    async fn json_and_vector_acks_above_the_requested_version_are_rejected() {
+        for (id, version) in [
+            (FEA_EXT_VECTOR_SUPPORT, 2), // float16: not decodable here
+            (FEA_EXT_JSON_SUPPORT, 2),
+            (FEA_EXT_VECTOR_SUPPORT, 0),
+        ] {
+            let mut bytes = vec![id];
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.push(version);
+            match decode(&bytes).await.unwrap_err() {
+                Error::Protocol(msg) => assert!(msg.contains("unsupported version"), "{msg}"),
+                other => panic!("expected Error::Protocol, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_json_support_data_length_is_protocol_error() {
+        let mut bytes = vec![FEA_EXT_JSON_SUPPORT];
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[1, 1]);
+        match decode(&bytes).await.unwrap_err() {
+            Error::Protocol(msg) => {
+                assert!(msg.contains("invalid JSONSUPPORT data length"), "{msg}")
             }
             other => panic!("expected Error::Protocol, got {other:?}"),
         }

@@ -138,6 +138,16 @@ pub(crate) const FEA_EXT_FEDAUTH: u8 = 0x02u8;
 /// UTF8_SUPPORT (MS-TDS 2.2.6.4): one byte of feature data, bit 0 set when
 /// the client handles UTF-8 encoded `char`/`varchar` data.
 pub(crate) const FEA_EXT_UTF8_SUPPORT: u8 = 0x0Au8;
+/// JSONSUPPORT (SQL Server 2025): one byte of feature data, the highest
+/// `json` version the client understands.
+pub(crate) const FEA_EXT_JSON_SUPPORT: u8 = 0x0Du8;
+/// VECTORSUPPORT (SQL Server 2025): one byte of feature data, the highest
+/// `vector` version the client understands.
+pub(crate) const FEA_EXT_VECTOR_SUPPORT: u8 = 0x0Eu8;
+/// The JSONSUPPORT version this client asks for and decodes.
+pub(crate) const JSON_SUPPORT_VERSION: u8 = 0x01;
+/// The VECTORSUPPORT version this client asks for: 1 is `float32` only.
+pub(crate) const VECTOR_SUPPORT_VERSION: u8 = 0x01;
 pub(crate) const FEA_EXT_TERMINATOR: u8 = 0xFFu8;
 pub(crate) const FED_AUTH_LIBRARYSECURITYTOKEN: u8 = 0x01;
 
@@ -193,6 +203,10 @@ pub struct LoginMessage<'a> {
     fed_auth_ext: Option<FedAuthExt<'a>>,
     /// Request the UTF8_SUPPORT feature extension.
     utf8_support: bool,
+    /// Request the JSONSUPPORT feature extension.
+    json_support: bool,
+    /// Request the VECTORSUPPORT feature extension.
+    vector_support: bool,
 }
 
 // Hand-written so the password and AAD token are never printed.
@@ -213,6 +227,8 @@ impl std::fmt::Debug for LoginMessage<'_> {
             .field("db_name", &self.db_name)
             .field("fed_auth_ext", &self.fed_auth_ext)
             .field("utf8_support", &self.utf8_support)
+            .field("json_support", &self.json_support)
+            .field("vector_support", &self.vector_support)
             .finish_non_exhaustive()
     }
 }
@@ -292,9 +308,30 @@ impl<'a> LoginMessage<'a> {
     /// as UTF-8 instead of converting it to `nvarchar`.
     pub(crate) fn utf8_support(&mut self, enabled: bool) {
         self.utf8_support = enabled;
-        if enabled {
+        self.sync_extension_flag();
+    }
+
+    /// Requests the JSONSUPPORT feature extension (SQL Server 2025), so a
+    /// server that acknowledges it sends `json` values as `json` instead of
+    /// converting them to a string type.
+    pub(crate) fn json_support(&mut self, enabled: bool) {
+        self.json_support = enabled;
+        self.sync_extension_flag();
+    }
+
+    /// Requests the VECTORSUPPORT feature extension (SQL Server 2025) at
+    /// version 1, so a server that acknowledges it sends `float32` vectors
+    /// in binary instead of as JSON-array text.
+    pub(crate) fn vector_support(&mut self, enabled: bool) {
+        self.vector_support = enabled;
+        self.sync_extension_flag();
+    }
+
+    /// Keeps fExtension in step with whether a FeatureExt block is written.
+    fn sync_extension_flag(&mut self) {
+        if self.has_feature_ext() {
             self.option_flags_3.insert(OptionFlag3::ExtensionUsed);
-        } else if self.fed_auth_ext.is_none() {
+        } else {
             self.option_flags_3.remove(OptionFlag3::ExtensionUsed);
         }
     }
@@ -316,16 +353,17 @@ impl<'a> LoginMessage<'a> {
 
     /// An upper bound on the encoded length. Every `&str` field encodes as
     /// UTF-16, which never takes more than 2 bytes per UTF-8 byte; the fixed
-    /// part is 94 bytes, and a FeatureExt block adds at most 53 bytes of
+    /// part is 94 bytes, and a FeatureExt block adds at most 65 bytes of
     /// framing (the extension pointer, the FedAuth entry without its token,
-    /// the 6-byte UTF8_SUPPORT entry and the terminator) plus the token. Reserving this up front means the buffer that
+    /// the 6-byte UTF8_SUPPORT, JSONSUPPORT and VECTORSUPPORT entries and the
+    /// terminator) plus the token. Reserving this up front means the buffer that
     /// holds the (obfuscated) password and the AAD token never reallocates,
     /// so no unzeroized copy of a credential is left behind in freed heap.
     /// Same goal as upstream Tiberius 35f2fe6/d290aea, which compute the exact
     /// length instead.
     fn encoded_len_upper_bound(&self) -> crate::Result<usize> {
         const FIXED_PART: usize = 94;
-        const FEATURE_EXT_FRAMING: usize = 64;
+        const FEATURE_EXT_FRAMING: usize = 80;
         let too_large = login_too_large;
 
         let strings = [
@@ -371,7 +409,7 @@ impl<'a> LoginMessage<'a> {
 
     /// Whether LOGIN7 carries a FeatureExt block.
     fn has_feature_ext(&self) -> bool {
-        self.fed_auth_ext.is_some() || self.utf8_support
+        self.fed_auth_ext.is_some() || self.utf8_support || self.json_support || self.vector_support
     }
 
     pub(crate) fn encode_to_vec(self) -> crate::Result<Zeroizing<Vec<u8>>> {
@@ -557,6 +595,18 @@ impl<'a> LoginMessage<'a> {
             cursor.write_u8(FEA_EXT_UTF8_SUPPORT)?;
             cursor.write_u32::<LittleEndian>(1)?;
             cursor.write_u8(1)?;
+        }
+
+        if self.json_support {
+            cursor.write_u8(FEA_EXT_JSON_SUPPORT)?;
+            cursor.write_u32::<LittleEndian>(1)?;
+            cursor.write_u8(JSON_SUPPORT_VERSION)?;
+        }
+
+        if self.vector_support {
+            cursor.write_u8(FEA_EXT_VECTOR_SUPPORT)?;
+            cursor.write_u32::<LittleEndian>(1)?;
+            cursor.write_u8(VECTOR_SUPPORT_VERSION)?;
         }
 
         if has_feature_ext {
@@ -795,6 +845,14 @@ mod tests {
                             nonce,
                         };
                         ret.fed_auth_ext = Some(fed_auth_ext);
+                    } else if fe == FEA_EXT_JSON_SUPPORT {
+                        assert_eq!(cursor.read_u32::<LittleEndian>()?, 1);
+                        assert_eq!(cursor.read_u8()?, JSON_SUPPORT_VERSION);
+                        ret.json_support = true;
+                    } else if fe == FEA_EXT_VECTOR_SUPPORT {
+                        assert_eq!(cursor.read_u32::<LittleEndian>()?, 1);
+                        assert_eq!(cursor.read_u8()?, VECTOR_SUPPORT_VERSION);
+                        ret.vector_support = true;
                     } else if fe == FEA_EXT_UTF8_SUPPORT {
                         assert_eq!(cursor.read_u32::<LittleEndian>()?, 1);
                         assert_eq!(cursor.read_u8()?, 1);
@@ -935,6 +993,80 @@ mod tests {
 
         let decoded = LoginMessage::decode(&mut BytesMut::from(&wire[..])).unwrap();
         assert_eq!(login, decoded);
+    }
+
+    #[test]
+    fn every_feature_with_fed_auth_fits_the_reserved_buffer() {
+        let mut login = LoginMessage::new();
+        login.aad_token("fake-aad-token", true, Some([9u8; 32]));
+        login.utf8_support(true);
+        login.json_support(true);
+        login.vector_support(true);
+        let bound = login.encoded_len_upper_bound().unwrap();
+        let wire = login.clone().encode_to_vec().unwrap();
+        // encode_to_vec checks the buffer never grew; the bound must hold.
+        assert!(bound >= wire.len(), "{bound} < {}", wire.len());
+
+        let block = feature_ext_block(&wire);
+        let tail = &block[block.len() - 19..];
+        assert_eq!(
+            tail,
+            &[
+                FEA_EXT_UTF8_SUPPORT,
+                1,
+                0,
+                0,
+                0,
+                1, //
+                FEA_EXT_JSON_SUPPORT,
+                1,
+                0,
+                0,
+                0,
+                JSON_SUPPORT_VERSION, //
+                FEA_EXT_VECTOR_SUPPORT,
+                1,
+                0,
+                0,
+                0,
+                VECTOR_SUPPORT_VERSION, //
+                FEA_EXT_TERMINATOR,
+            ]
+        );
+
+        let decoded = LoginMessage::decode(&mut BytesMut::from(&wire[..])).unwrap();
+        assert_eq!(login, decoded);
+    }
+
+    #[test]
+    fn json_and_vector_support_alone_write_their_entries() {
+        let mut login = LoginMessage::new();
+        login.json_support(true);
+        login.vector_support(true);
+        let wire = login.clone().encode_to_vec().unwrap();
+        assert_eq!(wire[OPTION_FLAGS_3] & 0x10, 0x10, "fExtension");
+        assert_eq!(
+            feature_ext_block(&wire),
+            &[
+                FEA_EXT_JSON_SUPPORT,
+                1,
+                0,
+                0,
+                0,
+                1, //
+                FEA_EXT_VECTOR_SUPPORT,
+                1,
+                0,
+                0,
+                0,
+                1, //
+                FEA_EXT_TERMINATOR,
+            ]
+        );
+
+        login.json_support(false);
+        login.vector_support(false);
+        assert!(!login.option_flags_3.contains(OptionFlag3::ExtensionUsed));
     }
 
     #[test]

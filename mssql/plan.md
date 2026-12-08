@@ -117,9 +117,11 @@ Group these so users take one migration, not several.
    `Config::lossy_utf16_decoding`, verified live.
 3. [x] **#461, redesigned — `ColumnData::Money` exact variant.** **Done**
    on `release/4.0`, verified live (`tests/money.rs`).
-4. [ ] **#472 — SQL Server 2025 `json` and `vector`.** It needs #475 in
+4. [x] **#472 — SQL Server 2025 `json` and `vector`.** It needs #475 in
    place and a runnable 2025 image (17.0 CU11+). Fix the RCA defects
-   listed in tasks.md.
+   listed in tasks.md. Done: see commit "feat(types): add SQL Server
+   2025 json and vector (upstream #472)". Verified live on SQL Server 2025
+   CU11 (17.0.5065.9).
 
 ## Waiting on a condition (re-check each pass)
 
