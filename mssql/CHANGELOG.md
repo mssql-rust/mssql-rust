@@ -174,6 +174,10 @@ forward.
   flushes after each TLS record, and each flush became its own TDS PRELOGIN
   message, which SQL Server rejects. Each handshake flight is now sent as
   one PRELOGIN packet, whatever the TLS library flushes.
+- The native-tls backend now requires TLS 1.2 or later, and offers TLS 1.3
+  only for `EncryptionLevel::Strict`, as the rustls backend already did
+  (TLS-TRUST-4). Below Strict the handshake is wrapped in TDS packets,
+  which TLS 1.3 breaks.
 - `Query::execute`, `Query::query`, `Client::execute`, `Client::query`,
   and `Client::call_procedure` now reject excess bound parameters locally
   with `Error::Conversion` before sending anything on the wire.

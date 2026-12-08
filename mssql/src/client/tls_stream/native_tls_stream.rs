@@ -46,6 +46,14 @@ pub(crate) async fn create_tls_stream<S: AsyncRead + AsyncWrite + Unpin + Send>(
     // (upstream Tiberius issue #471). async-native-tls converts from it.
     let mut builder = native_tls::TlsConnector::builder();
 
+    // TLS-TRUST-4: TLS 1.2 at least, and only Strict (TDS 8.0) may offer
+    // 1.3. Below Strict the handshake is wrapped in TDS PRELOGIN packets,
+    // which TLS 1.3 breaks.
+    builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
+    if config.encryption != crate::EncryptionLevel::Strict {
+        builder.max_protocol_version(Some(native_tls::Protocol::Tlsv12));
+    }
+
     if config.encryption == crate::EncryptionLevel::Strict {
         // Request the `tds/8.0` ALPN protocol, as the rustls backend does.
         // Ported from upstream Tiberius dd6d913.

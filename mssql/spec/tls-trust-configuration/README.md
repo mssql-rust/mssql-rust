@@ -68,11 +68,11 @@ Known gaps, each tracked as work rather than accepted:
   runs everywhere, macOS included, since the test certificates became
   short-lived. SChannel cannot be pointed at a test system store, so on
   Windows only the rejection tests run.
-- TLS-TRUST-4: the native-tls and vendored-openssl backends set no TLS
-  version cap. TLS 1.3 on the TDS 7.x path is therefore up to the library
-  and server. Capping vendored-openssl at 1.2 did not change the
-  `custom-cert` flake (issues.md). Bringing both backends into line with
-  rustls's explicit cap is still open.
+- TLS-TRUST-4: native-tls conforms since 2026-12-08: it requires TLS 1.2
+  and caps at 1.2 below Strict. vendored-openssl still sets no cap:
+  `opentls` 0.2.1 makes `max_protocol_version` a no-op and doesn't expose
+  ALPN. Capping vendored-openssl at 1.2 did not change the `custom-cert`
+  flake (issues.md). Bringing it into line is still open.
 - TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
   against Azure SQL until `424f2ce` (issues.md #175).
 - TLS-TRUST-5: conforms. `Config::rustls_server_cert_verifier`,
