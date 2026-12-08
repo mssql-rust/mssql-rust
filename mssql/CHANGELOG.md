@@ -29,6 +29,18 @@ forward.
   used) are logged at DEBUG instead of INFO, so applications that open many
   connections no longer get them at their default log level. Skipping
   certificate validation is still a WARN.
+- `ExecuteResult::rows_affected()` now lists only statements for which SQL
+  Server reported a row count. Before, every DONE token added an entry, so
+  `PRINT` (including a `PRINT` inside a trigger), `IF`, a `DECLARE` without
+  an initial value, and statements under `SET NOCOUNT ON` added bogus
+  entries: an insert into a table with a printing trigger returned `[0, 1]`
+  instead of `[1]` (upstream Tiberius issue #160). Code that indexes
+  `rows_affected()` by statement position in a mixed batch should check its
+  assumptions. Two caveats: SQL Server counts a variable assignment as one
+  row, and a trigger that changes rows without `SET NOCOUNT ON` reports its
+  own count. `total()` is unaffected except where a count-less token carried
+  a non-zero value. Ported the DONE_COUNT check from upstream `3e6afc3` /
+  #467.
 
 ### Changed (breaking)
 
@@ -50,7 +62,8 @@ forward.
   `Error::Encoding` instead of U+FFFD. That includes `FOR JSON` and
   `FOR XML` output that SQL Server splits across rows inside a surrogate
   pair, which was corrupted without an error (upstream Tiberius #476).
-  Read that output with `QueryStream::copy_raw_into`. For legacy rows
+  Read that output with `QueryStream::copy_utf8_into` or
+  `copy_raw_into` (see "Added"). For legacy rows
   holding lone surrogates, `Config::lossy_utf16_decoding(true)` (and
   `ConfigBuilder`'s) restores the old replacement, now as an explicit
   choice. From upstream Tiberius #451. Verified live on SQL Server 2022
@@ -69,6 +82,12 @@ forward.
   would have changed `f64` reads for every crate in a build. Verified live
   on SQL Server 2022 at both types' extremes, including NBCROW NULLs and
   `sql_variant`.
+- With the `rustls` feature, `Config` and `ConfigBuilder` are no longer
+  `UnwindSafe` or `RefUnwindSafe`: they can now hold a caller's
+  `ServerCertVerifier` and `ResolvesClientCert` (see "Added"), and those
+  trait objects aren't. Migration: wrap a `Config` that crosses
+  `catch_unwind` in `std::panic::AssertUnwindSafe`. Found with
+  `cargo-semver-checks` against 3.0.0.
 
 ### Added
 
@@ -99,8 +118,6 @@ forward.
   Verified live on SQL Server 2025 CU11 (17.0.5065.9) with every
   combination of the three login features (`tests/json_vector.rs`).
   Each test skips on older servers.
-
-
 - `ProcParam::MAX_PARAMETERS` (`2100`) documents SQL Server's direct
   stored-procedure RPC parameter limit separately from
   `Query::MAX_PARAMETERS` (`2098`).
@@ -113,7 +130,6 @@ forward.
   sent to the connected host. The SPN in use is logged at DEBUG. From
   upstream Tiberius #458; its external-authentication trait is not
   included.
-
 - `Config::rustls_server_cert_verifier`, `Config::rustls_client_cert_resolver`
   and `Config::rustls_crypto_provider` (and `ConfigBuilder`'s) take a
   caller's rustls certificate verifier, client-certificate resolver and
@@ -129,7 +145,6 @@ forward.
   breaks it. rustls backend only. The rustls types are now part of the
   public API, so a rustls major release will need an `mssql` major
   release.
-
 - `QueryStream::copy_raw_into` writes a one-column result's values to an
   `AsyncWrite` as their raw payload bytes: UTF-16LE for `nchar`/`nvarchar`/
   `ntext`, unchanged for `binary`/`varbinary`. SQL Server can split `FOR
@@ -147,7 +162,6 @@ forward.
   `Error::Encoding` even with `Config::lossy_utf16_decoding`. This is
   upstream Tiberius #476's proposal B, which #479 left out. Verified live on
   SQL Server 2022 and 2025 CU11 with #476's reproductions.
-
 - `Client::simple_batch` runs a SQL batch and returns a `BatchStream` of
   everything the server sends back, in order: result sets and rows,
   `PRINT` and other informational messages (`BatchItem::Info`), the end
@@ -157,7 +171,6 @@ forward.
   (`BatchItem::Error`, not an `Err`). A procedure's statements are each
   counted once. `BatchItem` is `#[non_exhaustive]`. `TokenInfo` is now
   public, with getters (upstream Tiberius #468).
-
 - `Config::utf8_support` (and `ConfigBuilder`'s, plus
   `Config::get_utf8_support`) requests the UTF8_SUPPORT feature extension
   at login. With it, a server that supports it (SQL Server 2019 and later)
@@ -167,14 +180,12 @@ forward.
   because it changes the column types existing code sees. FedAuth and
   UTF8_SUPPORT now share one FeatureExt block in LOGIN7 (upstream Tiberius
   #475).
-
 - `Client::is_broken()` returns `true` once the connection is known to be
   unusable: a request cancelled mid-write, or a command timeout or an
   unacknowledged cancel that left the response out of sync. It does no I/O,
   so a connection pool can call it from bb8's `has_broken` or deadpool's
   `recycle` to discard the connection instead of handing it out again
   (upstream Tiberius issue #198).
-
 - `Config::trust_cert_ca_only` now works on the native-tls and
   vendored-openssl backends, not only rustls. It trusts the given CA
   certificate(s) and not the system trust store, so a server certificate
@@ -187,21 +198,6 @@ forward.
 - The `native-tls` feature now also depends on `native-tls` directly. It is
   the same crate and version that `async-native-tls` already pulled in;
   only its builder exposes the setting that drops the system roots.
-
-### Changed
-
-- `ExecuteResult::rows_affected()` now lists only statements for which SQL
-  Server reported a row count. Before, every DONE token added an entry, so
-  `PRINT` (including a `PRINT` inside a trigger), `IF`, a `DECLARE` without
-  an initial value, and statements under `SET NOCOUNT ON` added bogus
-  entries: an insert into a table with a printing trigger returned `[0, 1]`
-  instead of `[1]` (upstream Tiberius issue #160). Code that indexes
-  `rows_affected()` by statement position in a mixed batch should check its
-  assumptions. Two caveats: SQL Server counts a variable assignment as one
-  row, and a trigger that changes rows without `SET NOCOUNT ON` reports its
-  own count. `total()` is unaffected except where a count-less token carried
-  a non-zero value. Ported the DONE_COUNT check from upstream `3e6afc3` /
-  #467.
 
 ### Fixed
 
@@ -249,7 +245,6 @@ forward.
 - Reading `SMALLDATETIME` into `time::PrimitiveDateTime` or
   `jiff::civil::DateTime` now works with `tds73` disabled, matching the
   documented mapping.
-
 - Windows authentication on Windows (`winauth`) uses SSPI's `Negotiate`
   package instead of NTLM, for both `AuthMethod::Integrated` and
   `AuthMethod::windows`: Kerberos when the server's SPN is registered,
@@ -265,20 +260,17 @@ forward.
   `CompleteAuthToken` read a freed buffer, the server's token was cast to
   `*mut`, identity strings had no NUL terminator, an absent domain was a
   dangling pointer, and the exchange had no round cap.
-
 - A `Numeric` parameter with more than 38 digits is now a
   `Error::Conversion` before anything is sent. `Numeric::new_with_scale`
   limits only the scale, so an `i128` value such as `10^38` or `i128::MAX`
   gave 39 digits, which SQL Server rejects with error 8017 ("invalid
   precision or scale"). `BigDecimal` values were already checked.
-
 - On Windows without the `winauth` feature, `IntegratedSecurity=true` (or
   `SSPI`) in a connection string with `integrated-auth-gssapi` or `sspi-rs`
   enabled is now an error. Before, it silently fell back to SQL Server
   authentication, with empty credentials if none were given. Those two
   backends work only on Unix. The same build no longer has 5 `dead_code`
   warnings from SSPI code compiled with no backend to call it.
-
 - Cleaning up after an abandoned query is more robust. This happens on the
   next request, which sends Attention and drains the rest of the old
   response.
@@ -328,7 +320,6 @@ forward.
   fractional-second scale in both the SQL declaration and each row. Widening
   preserves the time exactly. Narrowing drops excess fractional digits, as
   for `DATETIME2(n)`. The date and UTC offset are preserved.
-
 - Decimal parameter precision now counts fractional places without adding a
   digit for the leading zero. SQL Server now accepts `DECIMAL(38,38)` parameters.
 - Reading a SQL decimal into `rust_decimal::Decimal` now removes trailing

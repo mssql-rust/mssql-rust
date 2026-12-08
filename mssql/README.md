@@ -193,7 +193,7 @@ cancelled write or a command timeout has left the connection unusable.
 
 `mssql` can be set to use three different implementations of TLS connection encryption. By default it uses `native-tls`, linking to the TLS library provided by the operating system. This is a good practice and in case of security vulnerabilities, upgrading the system libraries fixes the vulnerability in `mssql` without a recompilation. On Linux we link against OpenSSL, on Windows against schannel and on macOS against Security Framework.
 
-Alternatively one can use the `rustls` feature flag to use the Rust native TLS implementation. This way there are no dynamic dependencies to the system. This might be useful in certain installations, but requires a rebuild to update to a new TLS version. For some reasons the Security Framework on macOS does not work with SQL Server TLS settings, and on Apple platforms if needing TLS it is recommended to use `rustls` instead of `native-tls`. The other option is to use the `vendored-openssl` feature flag, that statically links against the latest OpenSSL implementation.
+Alternatively one can use the `rustls` feature flag to use the Rust native TLS implementation. This way there are no dynamic dependencies to the system. This might be useful in certain installations, but requires a rebuild to update to a new TLS version. On macOS, `native-tls` uses Secure Transport, which supports at most TLS 1.2, so `EncryptionLevel::Strict` (TDS 8.0) negotiates TLS 1.2 there; use `rustls` or `vendored-openssl` for TLS 1.3. The other option is to use the `vendored-openssl` feature flag, that statically links against the latest OpenSSL implementation.
 
 The crate can also be compiled without TLS support.
 
