@@ -122,8 +122,13 @@ Requirements are cited by ID (for example `SS25-2`).
   That is the Windows build of the same CU, not the image SS25-1 names,
   so CI's Linux image remains the check of record.
 - #472 landed: the full live suite passed against that VM (959 passed;
-  the 4 `custom-cert` failures need the repo CA's server certificate,
-  which the VM doesn't have).
+  the 4 `custom-cert` failures needed the repo CA's server certificate).
+- Since then the provisioning script gives the VM a 397-day certificate
+  from the repo's test CA (`docker/certs`) and writes
+  `MSSQL_TEST_STRICT_CONNECTION_STRING` to `test.env`. The full live suite
+  now passes on every TLS backend with no failures (native-tls 973,
+  rustls 993, vendored-openssl 973), including `custom-cert` and the
+  TDS 8.0 Strict login (`tests/strict.rs`).
 - Found while doing it, and recorded in the CHANGELOG:
   - The server sends `json` as UTF-8 when UTF8_SUPPORT was negotiated
     and as UTF-16 otherwise.

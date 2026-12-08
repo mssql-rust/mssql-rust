@@ -20,6 +20,8 @@ Mac prerequisites:
 Defaults: Windows Server 2025 Standard Evaluation x64 (Desktop Experience),
 4 vCPUs, 8 GiB RAM, 80 GiB growing disk, SQL Server 2025 Enterprise Developer
 CU11, TCP 127.0.0.1:11433. Allow several hours for an initial emulated install.
+SQL Server gets a 397-day TLS certificate from the repository's test CA
+(mssql/docker/certs), renewed on a rerun when under 30 days remain.
 The VM and private credentials live in ~/.mssql-rust-qemu. After setup:
   . ~/.mssql-rust-qemu/test.env
   WINSERVER_HOME=~/.mssql-rust-qemu/windows winserver stop mssql2025
@@ -253,6 +255,77 @@ while :; do
     [ "$attempts" -lt 120 ] || die "Timed out waiting for Windows to restart."
 done
 
+# TLS: SQL Server's own self-signed certificate is valid for longer than
+# macOS accepts, and nothing trusts it. Issue a 397-day server certificate
+# from the repository's test CA (mssql/docker/certs, test-only) and install
+# it, so the custom-cert, Strict (TDS 8.0) and TLS 1.3 tests run here too.
+# Renewed when it has under 30 days left.
+certs=$(cd "$(dirname "$0")/../mssql/docker/certs" && pwd) ||
+    die "Cannot find mssql/docker/certs next to this script."
+tls=$state/tls
+mkdir -p "$tls"
+if [ ! -s "$tls/server.pfx" ] || ! openssl x509 -in "$tls/server.crt" -noout -checkend 2592000 >/dev/null 2>&1; then
+    guest_name=$(guest_ssh "$remote" hostname | tr -d '\r')
+    case $guest_name in ''|*[!A-Za-z0-9-]*) die "Unexpected Windows computer name: $guest_name" ;; esac
+    cat >"$tls/request.cnf" <<EOF
+[req]
+prompt = no
+distinguished_name = dn
+[dn]
+O = Acme
+OU = mssql
+CN = $guest_name
+[server]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost, IP:127.0.0.1, DNS:$guest_name
+EOF
+    openssl req -new -newkey rsa:2048 -nodes -keyout "$tls/server.key" \
+        -config "$tls/request.cnf" -out "$tls/server.csr" 2>/dev/null
+    openssl x509 -req -in "$tls/server.csr" -sha256 -days 397 \
+        -CA "$certs/customCA.crt" -CAkey "$certs/customCA.key" \
+        -passin "file:$certs/passphrase.txt" -CAserial "$tls/ca.srl" -CAcreateserial \
+        -extfile "$tls/request.cnf" -extensions server -out "$tls/server.crt" 2>/dev/null
+    openssl pkcs12 -export -inkey "$tls/server.key" -in "$tls/server.crt" \
+        -passout pass:mssql-test -out "$tls/server.pfx.new"
+    mv "$tls/server.pfx.new" "$tls/server.pfx"
+fi
+cat >"$state/tls.ps1" <<'POWERSHELL'
+$ErrorActionPreference = 'Stop'
+try {
+    Set-Location $PSScriptRoot
+    $password = ConvertTo-SecureString -String 'mssql-test' -Force -AsPlainText
+    $cert = Import-PfxCertificate -FilePath .\server.pfx -CertStoreLocation Cert:\LocalMachine\My -Password $password
+    # SQL Server runs as NT Service\MSSQLSERVER, which must read the key.
+    $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    if ($key -is [Security.Cryptography.RSACng]) {
+        $file = "$env:ProgramData\Microsoft\Crypto\Keys\$($key.Key.UniqueName)"
+    } else {
+        $file = "$env:ProgramData\Microsoft\Crypto\RSA\MachineKeys\$($key.CspKeyContainerInfo.UniqueKeyContainerName)"
+    }
+    & icacls.exe $file /grant 'NT Service\MSSQLSERVER:R' | Out-Null
+    if ($LASTEXITCODE) { throw "icacls failed on $file" }
+    $instance = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL').MSSQLSERVER
+    $net = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instance\MSSQLServer\SuperSocketNetLib"
+    $thumbprint = $cert.Thumbprint.ToLowerInvariant()
+    if ((Get-ItemProperty $net).Certificate -ne $thumbprint) {
+        Set-ItemProperty $net -Name Certificate -Value $thumbprint
+        Restart-Service MSSQLSERVER -Force
+    }
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+} finally {
+    Remove-Item "$PSScriptRoot\server.pfx" -Force -ErrorAction SilentlyContinue
+}
+exit 0
+POWERSHELL
+upload "$state/tls.ps1" tls.ps1
+upload "$tls/server.pfx" server.pfx
+guest_ssh "$remote" 'powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File mssql-test/tls.ps1' ||
+    die "Installing the SQL Server TLS certificate failed."
+
 # The forwarded connection terminates on guest loopback. No Windows firewall
 # change is necessary. Key the master socket by port to allow a port override.
 control=$state/tunnel-$port
@@ -278,7 +351,12 @@ until sqlcmd -S "tcp:127.0.0.1,$port" -U sa -C -b -l 5 -t 15 -Q "$query" >"$stat
     sleep 5
 done
 cat "$state/sql-check.log"
-printf "export MSSQL_TEST_CONNECTION_STRING='server=tcp:127.0.0.1,%s;user=sa;password=%s;TrustServerCertificate=true'\n" \
-    "$port" "$SQLCMDPASSWORD" >"$state/test.env.new"
+{
+    printf "export MSSQL_TEST_CONNECTION_STRING='server=tcp:127.0.0.1,%s;user=sa;password=%s;TrustServerCertificate=true'\n" \
+        "$port" "$SQLCMDPASSWORD"
+    # TDS 8.0 Strict, verifying the certificate installed above.
+    printf "export MSSQL_TEST_STRICT_CONNECTION_STRING='server=tcp:localhost,%s;user=sa;password=%s;encrypt=strict;TrustServerCertificateCA=%s'\n" \
+        "$port" "$SQLCMDPASSWORD" "$certs/customCA.crt"
+} >"$state/test.env.new"
 mv "$state/test.env.new" "$state/test.env"
 printf 'SQL Server is ready on 127.0.0.1:%s. Source the private environment file: %s/test.env\n' "$port" "$state"

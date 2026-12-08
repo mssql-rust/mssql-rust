@@ -18,6 +18,28 @@ static LOGGER_SETUP: Once = Once::new();
 /// live suites, so these can run against a server on another port. The host
 /// stays `localhost`: the test certificate is issued for that name, and CI
 /// sometimes writes the address as `127.0.0.1`.
+/// The SQL login from `MSSQL_TEST_CONNECTION_STRING` (`user`/`uid` and
+/// `password`/`pwd`), so these run against a server with its own
+/// credentials, such as the SQL Server 2025 VM; otherwise the fixed test
+/// login.
+fn sql_login() -> AuthMethod {
+    let mut user = "sa".to_owned();
+    let mut password = "<YourStrong@Passw0rd>".to_owned();
+    if let Ok(s) = std::env::var("MSSQL_TEST_CONNECTION_STRING") {
+        for part in s.split(';') {
+            let Some((key, value)) = part.split_once('=') else {
+                continue;
+            };
+            match key.trim().to_ascii_lowercase().as_str() {
+                "user" | "user id" | "uid" => user = value.trim().to_owned(),
+                "password" | "pwd" => password = value.to_owned(),
+                _ => {}
+            }
+        }
+    }
+    AuthMethod::sql_server(user, password)
+}
+
 fn server() -> (&'static str, u16) {
     let port = std::env::var("MSSQL_TEST_CONNECTION_STRING")
         .ok()
@@ -45,10 +67,7 @@ fn connect_to_custom_cert_instance_ado() -> Result<()> {
             let (host, port) = server();
             Config::from_ado_string(&format!("server=tcp:{host},{port};IntegratedSecurity=true;TrustServerCertificateCA=docker/certs/customCA.crt"))?
         };
-        config.authentication(AuthMethod::sql_server(
-            "sa",
-            "<YourStrong@Passw0rd>",
-        ));
+        config.authentication(sql_login());
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
 
@@ -85,7 +104,7 @@ fn connect_to_custom_cert_instance_jdbc() -> Result<()> {
         let mut config = Config::from_jdbc_string(&format!(
             "jdbc:sqlserver://{host}:{port};TrustServerCertificateCA=docker{{/}}certs{{/}}customCA.crt"
         ))?;
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
+        config.authentication(sql_login());
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
 
@@ -129,7 +148,7 @@ fn connect_to_custom_cert_instance_via_bundle_bytes() -> Result<()> {
         config.host(host);
         config.port(port);
         config.trust_cert_ca_bundle(ca_bytes);
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
+        config.authentication(sql_login());
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
 
@@ -187,7 +206,7 @@ fn connect_to_custom_cert_instance_via_multi_cert_bundle() -> Result<()> {
         config.host(host);
         config.port(port);
         config.trust_cert_ca_bundle(bundle);
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
+        config.authentication(sql_login());
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
 
@@ -235,7 +254,7 @@ fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -
         config.host(host);
         config.port(port);
         config.trust_webpki_roots();
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
+        config.authentication(sql_login());
 
         let tcp = TcpStream::connect(config.get_addr()).await?;
 
@@ -286,7 +305,7 @@ fn connect_with_strict_encryption_fails_cleanly_against_a_non_tds80_server() -> 
         config.port(port);
         config.encryption(EncryptionLevel::Strict);
         config.trust_cert();
-        config.authentication(AuthMethod::sql_server("sa", "<YourStrong@Passw0rd>"));
+        config.authentication(sql_login());
         // A pre-TDS-8.0 server waits for a PRELOGIN that a raw-TLS Strict
         // client never sends, so this fails by handshake timeout. Keep it short.
         config.handshake_timeout(Some(std::time::Duration::from_secs(3)));

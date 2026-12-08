@@ -143,9 +143,11 @@ Group these so users take one migration, not several.
 These block live verification, not the code. An item may land with
 inspection-only verification **only** if the entry says so explicitly.
 
-- **SQL Server 2025 on this arm64 host.** It crashed under QEMU before
-  (tasks.md #413). Needed for #472, and for positive Strict + TLS 1.3 tests.
-  How to run it (image, tag, Rosetta, CI) is in
+- ~~**SQL Server 2025 on this arm64 host.**~~ Resolved 2026-12-08: the
+  Linux image still won't run here, but SQL Server 2025 CU11 for Windows
+  runs in a QEMU VM (`bin/install-windows-server-2025-…-qemu.sh`), with a
+  certificate from the repo's test CA. #472 and live Strict + TLS 1.3
+  were verified against it; see
   [`spec/sql-server-2025-testing`](spec/sql-server-2025-testing/index.md).
 - **Windows target / Windows host.** Needed for #465. CI's Windows lane
   covers NTLM-in-SPNEGO only.
