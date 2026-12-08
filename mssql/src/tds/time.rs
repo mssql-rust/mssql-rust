@@ -349,8 +349,8 @@ pub(crate) fn try_legacy_datetime(
             .ok_or_else(|| crate::num::overflow("datetime_days"))?;
         (next_day, 0u32)
     } else {
-        let fragments = u32::try_from(rounded_ticks)
-            .map_err(|_| crate::num::overflow("datetime_fragments"))?;
+        let fragments =
+            u32::try_from(rounded_ticks).map_err(|_| crate::num::overflow("datetime_fragments"))?;
         (days_since_1900, fragments)
     };
 

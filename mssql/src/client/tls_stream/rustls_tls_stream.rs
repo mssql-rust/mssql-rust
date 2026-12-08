@@ -829,9 +829,10 @@ mod component_tests {
 
     impl CountingVerifier {
         fn new(reject: bool) -> Arc<Self> {
-            let inner = WebPkiServerVerifier::builder_with_provider(test_roots(), default_provider())
-                .build()
-                .unwrap();
+            let inner =
+                WebPkiServerVerifier::builder_with_provider(test_roots(), default_provider())
+                    .build()
+                    .unwrap();
             Arc::new(Self {
                 inner,
                 calls: AtomicUsize::new(0),

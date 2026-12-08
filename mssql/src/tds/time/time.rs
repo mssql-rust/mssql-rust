@@ -480,10 +480,8 @@ mod legacy_tests {
     fn legacy_datetime_carries_at_midnight_and_rejects_past_max_date() {
         let day_dec7 = Date::from_calendar_date(2026, Month::December, 7).unwrap();
         let day_dec8 = Date::from_calendar_date(2026, Month::December, 8).unwrap();
-        let near_midnight = PrimitiveDateTime::new(
-            day_dec7,
-            Time::from_hms_milli(23, 59, 59, 999).unwrap(),
-        );
+        let near_midnight =
+            PrimitiveDateTime::new(day_dec7, Time::from_hms_milli(23, 59, 59, 999).unwrap());
         let ColumnData::DateTime(Some(wire)) = near_midnight.to_sql() else {
             panic!("expected DateTime");
         };
@@ -491,16 +489,12 @@ mod legacy_tests {
         assert_eq!(wire.seconds_fragments(), 0);
 
         let max_day = Date::from_calendar_date(9999, Month::December, 31).unwrap();
-        let max_tick = PrimitiveDateTime::new(
-            max_day,
-            Time::from_hms_milli(23, 59, 59, 997).unwrap(),
-        );
+        let max_tick =
+            PrimitiveDateTime::new(max_day, Time::from_hms_milli(23, 59, 59, 997).unwrap());
         assert!(matches!(max_tick.to_sql(), ColumnData::DateTime(Some(_))));
 
-        let overflow = PrimitiveDateTime::new(
-            max_day,
-            Time::from_hms_milli(23, 59, 59, 999).unwrap(),
-        );
+        let overflow =
+            PrimitiveDateTime::new(max_day, Time::from_hms_milli(23, 59, 59, 999).unwrap());
         assert!(matches!(overflow.to_sql(), ColumnData::Invalid(_)));
     }
 
