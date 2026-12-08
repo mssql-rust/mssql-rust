@@ -200,6 +200,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncRead for TlsPreloginWrapper<
 
         let inner = self.get_mut();
 
+        // The TLS library wants the server's answer, so its flight is
+        // complete: send it as one packet.
+        ready!(inner.poll_send_handshake(cx))?;
+
         // Read the headers separately and do not send them to the Tls
         // connection handling.
         if !inner.header_buf[inner.header_pos..].is_empty() {
@@ -277,6 +281,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWrite for TlsPreloginWrapper
         // Normal operation does not need any extra treatment, we handle
         // packets in the codec.
         if !self.pending_handshake {
+            ready!(self.as_mut().get_mut().poll_send_handshake(cx))?;
             return Pin::new(&mut self.stream.as_mut().unwrap()).poll_write(cx, buf);
         }
 
@@ -288,53 +293,82 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWrite for TlsPreloginWrapper
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
         let inner = self.get_mut();
-
-        // If on handshake mode, wraps the data to a TDS packet before sending.
-        if inner.pending_handshake && inner.wr_buf.len() > HEADER_BYTES {
-            if !inner.header_written {
-                let length = u16::try_from(inner.wr_buf.len()).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "TLS handshake record does not fit one TDS packet",
-                    )
-                })?;
-                let mut header = PacketHeader::new(length, 0);
-
-                header.set_type(PacketType::PreLogin);
-                header.set_status(PacketStatus::EndOfMessage);
-
-                header
-                    .encode(&mut &mut inner.wr_buf[0..HEADER_BYTES])
-                    .map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "Could not encode header.")
-                    })?;
-
-                inner.header_written = true;
-            }
-
-            while !inner.wr_buf.is_empty() {
-                event!(
-                    Level::TRACE,
-                    "Writing a packet of {} bytes",
-                    inner.wr_buf.len(),
-                );
-
-                let written = ready!(
-                    Pin::new(&mut inner.stream.as_mut().unwrap()).poll_write(cx, &inner.wr_buf)
-                )?;
-
-                inner.wr_buf.drain(..written);
-            }
-
-            inner.wr_buf.resize(HEADER_BYTES, 0);
-            inner.header_written = false;
+        // During the handshake the buffered bytes stay buffered: they leave
+        // as one PRELOGIN packet when the TLS library next reads (see
+        // poll_send_handshake). Afterwards, send anything left over first.
+        if !inner.pending_handshake {
+            ready!(inner.poll_send_handshake(cx))?;
         }
-
         Pin::new(&mut inner.stream.as_mut().unwrap()).poll_flush(cx)
     }
 
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream.as_mut().unwrap()).poll_close(cx)
+    fn poll_close(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        let inner = self.get_mut();
+        ready!(inner.poll_send_handshake(cx))?;
+        Pin::new(&mut inner.stream.as_mut().unwrap()).poll_close(cx)
+    }
+}
+
+#[cfg(any(
+    feature = "rustls",
+    feature = "native-tls",
+    feature = "vendored-openssl"
+))]
+impl<S: AsyncWrite + Unpin> TlsPreloginWrapper<S> {
+    /// Sends the buffered handshake bytes, if any, as one PRELOGIN packet.
+    ///
+    /// A TLS library may flush after every record. On macOS, native-tls
+    /// (Security.framework) does: it sent the ClientKeyExchange,
+    /// ChangeCipherSpec and Finished records as three TDS messages, and SQL
+    /// Server (on Linux and on Windows) closed the connection. So a flight
+    /// is sent only when the library goes on to read the server's answer,
+    /// or, for a flight that ends the handshake, before the first write
+    /// after it.
+    fn poll_send_handshake(&mut self, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        if self.wr_buf.len() <= HEADER_BYTES {
+            return Poll::Ready(Ok(()));
+        }
+
+        if !self.header_written {
+            let length = u16::try_from(self.wr_buf.len()).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "TLS handshake flight does not fit one TDS packet",
+                )
+            })?;
+            let mut header = PacketHeader::new(length, 0);
+
+            header.set_type(PacketType::PreLogin);
+            header.set_status(PacketStatus::EndOfMessage);
+
+            header
+                .encode(&mut &mut self.wr_buf[0..HEADER_BYTES])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Could not encode header."))?;
+
+            self.header_written = true;
+        }
+
+        while !self.wr_buf.is_empty() {
+            event!(
+                Level::TRACE,
+                "Writing a packet of {} bytes",
+                self.wr_buf.len(),
+            );
+
+            let written =
+                ready!(Pin::new(self.stream.as_mut().unwrap()).poll_write(cx, &self.wr_buf))?;
+            if written == 0 {
+                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+            }
+
+            self.wr_buf.drain(..written);
+        }
+
+        self.wr_buf.resize(HEADER_BYTES, 0);
+        self.header_written = false;
+        Poll::Ready(ready!(
+            Pin::new(self.stream.as_mut().unwrap()).poll_flush(cx)
+        ))
     }
 }
 
@@ -455,8 +489,47 @@ mod tests {
         assert_eq!(0, wrapper.read(&mut payload).await.unwrap());
     }
 
+    /// The server's answer to a client flight: one PRELOGIN packet.
+    fn server_packet(payload: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(HEADER_BYTES + payload.len()).unwrap();
+        let mut wire = vec![PacketType::PreLogin as u8, 1];
+        wire.extend_from_slice(&length.to_be_bytes());
+        wire.extend_from_slice(&[0, 0, 0, 0]);
+        wire.extend_from_slice(payload);
+        wire
+    }
+
     #[tokio::test]
-    async fn handshake_writes_one_prelogin_packet_then_passes_through() {
+    async fn a_flight_flushed_record_by_record_is_one_prelogin_packet() {
+        // Security.framework flushes after each record; SQL Server closes
+        // the connection if a flight arrives as several TDS messages.
+        let stream = MockStream {
+            data: std::io::Cursor::new(server_packet(&[9])),
+            written: Vec::new(),
+        };
+        let mut wrapper = TlsPreloginWrapper::new(stream);
+        for record in [&[1u8, 1][..], &[2], &[3, 3, 3]] {
+            wrapper.write_all(record).await.unwrap();
+            wrapper.flush().await.unwrap();
+        }
+        assert!(wrapper.stream.as_ref().unwrap().written.is_empty());
+
+        let mut answer = [0u8; 1];
+        wrapper.read_exact(&mut answer).await.unwrap();
+        assert_eq!([9], answer);
+
+        let written = &wrapper.stream.as_ref().unwrap().written;
+        assert_eq!(
+            &[PacketType::PreLogin as u8, PacketStatus::EndOfMessage as u8, 0, 14][..],
+            &written[..4]
+        );
+        assert_eq!(&[1, 1, 2, 3, 3, 3][..], &written[HEADER_BYTES..]);
+    }
+
+    #[tokio::test]
+    async fn a_flight_that_ends_the_handshake_is_sent_before_the_next_write() {
+        // An abbreviated TLS 1.2 handshake ends with the client's flight,
+        // with no read after it.
         let stream = MockStream {
             data: std::io::Cursor::new(Vec::new()),
             written: Vec::new(),
@@ -464,16 +537,15 @@ mod tests {
         let mut wrapper = TlsPreloginWrapper::new(stream);
         wrapper.write_all(&[1, 2, 3]).await.unwrap();
         wrapper.flush().await.unwrap();
-        assert_eq!(11, wrapper.stream.as_ref().unwrap().written.len());
-        assert_eq!(
-            PacketType::PreLogin as u8,
-            wrapper.stream.as_ref().unwrap().written[0]
-        );
-
         wrapper.handshake_complete();
+
         wrapper.write_all(&[4, 5]).await.unwrap();
         wrapper.flush().await.unwrap();
         wrapper.close().await.unwrap();
-        assert!(wrapper.stream.as_ref().unwrap().written.ends_with(&[4, 5]));
+        let written = &wrapper.stream.as_ref().unwrap().written;
+        assert_eq!(13, written.len());
+        assert_eq!(PacketType::PreLogin as u8, written[0]);
+        assert_eq!(&[1, 2, 3][..], &written[HEADER_BYTES..11]);
+        assert_eq!(&[4, 5][..], &written[11..]);
     }
 }

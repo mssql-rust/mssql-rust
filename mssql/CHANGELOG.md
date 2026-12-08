@@ -168,6 +168,12 @@ forward.
 
 ### Fixed
 
+- On macOS, the native-tls backend (the default) couldn't complete the TLS
+  handshake with SQL Server below `EncryptionLevel::Strict`: every
+  connection failed with `connection closed via error`. Security.framework
+  flushes after each TLS record, and each flush became its own TDS PRELOGIN
+  message, which SQL Server rejects. Each handshake flight is now sent as
+  one PRELOGIN packet, whatever the TLS library flushes.
 - `Query::execute`, `Query::query`, `Client::execute`, `Client::query`,
   and `Client::call_procedure` now reject excess bound parameters locally
   with `Error::Conversion` before sending anything on the wire.
