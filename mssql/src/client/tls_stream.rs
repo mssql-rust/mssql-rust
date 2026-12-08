@@ -22,7 +22,13 @@ pub(crate) const TDS_ALPN_PROTOCOL_NAME: &str = "tds/8.0";
 
 /// Reads the first ClientHello a TLS backend writes, for tests that check
 /// what each encryption level offers (TLS-TRUST-4).
-#[cfg(all(test, any(feature = "native-tls", feature = "vendored-openssl")))]
+/// Compiled only with the backends whose tests use it: `cfg_if!` below picks
+/// rustls first, so with every feature on neither of them is built.
+#[cfg(all(
+    test,
+    not(feature = "rustls"),
+    any(feature = "native-tls", feature = "vendored-openssl")
+))]
 pub(crate) mod client_hello {
     use futures_util::io::{AsyncRead, AsyncWrite};
     use std::{
