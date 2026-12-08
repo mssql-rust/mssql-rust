@@ -59,7 +59,7 @@ Negotiate), `integrated-auth-gssapi` (Unix Kerberos), `sspi-rs` (pure-Rust NTLM 
 Also `serde` (Serialize/Deserialize for rows and column data) and `all`.
 Disable `tds73` only for SQL Server 2005 / TDS 7.2.
 ```toml
-mssql = { version = "3", default-features = false, features = ["rustls", "tds73", "time"] }
+mssql = { version = "4", default-features = false, features = ["rustls", "tds73", "time"] }
 ```
 
 ## Examples (in `mssql/examples/`)

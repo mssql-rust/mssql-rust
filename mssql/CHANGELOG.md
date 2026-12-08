@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.0.0
+
+Released 2026-12-08.
+
 ### Changed
 
 - The rustls TLS backend now uses the `aws-lc-rs` provider instead of `ring`.
