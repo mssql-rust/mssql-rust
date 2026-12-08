@@ -816,6 +816,18 @@ mod tests {
 
     // Hardening tests ported/adapted from upstream Tiberius (7906d55,
     // 7d13e22, 3e6afc3).
+    /// The cases upstream issue #477 proposed: no phantom integer digit
+    /// when the integer part is zero, but precision 1 for an unscaled zero.
+    #[test]
+    fn precision_counts_no_phantom_integer_digit() {
+        assert_eq!(Numeric::new_with_scale(1, 38).precision(), 38);
+        assert_eq!(Numeric::new_with_scale(0, 38).precision(), 38);
+        assert_eq!(Numeric::new_with_scale(1, 37).precision(), 37);
+        assert_eq!(Numeric::new_with_scale(0, 0).precision(), 1);
+        assert_eq!(Numeric::new_with_scale(-1, 38).precision(), 38);
+        assert_eq!(Numeric::new_with_scale(15, 1).precision(), 2);
+    }
+
     #[test]
     fn scale_38_is_accepted() {
         let n = Numeric::new_with_scale(1, 38);

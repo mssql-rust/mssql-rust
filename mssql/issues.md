@@ -464,10 +464,12 @@ build order is in [`plan.md`](plan.md).
     fail with `Error::Encoding` by default, contain U+FFFD with
     `Config::lossy_utf16_decoding`, and copy raw byte-exact either way.
 
-  Interim: document the workaround `SELECT (SELECT … FOR JSON PATH) AS j`,
-  which returns a single `nvarchar(max)` cell. It is not verified live. The
-  issue's reproduction runs on any SQL Server version. Live-verify before
-  claiming either fix.
+  - **(c)** the issue's proposal B, UTF-8 output with the surrogate
+    halves joined across rows. **Done** on `release/4.0` as
+    `QueryStream::copy_utf8_into`: see the review of 2026-12-08 below.
+
+  The interim workaround `SELECT (SELECT … FOR JSON PATH) AS j` (one
+  `nvarchar(max)` cell) is no longer needed and was never verified live.
 - [x] **Server error text logged at ERROR** (found during this pass; no
   upstream issue). Done: see commit "Keep server message text out of ERROR
   logs". Unit test only: it changes logging, not wire bytes. `token.rs:150` logs every server ERROR message at
@@ -631,8 +633,10 @@ build order is in [`plan.md`](plan.md).
 
 ## Defer
 
-- [ ] **#478** — raw query-result streaming. Tracked as PR #479 in
-  `tasks.md`.
+- [x] **#478** — raw query-result streaming. Done with PR #479 as
+  `QueryStream::copy_raw_into` (see `tasks.md`), and the UTF-8 variant
+  #476 proposed as `QueryStream::copy_utf8_into` (review of 2026-12-08
+  below).
 - [ ] **#30** — prepared statements (`sp_prepare`/`sp_execute`). No
   scaffolding exists. Rust has no async `Drop`, so `sp_unprepare` can't run
   on drop in a runtime-independent crate. The server's plan cache already
@@ -684,3 +688,35 @@ action here.
 #354, #343, #336, #322, #317, #299, #294, #289, #283, #279, #278, #257,
 #244, #236, #224, #221, #219, #79 — all were resolved or rejected above.
 They are still open upstream only because upstream hasn't closed them.
+
+## Review of one reporter's items, 2026-12-08
+
+Every pull request and issue jovanpop-msft opened upstream, re-read on
+2026-12-08 against `release/4.0`: issues #476, #477 and #478 and PR #479,
+all opened 2026-11-27 to 11-29 and all still open upstream with no
+comments. They report one real workload (an OData service streaming
+`FOR JSON` from SQL Server 2022), each with a reproduction and a proposed
+fix. Each was already triaged here on 2026-11-29. Status:
+
+- [x] **#476** — fixed by (a) `copy_raw_into` and (b) strict UTF-16 by
+  default. **Gap found:** the issue's proposal B, UTF-8 output with the
+  surrogate carry inside the driver, wasn't covered. Callers had to
+  collect the whole UTF-16 document before they could decode it, which is
+  what our own `copy_raw_into` doc example did; that defeats the streaming
+  the reporter wanted. **Done**: `QueryStream::copy_utf8_into`, which holds
+  at most one high surrogate between rows. Strict: an unpaired surrogate is
+  an error whatever `lossy_utf16_decoding` says, because the API exists to
+  be lossless. Verified live on SQL Server 2022 and 2025 CU11: both
+  reproductions arrive as exact UTF-8, one write per row; disabling the
+  carry fails the test.
+- [x] **#477** — fixed by `1d941cf`. **Gap found:** two of the issue's four
+  suggested regressions, (1,37)→37 and (0,0)→1, weren't unit tests. Added
+  in `numeric.rs` (`precision_counts_no_phantom_integer_digit`).
+- [x] **#478 / PR #479** — done as `copy_raw_into`. The checkbox above was
+  stale and is now ticked.
+- [ ] Still deferred, unchanged:
+  - copying `char`/`varchar` (it needs the collation reported);
+  - streaming one huge `MAX` value in chunks instead of reading it whole.
+    A `FOR JSON` row is about 2 KB, so that doesn't affect this workload.
+  - `row.try_get::<Vec<u8>, _>` not compiling, which #476 mentions, is
+    #169, deferred above.

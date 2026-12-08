@@ -616,6 +616,16 @@ findings are in [`issues.md`](issues.md)'s matching section.
   **Verify live:** the #476 JSON/XML reproductions, byte-exact; NULL and
   second-result-set rejection, then connection reuse; command timeout with a
   slow writer. Semver: additive, so minor.
+- [x] **#479 follow-up (#476 proposal B) — `QueryStream::copy_utf8_into`.**
+  Found in the 2026-12-08 review of jovanpop-msft's reports (issues.md).
+  It writes `nchar`/`nvarchar`/`ntext` values as UTF-8 and holds a
+  trailing high surrogate until the next row, so a split pair is joined
+  without buffering the document. It shares `copy_raw_into`'s loop and
+  checks. Strict even under `lossy_utf16_decoding`; an odd byte count is
+  a protocol error. Unit tests split the text at every pair of positions;
+  live tests on SQL Server 2022 and 2025 CU11 cover both #476
+  reproductions, a 2000-row document compared with the raw copy, and the
+  rejections. Semver: additive.
 - [x] **#463 — caller-supplied rustls `ClientConfig`.** Done: see commit
   "Add caller-supplied rustls verifier, resolver and provider". The live
   run is on SQL Server 2022 (Required, TDS 7.x); Strict is verified against

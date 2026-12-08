@@ -19,6 +19,7 @@ pub(crate) use money::{scaled_to_f64, scaled_to_numeric};
 mod plp;
 mod sql_variant;
 mod string;
+pub(crate) use string::Utf16ToUtf8;
 mod text;
 #[cfg(feature = "tds73")]
 mod time;

@@ -1,4 +1,4 @@
-use crate::tds::codec::{TokenColMetaData, TokenReturnValue, TokenRow};
+use crate::tds::codec::{TokenColMetaData, TokenReturnValue, TokenRow, Utf16ToUtf8, VarLenType};
 use crate::tds::stream::{ReceivedToken, TokenStream};
 use crate::{row::ColumnType, Client, Column, Error, FromSql, Row, ToSql};
 use futures_util::{
@@ -338,7 +338,8 @@ impl<'a> QueryStream<'a> {
     ///
     /// Anything else is an error, as is a server error. Text is written as
     /// UTF-16LE, binary unchanged, with nothing added between values. The
-    /// writer is not flushed or closed.
+    /// writer is not flushed or closed. To get the text as UTF-8 instead,
+    /// use [`copy_utf8_into`](Self::copy_utf8_into).
     ///
     /// One value is held in memory at a time, so a single large `MAX` value
     /// is still read whole. Each write is awaited before the next row is
@@ -364,18 +365,75 @@ impl<'a> QueryStream<'a> {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn copy_raw_into<W>(mut self, output: &mut W) -> crate::Result<u64>
+    pub async fn copy_raw_into<W>(self, output: &mut W) -> crate::Result<u64>
     where
         W: AsyncWrite + Unpin + ?Sized,
     {
+        self.copy_values(output, None).await
+    }
+
+    /// Writes the result's text to `output` as UTF-8, and returns how many
+    /// bytes it wrote.
+    ///
+    /// Like [`copy_raw_into`](Self::copy_raw_into), for `FOR JSON` and
+    /// `FOR XML` output that SQL Server splits across rows, sometimes between
+    /// the two halves of a surrogate pair. This joins the halves: a high
+    /// surrogate that ends one value is held until the next value starts, so
+    /// the UTF-8 written is exactly the document's, and each value is written
+    /// before the next row is read. Nothing else is held back. Use it to send
+    /// a document on as it arrives, to a file or an HTTP response, without
+    /// buffering all of it (upstream Tiberius #476's proposal B).
+    ///
+    /// The requirements are those of `copy_raw_into`, except that the column
+    /// must be `nchar`, `nvarchar` or `ntext`. A surrogate with no partner,
+    /// in a value or at the end, is `Error::Encoding`, whatever
+    /// [`Config::lossy_utf16_decoding`](crate::Config::lossy_utf16_decoding)
+    /// says; the text written before it stays written.
+    ///
+    /// ```no_run
+    /// # #[allow(dead_code)]
+    /// # async fn example<S>(client: &mut mssql::Client<S>) -> mssql::Result<()>
+    /// # where S: futures_util::io::AsyncRead + futures_util::io::AsyncWrite + Unpin + Send {
+    /// let mut json = Vec::new();
+    /// client
+    ///     .simple_query("SELECT name FROM sys.objects FOR JSON PATH")
+    ///     .await?
+    ///     .copy_utf8_into(&mut json)
+    ///     .await?;
+    /// let json = String::from_utf8(json).expect("UTF-8");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn copy_utf8_into<W>(self, output: &mut W) -> crate::Result<u64>
+    where
+        W: AsyncWrite + Unpin + ?Sized,
+    {
+        self.copy_values(output, Some(Utf16ToUtf8::default())).await
+    }
+
+    /// [`copy_raw_into`](Self::copy_raw_into) when `utf8` is `None`,
+    /// [`copy_utf8_into`](Self::copy_utf8_into) otherwise.
+    async fn copy_values<W>(
+        mut self,
+        output: &mut W,
+        mut utf8: Option<Utf16ToUtf8>,
+    ) -> crate::Result<u64>
+    where
+        W: AsyncWrite + Unpin + ?Sized,
+    {
+        let name = if utf8.is_some() {
+            "copy_utf8_into"
+        } else {
+            "copy_raw_into"
+        };
         let Some(raw_rows) = self.raw_rows.clone() else {
             return Err(Error::Conversion(
-                "copy_raw_into is not available on this stream".into(),
+                format!("{name} is not available on this stream").into(),
             ));
         };
         if self.result_set_index.is_some() {
             return Err(Error::Conversion(
-                "copy_raw_into must be called before reading any item".into(),
+                format!("{name} must be called before reading any item").into(),
             ));
         }
 
@@ -383,46 +441,70 @@ impl<'a> QueryStream<'a> {
             Some(ReceivedToken::NewResultset(meta)) => meta,
             _ => {
                 return Err(Error::Conversion(
-                    "copy_raw_into requires exactly one result set".into(),
+                    format!("{name} requires exactly one result set").into(),
                 ))
             }
         };
         let [column] = &meta.columns[..] else {
             return Err(Error::Conversion(
-                "copy_raw_into requires exactly one column".into(),
+                format!("{name} requires exactly one column").into(),
             ));
         };
-        crate::ColumnData::check_raw_copy_type(&column.base.ty)?;
+        let ctx = crate::ColumnData::check_raw_copy_type(&column.base.ty)?;
+        if utf8.is_some()
+            && !matches!(
+                ctx.r#type(),
+                VarLenType::NChar | VarLenType::NVarchar | VarLenType::NText
+            )
+        {
+            return Err(Error::Conversion(
+                "copy_utf8_into supports only nchar, nvarchar and ntext columns".into(),
+            ));
+        }
         raw_rows.store(true, Ordering::Release);
 
         let mut written: u64 = 0;
+        let mut transcoded = Vec::new();
         while let Some(token) = self.token_stream.try_next().await? {
             match token {
                 ReceivedToken::RawRow(Some(bytes)) => {
-                    output.write_all(&bytes).await?;
+                    let bytes = match utf8.as_mut() {
+                        Some(t) => {
+                            transcoded.clear();
+                            t.push(&bytes, &mut transcoded)?;
+                            &transcoded
+                        }
+                        None => &bytes,
+                    };
+                    output.write_all(bytes).await?;
                     written = u64::try_from(bytes.len())
                         .ok()
                         .and_then(|len| written.checked_add(len))
-                        .ok_or_else(|| Error::Conversion("copy_raw_into: too many bytes".into()))?;
+                        .ok_or_else(|| {
+                            Error::Conversion(format!("{name}: too many bytes").into())
+                        })?;
                 }
                 ReceivedToken::RawRow(None) => {
                     return Err(Error::Conversion(
-                        "copy_raw_into does not support NULL values".into(),
+                        format!("{name} does not support NULL values").into(),
                     ))
                 }
                 ReceivedToken::NewResultset(_) => {
                     return Err(Error::Conversion(
-                        "copy_raw_into requires exactly one result set".into(),
+                        format!("{name} requires exactly one result set").into(),
                     ))
                 }
                 ReceivedToken::Row(_) => {
                     return Err(Error::Protocol(
-                        "copy_raw_into received a decoded row".into(),
+                        format!("{name} received a decoded row").into(),
                     ))
                 }
                 ReceivedToken::Error(error) => return Err(Error::Server(error)),
                 other => self.note_return_token(other),
             }
+        }
+        if let Some(t) = &utf8 {
+            t.finish()?;
         }
 
         Ok(written)

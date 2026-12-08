@@ -139,6 +139,14 @@ forward.
   Tiberius #479, the fix for issue #476). `char`/`varchar` columns, NULLs
   and more than one result set are errors. One value is held in memory at
   a time.
+- `QueryStream::copy_utf8_into` does the same for `nchar`/`nvarchar`/`ntext`
+  text, but writes UTF-8. A high surrogate that ends one row is held until
+  the next row starts, so the halves are joined and nothing else is
+  buffered: a `FOR JSON` document can go to a file or an HTTP response as
+  it arrives, without decoding UTF-16 at the end. An unpaired surrogate is
+  `Error::Encoding` even with `Config::lossy_utf16_decoding`. This is
+  upstream Tiberius #476's proposal B, which #479 left out. Verified live on
+  SQL Server 2022 and 2025 CU11 with #476's reproductions.
 
 - `Client::simple_batch` runs a SQL batch and returns a `BatchStream` of
   everything the server sends back, in order: result sets and rows,

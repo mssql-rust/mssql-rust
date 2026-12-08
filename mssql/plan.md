@@ -122,6 +122,10 @@ Group these so users take one migration, not several.
    listed in tasks.md. Done: see commit "feat(types): add SQL Server
    2025 json and vector (upstream #472)". Verified live on SQL Server 2025
    CU11 (17.0.5065.9).
+5. [x] **#476 proposal B — `QueryStream::copy_utf8_into`** (issues.md
+   review of 2026-12-08). Additive, so it could go in a 3.x minor; it lands
+   here because it builds on 4.0's strict UTF-16 default. Verified live on
+   SQL Server 2022 and 2025 CU11.
 
 ## Waiting on a condition (re-check each pass)
 

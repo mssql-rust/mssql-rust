@@ -78,10 +78,157 @@ pub(crate) fn decode_utf16le(bytes: &[u8], lossy: bool, what: &str) -> crate::Re
                 format!(
                     "invalid UTF-16 (an unpaired surrogate) in an {what} value; \
                      for FOR JSON or FOR XML output split across rows, use \
-                     QueryStream::copy_raw_into, or set \
+                     QueryStream::copy_utf8_into or copy_raw_into, or set \
                      Config::lossy_utf16_decoding to replace it with U+FFFD"
                 )
                 .into(),
             )
         })
+}
+
+/// Transcodes UTF-16LE values to UTF-8 one value at a time, for
+/// `QueryStream::copy_utf8_into`. SQL Server can split `FOR JSON` and
+/// `FOR XML` output between the halves of a surrogate pair (upstream
+/// Tiberius #476), so a high surrogate that ends one value is held until the
+/// next value starts. Nothing else is buffered. Strict: a surrogate that has
+/// no partner, here or at the end, is an error.
+#[derive(Debug, Default)]
+pub(crate) struct Utf16ToUtf8 {
+    pending_high: Option<u16>,
+}
+
+impl Utf16ToUtf8 {
+    const UNPAIRED: &'static str = "invalid UTF-16 (an unpaired surrogate) in the copied text";
+
+    /// Appends the UTF-8 for one value's UTF-16LE bytes to `out`.
+    pub(crate) fn push(&mut self, value: &[u8], out: &mut Vec<u8>) -> crate::Result<()> {
+        let (units, rest) = value.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(Error::Protocol(
+                "a UTF-16 value has an odd number of bytes".into(),
+            ));
+        }
+        let mut units = units.iter().map(|c| u16::from_le_bytes(*c)).peekable();
+        let mut buf = [0u8; 4];
+
+        if let Some(high) = self.pending_high.take() {
+            let low = match units.next() {
+                Some(low) => low,
+                // An empty value: keep waiting for the low half.
+                None => {
+                    self.pending_high = Some(high);
+                    return Ok(());
+                }
+            };
+            let c = char::decode_utf16([high, low])
+                .next()
+                .and_then(|c| c.ok())
+                .ok_or_else(|| Error::Encoding(Self::UNPAIRED.into()))?;
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+
+        while let Some(unit) = units.next() {
+            let c = match unit {
+                0xD800..=0xDBFF => match units.peek() {
+                    None => {
+                        self.pending_high = Some(unit);
+                        return Ok(());
+                    }
+                    Some(&low) => {
+                        units.next();
+                        char::decode_utf16([unit, low]).next().and_then(|c| c.ok())
+                    }
+                },
+                0xDC00..=0xDFFF => None,
+                _ => char::from_u32(u32::from(unit)),
+            }
+            .ok_or_else(|| Error::Encoding(Self::UNPAIRED.into()))?;
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+        Ok(())
+    }
+
+    /// The end of the text: a high surrogate still waiting is an error.
+    pub(crate) fn finish(&self) -> crate::Result<()> {
+        match self.pending_high {
+            Some(_) => Err(Error::Encoding(Self::UNPAIRED.into())),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Utf16ToUtf8;
+    use crate::Error;
+
+    fn le(units: &[u16]) -> Vec<u8> {
+        units.iter().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    fn transcode(values: &[&[u16]]) -> crate::Result<String> {
+        let mut t = Utf16ToUtf8::default();
+        let mut out = Vec::new();
+        for v in values {
+            t.push(&le(v), &mut out)?;
+        }
+        t.finish()?;
+        Ok(String::from_utf8(out).expect("the transcoder writes UTF-8"))
+    }
+
+    #[test]
+    fn every_split_of_the_text_gives_the_same_utf8() {
+        let text = "a😀é𝄞z\u{FFFF}😀";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for i in 0..=units.len() {
+            for j in i..=units.len() {
+                let parts = [&units[..i], &units[i..j], &units[j..]];
+                assert_eq!(transcode(&parts).unwrap(), text, "split at {i}, {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pair_split_by_empty_values_still_joins() {
+        let pair: Vec<u16> = "😀".encode_utf16().collect();
+        assert_eq!(
+            transcode(&[&pair[..1], &[], &[], &pair[1..]]).unwrap(),
+            "😀"
+        );
+    }
+
+    #[test]
+    fn many_consecutive_split_pairs() {
+        let text = "😀".repeat(10_000);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // Odd-sized chunks put every other pair across a boundary.
+        let chunks: Vec<&[u16]> = units.chunks(3).collect();
+        assert_eq!(transcode(&chunks).unwrap(), text);
+    }
+
+    #[test]
+    fn unpaired_surrogates_are_errors() {
+        let encoding = |r: crate::Result<String>| matches!(r, Err(Error::Encoding(_)));
+        assert!(encoding(transcode(&[&[0xDE00]])), "a lone low half");
+        assert!(
+            encoding(transcode(&[&[0xD83D, 0x61]])),
+            "a high half, then a letter"
+        );
+        assert!(
+            encoding(transcode(&[&[0xD83D], &[0x61]])),
+            "the same across values"
+        );
+        assert!(encoding(transcode(&[&[0xD83D, 0xD83D]])), "two high halves");
+        assert!(
+            encoding(transcode(&[&[0x61, 0xD83D]])),
+            "a high half at the end"
+        );
+    }
+
+    #[test]
+    fn an_odd_byte_count_is_a_protocol_error() {
+        let mut out = Vec::new();
+        let r = Utf16ToUtf8::default().push(&[0x61, 0x00, 0x62], &mut out);
+        assert!(matches!(r, Err(Error::Protocol(_))));
+    }
 }

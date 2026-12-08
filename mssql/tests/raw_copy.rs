@@ -255,3 +255,132 @@ async fn a_slow_writer_does_not_trip_the_command_timeout() -> mssql::Result<()> 
     assert!(!conn.is_broken());
     still_usable(&mut conn).await
 }
+
+const SPLIT_JSON: &str = "SELECT REPLICATE(CAST(N'a' AS nvarchar(max)), 2026) \
+     + REPLICATE(CAST(N'😀' AS nvarchar(max)), 6) AS v \
+     FOR JSON PATH, WITHOUT_ARRAY_WRAPPER";
+const SPLIT_XML: &str = "SELECT REPLICATE(CAST(N'a' AS nvarchar(max)), 2024) \
+     + REPLICATE(CAST(N'😀' AS nvarchar(max)), 6) AS v FOR XML PATH('row')";
+
+/// A writer that records each write separately.
+#[derive(Default)]
+struct Writes(Vec<Vec<u8>>);
+
+impl AsyncWrite for Writes {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.0.push(buf.to_vec());
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+async fn copy_utf8(conn: &mut Client, sql: &str) -> mssql::Result<Writes> {
+    let mut output = Writes::default();
+    let written = conn
+        .simple_query(sql)
+        .await?
+        .copy_utf8_into(&mut output)
+        .await?;
+    assert_eq!(
+        written,
+        u64::try_from(output.0.concat().len()).unwrap(),
+        "{sql}"
+    );
+    Ok(output)
+}
+
+/// `copy_utf8_into` joins the surrogate halves that #476's reproductions
+/// split across rows, under either decoding setting, and writes the
+/// document one row at a time rather than all at the end.
+#[tokio::test]
+async fn utf8_copy_joins_split_surrogate_pairs() -> mssql::Result<()> {
+    let cases = [
+        (
+            SPLIT_JSON,
+            format!("{{\"v\":\"{}{}\"}}", "a".repeat(2026), "😀".repeat(6)),
+        ),
+        (
+            SPLIT_XML,
+            format!("<row><v>{}{}</v></row>", "a".repeat(2024), "😀".repeat(6)),
+        ),
+    ];
+    for lossy in [false, true] {
+        let mut conn = connect_with(|c| c.lossy_utf16_decoding(lossy)).await?;
+        for (sql, expected) in &cases {
+            let writes = copy_utf8(&mut conn, sql).await?;
+            assert!(writes.0.len() > 1, "one write per row: {sql}");
+            assert_eq!(String::from_utf8(writes.0.concat()).unwrap(), *expected);
+            still_usable(&mut conn).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A larger multi-row document gives the same text as decoding the raw
+/// UTF-16 copy in one piece.
+#[tokio::test]
+async fn utf8_copy_matches_the_raw_copy() -> mssql::Result<()> {
+    let sql = "SELECT TOP (2000) name, object_id, N'é😀' AS e \
+               FROM sys.all_objects ORDER BY object_id FOR JSON PATH";
+    let mut conn = connect().await?;
+    let raw = copy(&mut conn, sql).await?;
+    let units: Vec<u16> = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    let expected = String::from_utf16(&units).expect("valid UTF-16");
+    let writes = copy_utf8(&mut conn, sql).await?;
+    assert!(writes.0.len() > 1, "the document spans rows");
+    assert_eq!(String::from_utf8(writes.0.concat()).unwrap(), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn utf8_copy_rejects_what_it_cannot_transcode() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    for (sql, message) in [
+        (
+            "SELECT CAST(0x0102 AS varbinary(10))",
+            "nchar, nvarchar and ntext",
+        ),
+        ("SELECT CAST('a' AS varchar(10))", "supports only"),
+        ("SELECT CAST(NULL AS nvarchar(10))", "NULL"),
+        ("SELECT N'a', N'b'", "exactly one column"),
+    ] {
+        let err = copy_utf8(&mut conn, sql).await.err().expect(sql);
+        assert!(
+            matches!(&err, mssql::error::Error::Conversion(m) if m.contains(message)),
+            "{sql}: {err:?}"
+        );
+        still_usable(&mut conn).await?;
+    }
+
+    // A lone high surrogate at the end, and a lone low one in the middle,
+    // even with lossy decoding on.
+    let mut conn = connect_with(|c| c.lossy_utf16_decoding(true)).await?;
+    for sql in [
+        "SELECT CAST(0x61003DD8 AS nvarchar(2))",
+        "SELECT CAST(0x610000DE6200 AS nvarchar(3))",
+    ] {
+        let err = copy_utf8(&mut conn, sql).await.err().expect(sql);
+        assert!(
+            matches!(&err, mssql::error::Error::Encoding(_)),
+            "{sql}: {err:?}"
+        );
+        still_usable(&mut conn).await?;
+    }
+    Ok(())
+}
