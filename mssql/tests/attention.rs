@@ -39,10 +39,11 @@ async fn cancelling_a_still_executing_query_does_not_hang_the_connection() -> ms
     )
     .await;
 
-    assert!(
-        cancelled.is_err(),
-        "expected the 1s timeout to fire before the 10s WAITFOR finished"
-    );
+    match &cancelled {
+        Err(_elapsed) => {}
+        Ok(Ok(_)) => panic!("the 10s WAITFOR returned a stream before the 1s timeout fired"),
+        Ok(Err(e)) => panic!("the 10s WAITFOR failed before the 1s timeout fired: {e:?}"),
+    }
     drop(cancelled);
 
     let start = Instant::now();
