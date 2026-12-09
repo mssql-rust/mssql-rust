@@ -12,8 +12,7 @@
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 
-#[path = "support/tls_trust_native.rs"]
-mod support;
+use crate::tls_trust_support as support;
 
 use support::*;
 

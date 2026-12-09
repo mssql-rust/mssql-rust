@@ -57,7 +57,7 @@ fn server() -> (&'static str, u16) {
 ))]
 fn connect_to_custom_cert_instance_ado() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;
@@ -93,7 +93,7 @@ fn connect_to_custom_cert_instance_ado() -> Result<()> {
 ))]
 fn connect_to_custom_cert_instance_jdbc() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;
@@ -135,7 +135,7 @@ fn connect_to_custom_cert_instance_jdbc() -> Result<()> {
 ))]
 fn connect_to_custom_cert_instance_via_bundle_bytes() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;
@@ -178,7 +178,7 @@ fn connect_to_custom_cert_instance_via_bundle_bytes() -> Result<()> {
 ))]
 fn connect_to_custom_cert_instance_via_multi_cert_bundle() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;
@@ -243,7 +243,7 @@ fn connect_to_custom_cert_instance_via_multi_cert_bundle() -> Result<()> {
 #[cfg(feature = "rustls-webpki-roots")]
 fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;
@@ -293,7 +293,7 @@ fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -
 ))]
 fn connect_with_strict_encryption_fails_cleanly_against_a_non_tds80_server() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;

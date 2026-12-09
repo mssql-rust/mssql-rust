@@ -8,6 +8,7 @@ authors = [
 ]
 description = "MSSQL TDS driver. Fork of Tiberius, with a focus on ongoing maintenance and security updates."
 documentation = "https://docs.rs/mssql/"
+autotests = false
 edition = "2021"
 keywords = ["tds", "mssql", "sql"]
 license = "MIT/Apache-2.0"
@@ -37,38 +38,17 @@ harness = false
 name = "live"
 harness = false
 
+# The integration tests build as one binary, tests/main.rs, with each file
+# as a module (one link step instead of thirty). Files that need a feature
+# are gated with #[cfg] in main.rs. tls_trust_native_system_roots sets
+# SSL_CERT_FILE for its whole process, so it keeps a binary of its own.
 [[test]]
-path = "tests/query.rs"
-name = "query"
-
-# Runs against a local rustls *server* (tokio-rustls is only a dependency
-# with the rustls feature), so it can't build without it.
-[[test]]
-path = "tests/tls_local.rs"
-name = "tls_local"
-required-features = ["rustls"]
-
-# `Config::rustls_server_cert_verifier` and `mssql::rustls` only exist
-# with the rustls feature.
-[[test]]
-path = "tests/rustls_components.rs"
-name = "rustls_components"
-required-features = ["rustls"]
+path = "tests/main.rs"
+name = "main"
 
 [[test]]
-path = "tests/named-instance-tokio.rs"
-name = "named-instance-tokio"
-required-features = ["sql-browser-tokio"]
-
-[[test]]
-path = "tests/named-instance-smol.rs"
-name = "named-instance-smol"
-required-features = ["sql-browser-smol"]
-
-[[test]]
-path = "tests/serde.rs"
-name = "serde"
-required-features = ["serde"]
+path = "tests/tls_trust_native_system_roots.rs"
+name = "tls_trust_native_system_roots"
 
 # `Config::trust_webpki_roots` only exists with this feature enabled, so the
 # example itself must be skipped (not merely fail to run) for every other

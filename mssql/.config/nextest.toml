@@ -21,13 +21,13 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Most integration tests (tests/*.rs) need a live SQL Server through
 # MSSQL_TEST_CONNECTION_STRING, and without one they fail exactly as under
-# `cargo test`. cargo test runs test binaries one after another; nextest runs
-# tests from different binaries at once, so the live-server integration
-# binaries are serialised on their one shared server while offline local
-# binaries run in parallel. Unit tests (--lib) also stay parallel.
+# `cargo test`. They build as one binary, `main` (tests/main.rs, one module
+# per file); nextest runs each test in its own process, so the live-server
+# modules are serialised on their one shared server while the offline
+# modules and binaries run in parallel. Unit tests (--lib) also stay parallel.
 [test-groups]
 live-db = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'kind(test) and not (binary(serde) | binary(tls_local) | binary(tls_trust_native) | binary(test_server_script))'
+filter = 'kind(test) and not (binary(tls_trust_native_system_roots) | test(/^(serde_tests|tls_local|tls_trust_native|test_server_script)::/))'
 test-group = "live-db"

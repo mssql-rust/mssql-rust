@@ -25,7 +25,7 @@ static NAMED_INSTANCE_CONN_STR: Lazy<String> = Lazy::new(|| {
 #[test]
 fn connect_to_named_instance() -> Result<()> {
     LOGGER_SETUP.call_once(|| {
-        env_logger::init();
+        let _ = env_logger::try_init();
     });
 
     let rt = Runtime::new()?;

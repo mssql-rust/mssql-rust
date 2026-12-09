@@ -51,7 +51,7 @@ pub fn test_on_runtimes(
         #[test]
         fn #smol_test()-> Result<()> {
             LOGGER_SETUP.call_once(|| {
-                env_logger::init();
+                let _ = env_logger::try_init();
             });
             smol::block_on(async {
                 let config = mssql::Config::from_ado_string(&#conn_str_ident)?;
@@ -67,7 +67,7 @@ pub fn test_on_runtimes(
         #[test]
         fn #tokio_test()-> Result<()> {
             LOGGER_SETUP.call_once(|| {
-                env_logger::init();
+                let _ = env_logger::try_init();
             });
             use tokio_util::compat::TokioAsyncWriteCompatExt;
 

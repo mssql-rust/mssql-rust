@@ -25,7 +25,11 @@ OUT=target/llvm-cov
 
 cargo llvm-cov --no-report --no-default-features \
   --features "rustls tds73 rust_decimal bigdecimal time jiff sql-browser-tokio sql-browser-smol serde" \
-  --lib --test tls_local --ignore-filename-regex "$IGNORE"
+  --lib --ignore-filename-regex "$IGNORE"
+# The offline integration tests: tests/tls_local.rs, a module of tests/main.rs.
+cargo llvm-cov --no-report --no-default-features \
+  --features "rustls tds73 rust_decimal bigdecimal time jiff sql-browser-tokio sql-browser-smol serde" \
+  --test main --ignore-filename-regex "$IGNORE" -- tls_local::
 cargo llvm-cov report --ignore-filename-regex "$IGNORE" --html --output-dir "$OUT"
 cargo llvm-cov report --ignore-filename-regex "$IGNORE" --lcov --output-path "$OUT/lcov.info"
 cargo llvm-cov report --ignore-filename-regex "$IGNORE"

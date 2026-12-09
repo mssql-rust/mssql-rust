@@ -49,10 +49,14 @@ feature-gated:
 
 - `cargo test --lib` — unit tests, no network needed, both default and
   `--features all`.
-- `cargo test --test <name> --features <its required-features>` — the
-  feature-gated integration test binaries declared as `[[test]]` stanzas
-  (`serde`, `named-instance-*`).
-- `cargo test --test query --features all` and friends need a **live SQL
+- `cargo test --test main <file>:: --features <features>` — the integration
+  tests build as one binary, `tests/main.rs`, with each `tests/*.rs` file
+  as a module (`autotests = false`); feature-gated files (`serde`,
+  `tls_local`, `rustls_components`, `named-instance-*`) are `#[cfg]`-gated
+  there. Add a new test file as a `mod` line in `tests/main.rs`, not as a
+  `[[test]]` stanza. Only `tls_trust_native_system_roots` is its own
+  binary (it sets `SSL_CERT_FILE` for the whole process).
+- `cargo test --test main query:: --features all` and friends need a **live SQL
   Server**. Use [`docker/test-server.sh`](../mssql/docker/test-server.sh) to
   bring one up locally (podman or docker) before running these — don't claim
   a wire-protocol or bulk-insert change is verified without having actually
