@@ -238,12 +238,14 @@ impl AsyncWrite for SlowWriter {
 }
 
 /// The command timeout bounds waiting on the server, not on the writer:
-/// writes slower than the timeout don't trip it.
+/// writes slower than the timeout don't trip it. The timeout is loose
+/// enough that a slow CI machine answering the query doesn't trip it
+/// either; a 300 ms bound did once on a macOS runner.
 #[tokio::test]
 async fn a_slow_writer_does_not_trip_the_command_timeout() -> mssql::Result<()> {
-    let mut conn = connect_with(|c| c.command_timeout(Some(Duration::from_millis(300)))).await?;
+    let mut conn = connect_with(|c| c.command_timeout(Some(Duration::from_secs(2)))).await?;
     let mut writer = SlowWriter {
-        delay: Duration::from_millis(500),
+        delay: Duration::from_millis(2500),
         sleep: None,
         written: Vec::new(),
     };
