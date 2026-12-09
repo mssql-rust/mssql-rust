@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.0.1
+
+Released 2026-12-09.
+
 ### Changed
 
 - Dependencies: `windows-sys` 0.61 → 0.101 (`winauth`), `openssl-probe`
