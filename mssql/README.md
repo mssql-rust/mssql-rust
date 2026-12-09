@@ -86,6 +86,7 @@ preserved in this repository.
 
 | Version | Support level | Notes                                            |
 |---------|---------------|---------------------------------------------------|
+|    2025 | Tested on CI  | Strict encryption; the `json` and `vector` types. |
 |    2022 | Tested on CI  | Also supports TDS 8.0 "Strict" encryption.        |
 |    2019 | Tested on CI  |                                                   |
 |    2017 | Tested on CI  |                                                   |
