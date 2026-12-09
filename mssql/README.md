@@ -64,7 +64,8 @@ This fork exists to prioritize ongoing maintenance and security updates:
 - Prioritizing support for current (most recent) versions of SQL Server and
   the TDS protocol.
 - Favoring small, specific commits over large, general ones.
-- Using the same free and open source licenses as Tiberius (MIT/Apache-2.0).
+- Using the same free and open source licenses as Tiberius (MIT/Apache-2.0),
+  with CeCILL-B as a third option.
 
 The `.git` history, including all of Tiberius's original commits, is
 preserved in this repository.

@@ -46,8 +46,10 @@ site-appropriate form — see [`spec/llms-json-and-llms-txt/index.md`](spec/llms
 security updates ahead of current MSSQL/TDS versions, via small, focused
 commits rather than large rewrites. Every fork-facing surface (crate-level
 `README.md`, `src/lib.rs`'s top doc comment, `LICENSE-*.txt`) thanks the
-Tiberius team and states this plainly. The dual license (MIT/Apache-2.0) is
-unchanged from upstream — never relicense. This applies to `mssql/` only;
+Tiberius team and states this plainly. The license is MIT OR Apache-2.0 (as
+upstream) OR CECILL-B (added 2026-12-09 by the maintainer) — never remove
+the upstream MIT/Apache-2.0 options or change the license without the
+maintainer asking. This applies to `mssql/` only;
 the site has no upstream to credit.
 
 ## Where "what to build next" comes from
@@ -113,6 +115,6 @@ still the source of truth if a skill and this file ever disagree.
   understanding why.
 - Don't bump a dependency's version, or the crate's own version, as a side
   effect of an unrelated change.
-- Don't relicense, remove the Tiberius attribution, or change the MSRV
+- Don't change the license unasked, remove the Tiberius attribution, or change the MSRV
   policy's rule (raising the tracked *value* to follow the rule is routine
   and does not need to ask — see [`spec/`](mssql/spec/rust-msrv-n-minus-2/index.md)).

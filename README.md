@@ -54,9 +54,10 @@ Everything else supports those two:
 `mssql` exists to prioritize ongoing maintenance and security updates ahead
 of current SQL Server/TDS protocol versions, via small, focused commits
 rather than large rewrites. The full commit history from Tiberius is
-preserved. Same dual MIT/Apache-2.0 license as upstream — see
-[`mssql/LICENSE-MIT.txt`](mssql/LICENSE-MIT.txt) and
-[`mssql/LICENSE-APACHE.txt`](mssql/LICENSE-APACHE.txt). Many thanks to the
+preserved. Same MIT/Apache-2.0 licenses as upstream, plus CeCILL-B, at your
+option — see [`mssql/LICENSE-MIT.txt`](mssql/LICENSE-MIT.txt),
+[`mssql/LICENSE-APACHE.txt`](mssql/LICENSE-APACHE.txt) and
+[`mssql/LICENSE-CECILL-B.txt`](mssql/LICENSE-CECILL-B.txt). Many thanks to the
 Tiberius team and community for the foundation this fork builds on.
 
 ## Mirrors

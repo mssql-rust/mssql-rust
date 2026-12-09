@@ -99,7 +99,7 @@
 		<strong>{SITE_NAME}</strong> is a friendly fork of
 		<a href={TIBERIUS}>Tiberius</a>, the TDS client originally created by Prisma and its
 		contributors. Many thanks to the Tiberius team and community for the work this fork builds
-		on — full commit history, same MIT/Apache-2.0 licenses, same goals. This fork exists to
+		on — full commit history, same MIT/Apache-2.0 licenses (plus CeCILL-B), same goals. This fork exists to
 		prioritize ongoing maintenance and security updates: current SQL Server and TDS protocol
 		versions, small focused changes over large rewrites.
 	</p>

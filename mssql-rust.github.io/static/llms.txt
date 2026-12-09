@@ -6,8 +6,8 @@
 client originally created by Prisma and its contributors. This fork exists
 to prioritize ongoing maintenance and security updates, favoring small,
 focused changes over large rewrites. It works with the Tokio or smol async
-runtimes, and is distributed under the same MIT/Apache-2.0 dual
-license as Tiberius.
+runtimes, and is distributed under the same MIT/Apache-2.0
+licenses as Tiberius, or CeCILL-B, at your option.
 
 ## Docs
 
@@ -34,5 +34,5 @@ license as Tiberius.
 
 ## Optional
 
-- [Source repository](https://github.com/mssql-rust/mssql-rust): the mssql crate and this site's source, including LICENSE-MIT.txt and LICENSE-APACHE.txt (dual license terms).
+- [Source repository](https://github.com/mssql-rust/mssql-rust): the mssql crate and this site's source, including LICENSE-MIT.txt, LICENSE-APACHE.txt and LICENSE-CECILL-B.txt (license terms, at your option).
 - [Tiberius](https://github.com/prisma/tiberius): the upstream project this crate forks.

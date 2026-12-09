@@ -18,7 +18,7 @@ ignore = [
 
 [licenses]
 # Permissive licenses found in the tree with --all-features (checked with
-# `cargo deny list -l license`). mssql itself is MIT OR Apache-2.0.
+# `cargo deny list -l license`). mssql itself is MIT OR Apache-2.0 OR CECILL-B.
 allow = [
   "Apache-2.0",
   "BSD-1-Clause",

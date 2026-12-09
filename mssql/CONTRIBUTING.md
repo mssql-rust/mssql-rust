@@ -14,8 +14,9 @@ protocol versions, bug fixes, and small, well-scoped improvements.
 - Security issues should **not** be filed as public issues — see
   [Security](README.md#security) in the README.
 - By contributing, you agree your contribution is licensed under the same
-  dual [MIT](LICENSE-MIT.txt) / [Apache-2.0](LICENSE-APACHE.txt) license as
-  the rest of the crate.
+  [MIT](LICENSE-MIT.txt), [Apache-2.0](LICENSE-APACHE.txt) and
+  [CeCILL-B](LICENSE-CECILL-B.txt) licenses as the rest of the crate, at the
+  recipient's option.
 
 ## Getting set up
 

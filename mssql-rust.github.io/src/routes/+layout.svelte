@@ -83,7 +83,7 @@
 		<p>
 			<strong>{SITE_NAME}</strong> is a community fork of
 			<a href={TIBERIUS}>Tiberius</a>, prioritizing ongoing maintenance and security updates for
-			SQL Server's TDS protocol. Same MIT/Apache-2.0 licenses. Built with the
+			SQL Server's TDS protocol. Same MIT/Apache-2.0 licenses, plus CeCILL-B. Built with the
 			<a href="https://github.com/LilyDesignSystem">Lily Design System</a>.
 		</p>
 		<div class="site-footer-links">

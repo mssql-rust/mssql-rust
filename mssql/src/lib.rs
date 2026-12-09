@@ -7,7 +7,7 @@
 //! builds on. This fork exists to prioritize ongoing maintenance and security
 //! updates, favoring small, focused changes over large rewrites, and to track
 //! current SQL Server and TDS protocol versions. It is distributed under the
-//! same MIT/Apache-2.0 dual license as Tiberius.
+//! same MIT/Apache-2.0 licenses as Tiberius, or CeCILL-B, at your option.
 //!
 //! # Connecting with smol
 //!

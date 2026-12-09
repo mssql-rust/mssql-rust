@@ -14,6 +14,12 @@ forward.
 
 ## Unreleased
 
+### Changed
+
+- The crate is now licensed `MIT OR Apache-2.0 OR CECILL-B`: CeCILL-B
+  (`LICENSE-CECILL-B.txt`) is a third option beside the MIT and Apache-2.0
+  licenses inherited from Tiberius, which are unchanged.
+
 ## Version 4.0.1
 
 Released 2026-12-09.
