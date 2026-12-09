@@ -20,7 +20,9 @@ n_minus_1="$major.$((minor + 1))"
 roots=$(grep -rlE --include=Cargo.toml --exclude-dir=target --exclude-dir=node_modules '^\[workspace\]' . | xargs -n1 dirname | sort)
 
 for tc in "$msrv" "$n_minus_1"; do
-  if ! rustup toolchain list | grep -qE "^$tc([.-]|[[:space:]]|$)"; then
+  # Any installed toolchain of that minor version (e.g. 1.99.1 for 1.99).
+  installed=$(rustup toolchain list | grep -E "^$tc([.-]|[[:space:]]|$)" | head -n 1 | awk '{print $1}')
+  if [ -z "$installed" ]; then
     echo "error: Rust toolchain $tc is not installed; run: rustup toolchain install $tc" >&2
     exit 1
   fi
@@ -28,7 +30,7 @@ for tc in "$msrv" "$n_minus_1"; do
     echo "==> $tc: $root"
     (
       cd "$root"
-      export RUSTUP_TOOLCHAIN="$tc"
+      export RUSTUP_TOOLCHAIN="$installed"
       extra=()
       case "$root" in */fuzz) ;; *) extra=(--workspace) ;; esac
       cargo check --all-targets "${extra[@]}"
