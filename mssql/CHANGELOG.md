@@ -14,6 +14,13 @@ forward.
 
 ## Unreleased
 
+### Changed
+
+- Dependencies: `windows-sys` 0.61 → 0.101 (`winauth`), `openssl-probe`
+  0.1 → 0.2 (`vendored-openssl`) and `pretty-hex` 0.4 → 0.5. With
+  `vendored-openssl`, every certificate directory that `openssl-probe`
+  finds on the host is now trusted, not only the first.
+
 ## Version 4.0.0
 
 Released 2026-12-08.

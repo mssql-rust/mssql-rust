@@ -108,10 +108,16 @@ fn connector(config: &Config) -> crate::Result<SslConnector> {
     // The vendored OpenSSL's compiled-in certificate paths rarely exist on
     // the host, so add the system's, as opentls did, but without setting
     // process environment variables.
+    // openssl-probe 0.2 can report several certificate directories.
     let probe = openssl_probe::probe();
-    if probe.cert_file.is_some() || probe.cert_dir.is_some() {
+    if let Some(file) = probe.cert_file.as_deref() {
         builder
-            .load_verify_locations(probe.cert_file.as_deref(), probe.cert_dir.as_deref())
+            .load_verify_locations(Some(file), None)
+            .map_err(err)?;
+    }
+    for dir in &probe.cert_dir {
+        builder
+            .load_verify_locations(None, Some(dir))
             .map_err(err)?;
     }
 
