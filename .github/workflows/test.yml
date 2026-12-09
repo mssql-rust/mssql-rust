@@ -11,6 +11,14 @@ on:
       - "mssql/**"
       - ".github/workflows/test.yml"
 
+# A new push to a pull request cancels that PR's runs still in progress;
+# they test a commit nobody will merge. Push runs (main) each get a group of
+# their own, because a shared group would still cancel a *pending* run even
+# with cancel-in-progress false, and every commit on main should be tested.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # This workflow lived at mssql/.github/workflows/ (its own repo root)
 # before mssql/ became a subdirectory of a larger monorepo; GitHub Actions
 # only reads .github/workflows/ at the true repo root, so every `run:`
@@ -445,6 +453,14 @@ jobs:
           shared-key: ${{ env.RUST_CACHE_KEY }}
           workspaces: "mssql -> target"
 
+      # Compile the tests in the background while Docker and SQL Server
+      # start (several minutes on this runner), and join the build in
+      # "Wait for the test build" below. The exit status goes to a file
+      # because a later step cannot see a background process's status.
+      - name: Build tests (background)
+        run: |
+          nohup sh -c 'cargo test --no-run ${{matrix.features}} > "$RUNNER_TEMP/test-build.log" 2>&1; echo $? > "$RUNNER_TEMP/test-build.exit"' > /dev/null 2>&1 &
+
       # setup-docker-action boots a Lima VM, and that first downloads an
       # Ubuntu cloud image. On these runners the download intermittently
       # fails on DNS ("lookup cloud-images.ubuntu.com: i/o timeout", run
@@ -513,6 +529,16 @@ jobs:
           echo "SQL Server never became ready after 3 attempts; last logs:"
           docker compose -f docker-compose.yml logs mssql-${{matrix.database}} | tail -30
           exit 1
+
+      - name: Wait for the test build
+        run: |
+          while [ ! -f "$RUNNER_TEMP/test-build.exit" ]; do sleep 5; done
+          cat "$RUNNER_TEMP/test-build.log"
+          status="$(cat "$RUNNER_TEMP/test-build.exit")"
+          if [ "$status" != 0 ]; then
+            echo "::error::cargo test --no-run failed with exit status $status"
+            exit 1
+          fi
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
