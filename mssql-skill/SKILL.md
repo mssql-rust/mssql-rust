@@ -76,11 +76,12 @@ Public enums (`QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLe
 `Error`) are `#[non_exhaustive]` - add a wildcard `_` arm to every `match`. UTF-16 text
 is decoded strictly: an unpaired surrogate is `Error::Encoding`, not U+FFFD. Server
 error text is kept out of ERROR logs. Check `CHANGELOG.md` "Unreleased" before assuming a
-behavior; the current released version is in `mssql/Cargo.toml` (v3.0.0 tag at time of writing).
+behavior; the current released version is in `mssql/Cargo.toml` (v4.0.0 tag at time of writing).
 
 ## Supported servers
 
-SQL Server 2017/2019/2022 tested in CI (2022+ and Azure also support TDS 8.0 Strict);
+SQL Server 2017/2019/2022/2025 tested in CI (2022+ and Azure also support TDS 8.0 Strict;
+2025 adds the `json` and `vector` types);
 2005-2016 should work. Azure SQL Database and Managed Instance are supported.
 
 ## Troubleshooting

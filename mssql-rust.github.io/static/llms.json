@@ -1,6 +1,6 @@
 {
   "name": "mssql",
-  "version": "3.0.0",
+  "version": "4.0.1",
   "description": "An asynchronous, runtime-independent, pure-Rust Tabular Data Stream (TDS) client for Microsoft SQL Server. A fork of Tiberius, focused on ongoing maintenance and security updates via small, targeted changes.",
   "fork_of": "Tiberius (https://github.com/prisma/tiberius)",
   "license": "MIT/Apache-2.0",
@@ -8,7 +8,10 @@
   "repository": "https://github.com/mssql-rust/mssql-rust",
   "documentation": "https://docs.rs/mssql/",
   "import_as": "mssql",
-  "runtimes": ["tokio", "smol"],
+  "runtimes": [
+    "tokio",
+    "smol"
+  ],
   "exports": {
     "Client": "The async TDS connection. `Client::connect(config, stream)`, then `.query()`, `.execute()`, `.bulk_insert()`, `.call_procedure()`.",
     "Config": "Connection configuration: host, port, authentication, encryption; also parses ADO.NET and JDBC connection strings.",
@@ -16,6 +19,7 @@
     "AuthMethod": "SQL Server auth, or Windows/trusted (integrated) auth via `winauth`, `integrated-auth-gssapi`, or `sspi-rs`.",
     "Query": "A parameterized statement: `.bind()` parameters, then `.query()` or `.execute()`.",
     "Row": "One result row; `.get::<T>(idx)` reads a typed, nullable column value by position or name.",
+    "RowBuilder": "Builds a `Row` by hand, e.g. for tests of code that reads rows.",
     "Column": "Metadata (name, type) for one column in a result set.",
     "ColumnType": "Enum of the TDS wire column types.",
     "QueryIdx": "Trait for indexing a Row by column name or position.",
@@ -25,7 +29,9 @@
     "IntoSql": "Trait: convert a value into its wire parameter representation.",
     "error": "`pub mod error`; `error::Error` is the crate's single error type, covering I/O, TDS protocol, and server errors.",
     "ExecuteResult": "Row-count(s) affected, returned by `Query::execute` / `Client::execute`.",
-    "QueryStream": "The streaming result of a query; `.into_row()`, `.into_first_result()`, `.into_output_params()`, etc. consume it.",
+    "QueryStream": "The streaming result of a query; `.into_row()`, `.into_first_result()`, `.into_output_params()`, etc. consume it. `.copy_raw_into(writer)` and `.copy_utf8_into(writer)` stream column bytes (e.g. `FOR JSON`/`FOR XML` output) without building rows.",
+    "OwnedQueryStream": "A QueryStream that owns its client (or a pool checkout implementing `DerefMut<Target = Client>`), so a function can return it.",
+    "BatchStream": "The results of `Client::simple_batch`: `BatchItem`s (rows, metadata, `BatchDone` counts) for every statement of a batch.",
     "ProcParam": "One parameter to `Client::call_procedure`: `ProcParam::input(name, value)` or `ProcParam::output(name, value)` (the latter's placeholder value establishes its SQL type: a concrete value, or a typed NULL such as `&None::<i32>` for bool/integer/float/Uuid; other NULLs are rejected). `ProcParam::table(name, type_name, rows)` passes a table-valued parameter.",
     "OutputParams": "OUTPUT parameters and RETURN status from a stored-procedure call, read via `QueryStream::into_output_params`; `.get::<T>(name)` and `.return_status()`.",
     "SqlBulkCopyOption": "One option controlling `Client::bulk_insert` (e.g. keep identity, table lock).",
@@ -37,6 +43,7 @@
     "numeric": "TDS DECIMAL/NUMERIC support (arbitrary-precision; optional `rust_decimal`/`bigdecimal` conversions).",
     "time": "TDS date/time types, with optional `jiff` and `time`-crate conversions.",
     "xml": "TDS XML column support.",
+    "vector": "The SQL Server 2025 `vector` type (`Vector`); `Config::vector_support` negotiates the binary form. SQL Server 2025 `json` columns read as `String`.",
     "codec": "Low-level TDS wire types for advanced use: ColumnData, TypeInfo, MetaDataColumn, BulkLoadRequest, TokenRow, IntoRow.",
     "Uuid": "Re-exported `uuid::Uuid`, used for TDS UNIQUEIDENTIFIER columns."
   },

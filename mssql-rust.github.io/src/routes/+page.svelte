@@ -140,6 +140,7 @@
 		<code class="code">main</code>, over a real TLS connection:
 	</p>
 	<div class="version-badges">
+		<Badge type="success">2025</Badge>
 		<Badge type="success">2022</Badge>
 		<Badge type="success">2019</Badge>
 		<Badge type="success">2017</Badge>
