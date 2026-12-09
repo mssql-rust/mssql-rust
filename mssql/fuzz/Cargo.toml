@@ -1,0 +1,33 @@
+# cargo-fuzz targets for mssql. A workspace of its own, so the crate's
+# workspace, lock file and `cargo deny` never see libfuzzer-sys.
+#
+#   cargo +nightly fuzz run token_stream
+#
+# bin/make-ci-minimum-supported-rust-version compile-checks this crate on
+# the MSRV and N-1 toolchains.
+[package]
+name = "mssql-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.mssql]
+path = ".."
+default-features = false
+features = ["fuzzing", "tds73"]
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "token_stream"
+path = "fuzz_targets/token_stream.rs"
+test = false
+doc = false
+bench = false

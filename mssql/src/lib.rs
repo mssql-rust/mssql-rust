@@ -349,6 +349,10 @@ mod result;
 mod row;
 mod tds;
 
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzz;
+
 mod bulk_options;
 mod sql_browser;
 

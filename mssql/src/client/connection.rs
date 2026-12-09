@@ -1122,6 +1122,25 @@ where
     }
 }
 
+/// A connection whose server side is `wire`, already framed as TDS packets,
+/// for the fuzz entry point in `src/fuzz.rs`.
+#[cfg(feature = "fuzzing")]
+impl Connection<futures_util::io::Cursor<Vec<u8>>> {
+    pub(crate) fn from_server_bytes(wire: Vec<u8>) -> Self {
+        Connection {
+            transport: Framed::new(
+                MaybeTlsStream::Raw(futures_util::io::Cursor::new(wire)),
+                PacketCodec,
+            ),
+            flushed: false,
+            context: Context::new(),
+            buf: BytesMut::new(),
+            poisoned: false,
+            command_desync: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
 /// An in-memory connection for tests that must prove a request is rejected
 /// before anything is written to the wire.
 #[cfg(test)]

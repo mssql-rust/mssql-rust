@@ -130,6 +130,23 @@ server-free feature-matrix unit-test trace. It requires both line and function
 coverage to remain strictly above 95%, and uploads the HTML and `lcov.info` as
 the `coverage-report` artifact.
 
+### Fuzzing
+
+`fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets
+(`cargo install cargo-fuzz`; needs a nightly toolchain). `token_stream`
+feeds arbitrary bytes, framed as server response packets, through the token
+decoder that reads every query, execute and login response:
+
+```sh
+cd fuzz
+cargo +nightly fuzz run token_stream -- -max_total_time=300
+```
+
+A crash, hang or out-of-memory input is saved under `fuzz/artifacts/`;
+`cargo +nightly fuzz run token_stream <file>` replays it. The targets call
+`mssql::fuzz`, which the internal `fuzzing` feature enables; it is not
+public API.
+
 ## Code style and checks
 
 Before opening a PR, run what CI runs:

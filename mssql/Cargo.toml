@@ -14,6 +14,8 @@ keywords = ["tds", "mssql", "sql"]
 license = "MIT OR Apache-2.0 OR CECILL-B"
 name = "mssql"
 readme = "README.md"
+# The cargo-fuzz crate, its corpus and artifacts stay out of the package.
+exclude = ["fuzz/"]
 repository = "https://github.com/mssql-rust/mssql-rust"
 rust-version.workspace = true
 version = "4.0.1"
@@ -319,6 +321,9 @@ rustls-webpki-roots = ["dep:webpki-roots", "rustls"]
 # Column, ColumnType, ColumnData, TokenRow, Numeric, and the time/xml
 # types), so results can be shipped over the network as JSON.
 serde = ["dep:serde", "uuid/serde"]
+# Internal: exposes the `#[doc(hidden)] mssql::fuzz` entry points the
+# cargo-fuzz targets in fuzz/ call. Not public API; may change in any release.
+fuzzing = []
 
 # cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
 # incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.
