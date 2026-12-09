@@ -31,15 +31,15 @@ defaults:
 jobs:
   # Advisories, licenses, bans and sources, per mssql/deny.toml (found next
   # to the manifest). Ported from upstream Tiberius f823a1b. Pinned to
-  # cargo-deny-action v2.1.1 (cargo-deny 0.20.2, the version this config was
-  # verified with).
+  # cargo-deny-action v2.1.5 (cargo-deny 0.22.2, the version this config was
+  # last verified with).
   cargo-deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9  # v2.1.2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
         with:
           manifest-path: ./mssql/Cargo.toml
 
@@ -218,7 +218,7 @@ jobs:
           shared-key: coverage
           workspaces: "mssql -> target"
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83  # v2.90.11
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721  # v2.90.15
         with:
           tool: cargo-llvm-cov
 
