@@ -371,6 +371,13 @@ mod split_pem_certs_tests {
     }
 }
 
+// With `rustls` and `vendored-openssl` both on (as under `--all-features`),
+// rustls is the backend and the OpenSSL connector, the only user of
+// `openssl-probe`, is not compiled. Mark the dependency used so cargo's
+// `unused_dependencies` lint stays quiet.
+#[cfg(all(feature = "rustls", feature = "vendored-openssl"))]
+use openssl_probe as _;
+
 cfg_if::cfg_if! {
     if #[cfg(feature = "rustls")] {
         mod rustls_tls_stream;
