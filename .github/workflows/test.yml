@@ -453,14 +453,6 @@ jobs:
           shared-key: ${{ env.RUST_CACHE_KEY }}
           workspaces: "mssql -> target"
 
-      # Compile the tests in the background while Docker and SQL Server
-      # start (several minutes on this runner), and join the build in
-      # "Wait for the test build" below. The exit status goes to a file
-      # because a later step cannot see a background process's status.
-      - name: Build tests (background)
-        run: |
-          nohup nice -n 19 sh -c 'cargo test --no-run ${{matrix.features}} > "$RUNNER_TEMP/test-build.log" 2>&1; echo $? > "$RUNNER_TEMP/test-build.exit"' > /dev/null 2>&1 &
-
       # setup-docker-action boots a Lima VM, and that first downloads an
       # Ubuntu cloud image. On these runners the download intermittently
       # fails on DNS ("lookup cloud-images.ubuntu.com: i/o timeout", run
@@ -468,8 +460,10 @@ jobs:
       # problem. Try once more before failing the job. The failed attempt
       # leaves a stopped Lima instance behind, so remove it first. A hung
       # attempt (run 48522955138 sat in this step for over 50 minutes on both
-      # macOS jobs) times out into the same retry. The background test build
-      # runs at nice 19 so it cannot starve the VM's boot.
+      # macOS jobs) times out into the same retry. Don't compile in the
+      # background during this step: tried 2026-12-09/10 (ddfaab7), the VM
+      # boot hung or timed out in 3 of 4 runs and the one green run saved no
+      # time.
       - name: Set up Docker
         id: setup-docker
         continue-on-error: true
@@ -534,16 +528,6 @@ jobs:
           echo "SQL Server never became ready after 3 attempts; last logs:"
           docker compose -f docker-compose.yml logs mssql-${{matrix.database}} | tail -30
           exit 1
-
-      - name: Wait for the test build
-        run: |
-          while [ ! -f "$RUNNER_TEMP/test-build.exit" ]; do sleep 5; done
-          cat "$RUNNER_TEMP/test-build.log"
-          status="$(cat "$RUNNER_TEMP/test-build.exit")"
-          if [ "$status" != 0 ]; then
-            echo "::error::cargo test --no-run failed with exit status $status"
-            exit 1
-          fi
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
