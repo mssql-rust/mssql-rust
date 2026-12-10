@@ -58,15 +58,7 @@ jobs:
         with:
           workspaces: "mssql -> target"
       - name: Install dependencies
-        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
-        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
-            echo "apt attempt $attempt failed; retrying"
-            sleep 15
-          done
-          exit 1
+        run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
@@ -112,15 +104,7 @@ jobs:
         with:
           workspaces: "mssql -> target"
       - name: Install dependencies
-        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
-        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
-            echo "apt attempt $attempt failed; retrying"
-            sleep 15
-          done
-          exit 1
+        run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
       # Verifies the rust-version declared in Cargo.toml (see
       # spec/rust-msrv-n-minus-2/index.md): the code must compile on this pinned
       # toolchain, not just claim to. A red msrv job means a change started
@@ -206,15 +190,7 @@ jobs:
           exit 1
 
       - name: Install dependencies
-        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
-        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
-            echo "apt attempt $attempt failed; retrying"
-            sleep 15
-          done
-          exit 1
+        run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
@@ -267,15 +243,7 @@ jobs:
 
       # Kerberos headers for integrated-auth-gssapi, which the build links against.
       - name: Install dependencies
-        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
-        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
-            echo "apt attempt $attempt failed; retrying"
-            sleep 15
-          done
-          exit 1
+        run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
 
       - name: Run coverage
         # pipefail: the default `bash -e` would let `tee` hide a failing run.
@@ -506,9 +474,12 @@ jobs:
       - name: Clean up the failed Docker VM before retrying
         if: steps.setup-docker.outcome == 'failure'
         run: |
-          # A timed-out attempt can leave limactl and QEMU running.
+          # A timed-out attempt can leave limactl and QEMU running, or a hung
+          # `brew install qemu` holding its lock (run 48560212764).
           limactl stop --force docker-actions-toolkit || true
           pkill -f 'limactl|qemu-system' || true
+          pkill -f 'brew' || true
+          rm -rf "$(brew --prefix)"/var/homebrew/locks/* || true
           limactl delete --force docker-actions-toolkit || true
           rm -rf "$HOME/.lima/docker-actions-toolkit"
           sleep 30

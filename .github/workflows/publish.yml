@@ -32,15 +32,7 @@ jobs:
         with:
           workspaces: "mssql -> target"
       - name: Install dependencies
-        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
-        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
-            echo "apt attempt $attempt failed; retrying"
-            sleep 15
-          done
-          exit 1
+        run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
       - name: Build
         run: cargo build
       - name: Test
