@@ -58,7 +58,15 @@ jobs:
         with:
           workspaces: "mssql -> target"
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev
+        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
+        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
+            echo "apt attempt $attempt failed; retrying"
+            sleep 15
+          done
+          exit 1
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
@@ -104,7 +112,15 @@ jobs:
         with:
           workspaces: "mssql -> target"
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev
+        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
+        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
+            echo "apt attempt $attempt failed; retrying"
+            sleep 15
+          done
+          exit 1
       # Verifies the rust-version declared in Cargo.toml (see
       # spec/rust-msrv-n-minus-2/index.md): the code must compile on this pinned
       # toolchain, not just claim to. A red msrv job means a change started
@@ -190,7 +206,15 @@ jobs:
           exit 1
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev
+        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
+        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
+            echo "apt attempt $attempt failed; retrying"
+            sleep 15
+          done
+          exit 1
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
@@ -243,7 +267,15 @@ jobs:
 
       # Kerberos headers for integrated-auth-gssapi, which the build links against.
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev
+        # Ubuntu 26.04 runners sometimes fetch only the Microsoft repo's index
+        # and then cannot find libkrb5-dev (runs 48539059705, 48555231233); retry.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y openssl libkrb5-dev && exit 0
+            echo "apt attempt $attempt failed; retrying"
+            sleep 15
+          done
+          exit 1
 
       - name: Run coverage
         # pipefail: the default `bash -e` would let `tee` hide a failing run.
@@ -460,25 +492,30 @@ jobs:
       # problem. Try once more before failing the job. The failed attempt
       # leaves a stopped Lima instance behind, so remove it first. A hung
       # attempt (run 48522955138 sat in this step for over 50 minutes on both
-      # macOS jobs) times out into the same retry. Don't compile in the
+      # macOS jobs) times out into the same retry; a good boot has taken up
+      # to 12.5 minutes, hence 25. Don't compile in the
       # background during this step: tried 2026-12-09/10 (ddfaab7), the VM
       # boot hung or timed out in 3 of 4 runs and the one green run saved no
       # time.
       - name: Set up Docker
         id: setup-docker
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 25
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6  # v5.7.0
 
       - name: Clean up the failed Docker VM before retrying
         if: steps.setup-docker.outcome == 'failure'
         run: |
+          # A timed-out attempt can leave limactl and QEMU running.
+          limactl stop --force docker-actions-toolkit || true
+          pkill -f 'limactl|qemu-system' || true
           limactl delete --force docker-actions-toolkit || true
+          rm -rf "$HOME/.lima/docker-actions-toolkit"
           sleep 30
 
       - name: Set up Docker (retry)
         if: steps.setup-docker.outcome == 'failure'
-        timeout-minutes: 20
+        timeout-minutes: 25
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6  # v5.7.0
 
       - name: Install docker compose plugin
