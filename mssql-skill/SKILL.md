@@ -76,7 +76,7 @@ Public enums (`QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLe
 `Error`) are `#[non_exhaustive]` - add a wildcard `_` arm to every `match`. UTF-16 text
 is decoded strictly: an unpaired surrogate is `Error::Encoding`, not U+FFFD. Server
 error text is kept out of ERROR logs. Check `CHANGELOG.md` "Unreleased" before assuming a
-behavior; the current released version is in `mssql/Cargo.toml` (v4.0.0 tag at time of writing).
+behavior; the current released version is in `mssql/Cargo.toml` (each release is tagged `vX.Y.Z`).
 
 ## Supported servers
 

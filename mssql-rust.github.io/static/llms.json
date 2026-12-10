@@ -1,6 +1,6 @@
 {
   "name": "mssql",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "description": "An asynchronous, runtime-independent, pure-Rust Tabular Data Stream (TDS) client for Microsoft SQL Server. A fork of Tiberius, focused on ongoing maintenance and security updates via small, targeted changes.",
   "fork_of": "Tiberius (https://github.com/prisma/tiberius)",
   "license": "MIT OR Apache-2.0 OR CECILL-B",

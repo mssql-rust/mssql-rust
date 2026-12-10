@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.0.2
+
+Released 2026-12-10.
+
 ### Changed
 
 - The crate is now licensed `MIT OR Apache-2.0 OR CECILL-B`: CeCILL-B
