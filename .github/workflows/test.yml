@@ -459,17 +459,21 @@ jobs:
       # because a later step cannot see a background process's status.
       - name: Build tests (background)
         run: |
-          nohup sh -c 'cargo test --no-run ${{matrix.features}} > "$RUNNER_TEMP/test-build.log" 2>&1; echo $? > "$RUNNER_TEMP/test-build.exit"' > /dev/null 2>&1 &
+          nohup nice -n 19 sh -c 'cargo test --no-run ${{matrix.features}} > "$RUNNER_TEMP/test-build.log" 2>&1; echo $? > "$RUNNER_TEMP/test-build.exit"' > /dev/null 2>&1 &
 
       # setup-docker-action boots a Lima VM, and that first downloads an
       # Ubuntu cloud image. On these runners the download intermittently
       # fails on DNS ("lookup cloud-images.ubuntu.com: i/o timeout", run
       # 44092502525), a transient network failure rather than a setup
       # problem. Try once more before failing the job. The failed attempt
-      # leaves a stopped Lima instance behind, so remove it first.
+      # leaves a stopped Lima instance behind, so remove it first. A hung
+      # attempt (run 48522955138 sat in this step for over 50 minutes on both
+      # macOS jobs) times out into the same retry. The background test build
+      # runs at nice 19 so it cannot starve the VM's boot.
       - name: Set up Docker
         id: setup-docker
         continue-on-error: true
+        timeout-minutes: 15
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6  # v5.7.0
 
       - name: Clean up the failed Docker VM before retrying
@@ -480,6 +484,7 @@ jobs:
 
       - name: Set up Docker (retry)
         if: steps.setup-docker.outcome == 'failure'
+        timeout-minutes: 20
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6  # v5.7.0
 
       - name: Install docker compose plugin
