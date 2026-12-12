@@ -303,7 +303,7 @@ jobs:
 
       - name: Set required PowerShell modules
         id: psmodulecache
-        uses: potatoqualitee/psmodulecache@ee5e9494714abf56f6efbfa51527b2aec5c761b8  # v6.2.1
+        uses: potatoqualitee/psmodulecache@6ddbb51013cf9f558d8c6346aba1b82e4fd1d969  # v6.4
         with:
           modules-to-cache: SqlServer
 
