@@ -114,7 +114,8 @@ an intentional bump — please open an issue.
 | `tds73`                  | Support for new date and time types in TDS version 7.3. Disable if using version 7.2.                                            | `enabled`  |
 | `winauth`                | Windows authentication through SSPI `Negotiate`: Kerberos, or NTLM. Windows targets only.                                        | `enabled`  |
 | `native-tls`             | Use operating system's TLS libraries for traffic encryption.                                                                     | `enabled`  |
-| `rustls`                 | Use the builtin TLS implementation from rustls instead of linking to the operating system implementation for traffic encryption. | `disabled` |
+| `rustls`                 | Use the builtin TLS implementation from rustls with `aws-lc-rs` (and post-quantum `X25519MLKEM768` preferred on `Strict`) instead of the OS library. | `disabled` |
+| `rustls-no-provider`     | Use `rustls` without pulling in `aws-lc-rs` / `aws-lc-sys`. Supply a `CryptoProvider` via `Config::rustls_crypto_provider` or `CryptoProvider::install_default()`. | `disabled` |
 | `vendored-openssl`       | Statically link against OpenSSL instead of dynamically linking to the operating system implementation for traffic encryption.    | `disabled` |
 | `rustls-webpki-roots`    | Validate server certificates against Mozilla's bundled root CA list instead of the OS trust store. Implies `rustls`.             | `disabled` |
 | `jiff`                   | Read and write date and time values using `jiff`'s types (the `chrono` feature was removed in favour of this one).                 | `disabled` |
@@ -195,7 +196,7 @@ cancelled write or a command timeout has left the connection unusable.
 
 `mssql` can be set to use three different implementations of TLS connection encryption. By default it uses `native-tls`, linking to the TLS library provided by the operating system. This is a good practice and in case of security vulnerabilities, upgrading the system libraries fixes the vulnerability in `mssql` without a recompilation. On Linux we link against OpenSSL, on Windows against schannel and on macOS against Security Framework.
 
-Alternatively one can use the `rustls` feature flag to use the Rust native TLS implementation. This way there are no dynamic dependencies to the system. This might be useful in certain installations, but requires a rebuild to update to a new TLS version. On macOS, `native-tls` uses Secure Transport, which supports at most TLS 1.2, so `EncryptionLevel::Strict` (TDS 8.0) negotiates TLS 1.2 there; use `rustls` or `vendored-openssl` for TLS 1.3. The other option is to use the `vendored-openssl` feature flag, that statically links against the latest OpenSSL implementation.
+Alternatively one can use the `rustls` feature flag to use the Rust native TLS implementation (backed by `aws-lc-rs`), or `rustls-no-provider` to use `rustls` without compiling `aws-lc-rs` / `aws-lc-sys` and supply a custom `CryptoProvider` (for example `ring`, `aws-lc-fips`, `rustls-openssl`, or `symcrypt`) per connection via `Config::rustls_crypto_provider` or process-wide via `mssql::rustls::crypto::CryptoProvider::install_default()`. This way there are no dynamic dependencies to the system. This might be useful in certain installations, but requires a rebuild to update to a new TLS version. On macOS, `native-tls` uses Secure Transport, which supports at most TLS 1.2, so `EncryptionLevel::Strict` (TDS 8.0) negotiates TLS 1.2 there; use `rustls` (or `rustls-no-provider`) or `vendored-openssl` for TLS 1.3. The other option is to use the `vendored-openssl` feature flag, that statically links against the latest OpenSSL implementation.
 
 The crate can also be compiled without TLS support.
 
@@ -204,11 +205,23 @@ another TLS implementation, you will get that implementation *and* the
 `native-tls` implementation pulled in as dependencies (since `native-tls` is
 enabled by default and additive `--features` flags don't turn it off). To
 avoid ending up with two conflicting `TlsStream` implementations, this crate
-picks one implementation to actually compile in, at priority `rustls` >
-`vendored-openssl` > `native-tls`. This means that by default the library
-uses `native-tls`, but supplying either `rustls` or `vendored-openssl` takes
-priority over it. If you experience issues with the TLS handshake on macOS,
-add `mssql = { version = "*", features = ["rustls"] }` to your `Cargo.toml`.
+picks one implementation to actually compile in, at priority `rustls` /
+`rustls-no-provider` > `vendored-openssl` > `native-tls`. This means that by
+default the library uses `native-tls`, but supplying `rustls`,
+`rustls-no-provider`, or `vendored-openssl` takes priority over it. If you
+experience issues with the TLS handshake on macOS, add
+`mssql = { version = "*", features = ["rustls"] }` to your `Cargo.toml`.
+
+To omit `aws-lc-rs`/`aws-lc-sys` from your dependency graph completely,
+disable default features and enable `rustls-no-provider`:
+
+```toml
+mssql = { version = "4", default-features = false, features = ["tds73", "rustls-no-provider"] }
+```
+
+Then either pass a provider per connection (`config.rustls_crypto_provider(provider)`)
+or call `mssql::rustls::crypto::CryptoProvider::install_default()` once at
+startup before connecting (without one, `rustls-no-provider` returns `Error::Tls`).
 
 Server certificate trust defaults to the operating system's certificate
 store. `Config::trust_cert()` disables validation entirely (development

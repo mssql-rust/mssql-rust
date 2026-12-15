@@ -10,11 +10,11 @@ use futures_util::io::{AsyncRead, AsyncWrite};
 /// just logs that it can't.
 ///
 /// Gated so it's only compiled where a backend that uses it is the active
-/// one: rustls wins the backend priority order (rustls > vendored-openssl >
-/// native-tls, see #308) whenever it's enabled, and native-tls only when
-/// neither of the others is.
+/// one: rustls wins the backend priority order (`rustls` /
+/// `rustls-no-provider` > `vendored-openssl` > `native-tls`, see #308)
+/// whenever it's enabled, and `native-tls` only when neither of the others is.
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -26,7 +26,7 @@ pub(crate) const TDS_ALPN_PROTOCOL_NAME: &str = "tds/8.0";
 /// rustls first, so with every feature on neither of them is built.
 #[cfg(all(
     test,
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 pub(crate) mod client_hello {
@@ -173,7 +173,7 @@ pub(crate) mod client_hello {
 // `--features=rustls` alone still leaves the default `native-tls` feature
 // on too.
 #[cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 pub(crate) fn split_pem_certs(bundle: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -207,7 +207,7 @@ pub(crate) fn split_pem_certs(bundle: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 /// How a [`CaCerts`] block is encoded.
 #[cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +219,7 @@ pub(crate) enum CaCertEncoding {
 /// The CA certificates a `trust_cert_ca*` setting names, read and split
 /// once for the native-tls and vendored-openssl backends.
 #[cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 #[derive(Debug)]
@@ -236,7 +236,7 @@ pub(crate) struct CaCerts {
 /// none (`Default`, `TrustAll`). A file or bundle holding no certificate is
 /// an error, not an empty trust set (TLS-TRUST-3).
 #[cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 pub(crate) fn load_ca_certs(trust: &crate::client::TrustConfig) -> crate::Result<Option<CaCerts>> {
@@ -305,7 +305,7 @@ pub(crate) fn load_ca_certs(trust: &crate::client::TrustConfig) -> crate::Result
 
 #[cfg(all(
     test,
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 mod split_pem_certs_tests {
@@ -375,11 +375,11 @@ mod split_pem_certs_tests {
 // rustls is the backend and the OpenSSL connector, the only user of
 // `openssl-probe`, is not compiled. Mark the dependency used so cargo's
 // `unused_dependencies` lint stays quiet.
-#[cfg(all(feature = "rustls", feature = "vendored-openssl"))]
+#[cfg(all(feature = "rustls-no-provider", feature = "vendored-openssl"))]
 use openssl_probe as _;
 
 cfg_if::cfg_if! {
-    if #[cfg(feature = "rustls")] {
+    if #[cfg(feature = "rustls-no-provider")] {
         mod rustls_tls_stream;
 
         pub(crate) use rustls_tls_stream::TlsStream;

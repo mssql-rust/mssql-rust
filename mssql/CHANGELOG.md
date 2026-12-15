@@ -14,6 +14,17 @@ forward.
 
 ## Unreleased
 
+### Added
+
+- Added the `rustls-no-provider` feature flag, enabling the `rustls` TLS
+  backend without compiling `aws-lc-rs` or `aws-lc-sys` (upstream Tiberius
+  #456, #457). Callers supply a `CryptoProvider` per connection via
+  `Config::rustls_crypto_provider` or process-wide via
+  `mssql::rustls::crypto::CryptoProvider::install_default()` before connecting;
+  connecting without a configured provider fails with `Error::Tls`. The
+  existing `rustls` feature retains its `aws-lc-rs` fallback and
+  post-quantum `X25519MLKEM768` preference.
+
 ## Version 4.0.3
 
 Released 2026-12-15.

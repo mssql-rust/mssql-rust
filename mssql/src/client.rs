@@ -6,7 +6,7 @@ mod negotiate;
 
 mod tls;
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]

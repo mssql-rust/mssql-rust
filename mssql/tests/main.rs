@@ -10,7 +10,7 @@
 //! `SSL_CERT_FILE`, which changes trust for the whole process.
 
 #[cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 #[path = "support/tls_trust_native.rs"]

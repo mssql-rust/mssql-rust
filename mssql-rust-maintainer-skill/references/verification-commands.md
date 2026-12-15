@@ -114,6 +114,11 @@ cargo test --no-default-features --features=time
 cargo test --no-default-features --features=rustls
 cargo test --no-default-features --features=rustls-webpki-roots
 cargo test --no-default-features --features=vendored-openssl
+cargo check --lib --no-default-features --features=rustls-no-provider,tds73
+cargo test --manifest-path tests/rustls-provider/Cargo.toml
+cargo test --manifest-path tests/rustls-provider/Cargo.toml --features aws-lc
+cargo test --manifest-path tests/rustls-provider/Cargo.toml --features ring
+cargo test --manifest-path tests/rustls-provider/Cargo.toml --features legacy-rustls
 ```
 
 Windows CI additionally covers `--no-default-features

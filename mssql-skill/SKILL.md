@@ -52,6 +52,7 @@ needs `.compat_write()`. `Config` can also come from an ADO.NET or JDBC string
 ## Feature flags (from `mssql/Cargo.toml`)
 
 Default: `tds73`, `winauth`, `native-tls`. TLS: `native-tls`, `rustls`,
+`rustls-no-provider` (supply your own `CryptoProvider`),
 `rustls-webpki-roots` (implies rustls), `vendored-openssl`. Date/time: `jiff`, `time`
 (the `chrono` feature was removed). Numbers: `rust_decimal`, `bigdecimal`. Named
 instances: `sql-browser-tokio` / `sql-browser-smol`. Auth: `winauth` (Windows SSPI

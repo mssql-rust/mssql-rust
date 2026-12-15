@@ -88,7 +88,7 @@ mod tests {
     use crate::client::AuthMethod;
 
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -602,7 +602,7 @@ mod tests {
     // from tiberius-rs/tiberius bd3251a). Opting out and an omitted keyword
     // stay `NotSupported`.
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]

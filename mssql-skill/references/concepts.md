@@ -94,14 +94,15 @@ one per runtime's own `TcpStream`.
 
 `mssql` compiles in one of three TLS implementations. If more than one is
 enabled by feature flags, exactly one is actually compiled in, at priority
-**`rustls` > `vendored-openssl` > `native-tls`** — this exists specifically
-so enabling an alternative backend on top of the default doesn't produce two
-conflicting `TlsStream` implementations.
+**`rustls` / `rustls-no-provider` > `vendored-openssl` > `native-tls`** —
+this exists specifically so enabling an alternative backend on top of the
+default doesn't produce two conflicting `TlsStream` implementations.
 
 | Backend | Feature | When to pick it |
 | --- | --- | --- |
 | `native-tls` | `native-tls` (default) | Links to the OS's own TLS library (OpenSSL on Linux, Schannel on Windows, Security Framework on macOS). Security patches arrive with OS/library updates, no recompile needed. |
-| `rustls` | `rustls` | Uses AWS-LC by default. Supports TLS 1.3 with Strict encryption on macOS, where native-tls is limited to TLS 1.2. Rebuild to pick up a new TLS version. |
+| `rustls` | `rustls` | Uses AWS-LC by default (with post-quantum hybrid `X25519MLKEM768` preferred on Strict). Supports TLS 1.3 with Strict encryption on macOS, where native-tls is limited to TLS 1.2. Rebuild to pick up a new TLS version. |
+| `rustls` (BYO provider) | `rustls-no-provider` | Same rustls backend without `aws-lc-rs`/`aws-lc-sys` in the dependency graph; supply your own `CryptoProvider` via `Config::rustls_crypto_provider` or `CryptoProvider::install_default()`. |
 | `vendored-openssl` | `vendored-openssl` | Statically links a specific OpenSSL build — useful when you need a consistent, self-contained TLS stack independent of what the OS ships. |
 
 Certificate trust defaults to the OS certificate store. `Config::trust_cert()`

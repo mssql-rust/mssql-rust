@@ -13,13 +13,15 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
+#[cfg(feature = "rustls")]
+use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::{
     rustls::{
         client::{
             danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
             WantsClientCert,
         },
-        crypto::{aws_lc_rs, CryptoProvider},
+        crypto::CryptoProvider,
         pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime},
         ClientConfig, ConfigBuilder, DigitallySignedStruct, Error as RustlsError, RootCertStore,
         SignatureScheme, WantsVerifier,
@@ -315,14 +317,28 @@ fn get_server_name(config: &Config) -> crate::Result<ServerName<'static>> {
 fn client_config(config: &Config) -> crate::Result<ClientConfig> {
     // `Config::rustls_crypto_provider`, else a process-wide provider if
     // the application installed one (`CryptoProvider::install_default`),
-    // e.g. aws-lc-rs or a FIPS provider; otherwise this crate's default,
-    // aws-lc-rs. Ported from upstream Tiberius 7235f4c, with the fallback
-    // at aws-lc-rs.
-    let provider = config
+    // e.g. aws-lc-rs, ring, or a FIPS provider; otherwise fall back to
+    // aws-lc-rs when the `rustls` feature is enabled, or return an error
+    // under `rustls-no-provider` alone. Ported from upstream Tiberius
+    // 7235f4c / PR #456.
+    let provider = match config
         .rustls_crypto_provider
         .clone()
         .or_else(|| CryptoProvider::get_default().cloned())
-        .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
+    {
+        Some(provider) => provider,
+        #[cfg(feature = "rustls")]
+        None => Arc::new(aws_lc_rs::default_provider()),
+        #[cfg(not(feature = "rustls"))]
+        None => {
+            return Err(crate::Error::Tls(
+                "no rustls CryptoProvider configured; set Config::rustls_crypto_provider, \
+                 call CryptoProvider::install_default() before connecting with \
+                 `rustls-no-provider`, or enable the `rustls` feature for the AWS-LC fallback"
+                    .into(),
+            ));
+        }
+    };
 
     // TDS 8.0 Strict (TLS directly on TCP) may negotiate TLS 1.2 or 1.3.
     // The older TDS 7.x handshake (TLS records wrapped in PRELOGIN
@@ -735,6 +751,25 @@ mod handshake_error_tests {
         assert!(matches!(error, Error::Tls(message) if message.contains("handshake failed")));
     }
 
+    #[cfg(not(feature = "rustls"))]
+    #[test]
+    fn missing_crypto_provider_returns_actionable_tls_error() {
+        // Without a per-connection or process-wide provider (assuming no
+        // prior install_default in this test binary), `rustls-no-provider`
+        // returns an actionable TLS error instead of falling back to AWS-LC.
+        if CryptoProvider::get_default().is_none() {
+            let err = match client_config(&Config::new()) {
+                Ok(_) => panic!("expected Error::Tls when no CryptoProvider is configured"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, Error::Tls(ref msg) if msg.contains("rustls_crypto_provider") && msg.contains("CryptoProvider::install_default()")),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "rustls")]
     #[tokio::test]
     async fn certificate_bundle_errors_are_rejected_before_network_io() {
         for (bundle, expected_kind) in [
@@ -763,7 +798,7 @@ mod handshake_error_tests {
 /// crate still builds the `ClientConfig`, so the TLS versions and ALPN stay
 /// its own (TLS-TRUST-4/5). Each handshake runs in memory against a rustls
 /// server that allows TLS 1.2 and 1.3 and offers `tds/8.0`.
-#[cfg(test)]
+#[cfg(all(test, feature = "rustls"))]
 mod component_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

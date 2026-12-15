@@ -13,7 +13,7 @@ use jdbc::*;
 /// A client certificate presented for mutual TLS; see
 /// [`Config::client_certificate`].
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -28,17 +28,17 @@ pub(crate) enum ClientCertSource {
         // Unread when rustls is also enabled: it wins backend selection and
         // rejects PKCS#12. The variant still exists in that build so feature
         // unification can't make `client_certificate_pkcs12` disappear.
-        #[cfg_attr(feature = "rustls", allow(dead_code))]
+        #[cfg_attr(feature = "rustls-no-provider", allow(dead_code))]
         password: zeroize::Zeroizing<String>,
     },
     /// A caller's rustls resolver; see [`Config::rustls_client_cert_resolver`].
-    #[cfg(feature = "rustls")]
+    #[cfg(feature = "rustls-no-provider")]
     RustlsResolver(std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>),
 }
 
 // Hand-written so the PKCS#12 password is never printed by `{:?}` on Config.
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -56,7 +56,7 @@ impl std::fmt::Debug for ClientCertSource {
                 .field("path", path)
                 .field("password", &"<HIDDEN>")
                 .finish(),
-            #[cfg(feature = "rustls")]
+            #[cfg(feature = "rustls-no-provider")]
             Self::RustlsResolver(resolver) => {
                 f.debug_tuple("RustlsResolver").field(resolver).finish()
             }
@@ -84,12 +84,12 @@ pub struct Config {
     pub(crate) encryption: EncryptionLevel,
     pub(crate) trust: TrustConfig,
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
     pub(crate) client_cert: Option<ClientCertSource>,
-    #[cfg(feature = "rustls")]
+    #[cfg(feature = "rustls-no-provider")]
     pub(crate) rustls_crypto_provider:
         Option<std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>>,
     pub(crate) host_name_in_certificate: Option<String>,
@@ -133,7 +133,7 @@ pub(crate) enum TrustConfig {
     #[cfg(feature = "rustls-webpki-roots")]
     WebPkiRoots,
     /// A caller's rustls verifier; see [`Config::rustls_server_cert_verifier`].
-    #[cfg(feature = "rustls")]
+    #[cfg(feature = "rustls-no-provider")]
     RustlsVerifier(std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>),
     TrustAll,
     Default,
@@ -143,7 +143,7 @@ const TRUST_CONFLICT: &str = "'trust_cert', 'trust_cert_ca', 'trust_cert_ca_bund
     'trust_cert_ca_only', 'trust_cert_ca_bundle_only', 'trust_webpki_roots' and \
     'rustls_server_cert_verifier' are mutually exclusive! Only use one.";
 
-#[cfg(feature = "rustls")]
+#[cfg(feature = "rustls-no-provider")]
 const CLIENT_CERT_CONFLICT: &str = "'client_certificate' and 'rustls_client_cert_resolver' \
     are mutually exclusive! Only use one.";
 
@@ -157,25 +157,25 @@ impl Default for Config {
             application_name: None,
             client_name: None,
             #[cfg(any(
-                feature = "rustls",
+                feature = "rustls-no-provider",
                 feature = "native-tls",
                 feature = "vendored-openssl"
             ))]
             encryption: EncryptionLevel::Required,
             #[cfg(not(any(
-                feature = "rustls",
+                feature = "rustls-no-provider",
                 feature = "native-tls",
                 feature = "vendored-openssl"
             )))]
             encryption: EncryptionLevel::NotSupported,
             trust: TrustConfig::Default,
             #[cfg(any(
-                feature = "rustls",
+                feature = "rustls-no-provider",
                 feature = "native-tls",
                 feature = "vendored-openssl"
             ))]
             client_cert: None,
-            #[cfg(feature = "rustls")]
+            #[cfg(feature = "rustls-no-provider")]
             rustls_crypto_provider: None,
             host_name_in_certificate: None,
             auth: AuthMethod::None,
@@ -386,12 +386,12 @@ impl Config {
     /// Files are read when connecting. Ported from upstream Tiberius
     /// (tiberius-rs/tiberius 4a212e7).
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
     pub fn client_certificate(&mut self, cert: impl Into<PathBuf>, key: impl Into<PathBuf>) {
-        #[cfg(feature = "rustls")]
+        #[cfg(feature = "rustls-no-provider")]
         if matches!(self.client_cert, Some(ClientCertSource::RustlsResolver(_))) {
             panic!("{CLIENT_CERT_CONFLICT}");
         }
@@ -410,7 +410,7 @@ impl Config {
         path: impl Into<PathBuf>,
         password: impl Into<String>,
     ) {
-        #[cfg(feature = "rustls")]
+        #[cfg(feature = "rustls-no-provider")]
         if matches!(self.client_cert, Some(ClientCertSource::RustlsResolver(_))) {
             panic!("{CLIENT_CERT_CONFLICT}");
         }
@@ -447,8 +447,11 @@ impl Config {
     ///
     /// # Panics
     /// If another trust setting was set before.
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_server_cert_verifier(
         &mut self,
         verifier: std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>,
@@ -470,8 +473,11 @@ impl Config {
     ///
     /// # Panics
     /// If `client_certificate` or this was called before.
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_client_cert_resolver(
         &mut self,
         resolver: std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>,
@@ -486,15 +492,22 @@ impl Config {
     /// suites, key exchange groups and signature algorithms, for example
     /// a FIPS or custom provider. It doesn't change the trust settings.
     ///
-    /// - Defaults to the process-wide provider, if the application installed
-    ///   one with `CryptoProvider::install_default`, and otherwise to aws-lc-rs.
+    /// - With `rustls`, defaults to the process-wide provider if the application
+    ///   installed one with `CryptoProvider::install_default`, and otherwise to
+    ///   `aws-lc-rs`.
+    /// - With `rustls-no-provider` (and without `rustls`), no built-in default
+    ///   provider is compiled in; either call this setter or install a
+    ///   process-wide provider before connecting.
     ///
     /// The provider must support TLS 1.2, or connecting at any encryption
     /// level but `Strict` fails. rustls backend only.
     ///
     /// [`CryptoProvider`]: tokio_rustls::rustls::crypto::CryptoProvider
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_crypto_provider(
         &mut self,
         provider: std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>,
@@ -1090,7 +1103,7 @@ impl ConfigBuilder {
 
     /// See [`Config::client_certificate`].
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -1115,8 +1128,11 @@ impl ConfigBuilder {
     }
 
     /// See [`Config::rustls_server_cert_verifier`].
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_server_cert_verifier(
         &mut self,
         verifier: std::sync::Arc<dyn tokio_rustls::rustls::client::danger::ServerCertVerifier>,
@@ -1126,8 +1142,11 @@ impl ConfigBuilder {
     }
 
     /// See [`Config::rustls_client_cert_resolver`].
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_client_cert_resolver(
         &mut self,
         resolver: std::sync::Arc<dyn tokio_rustls::rustls::client::ResolvesClientCert>,
@@ -1137,8 +1156,11 @@ impl ConfigBuilder {
     }
 
     /// See [`Config::rustls_crypto_provider`].
-    #[cfg(feature = "rustls")]
-    #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+    #[cfg(feature = "rustls-no-provider")]
+    #[cfg_attr(
+        all(docsrs, feature = "docs"),
+        doc(cfg(feature = "rustls-no-provider"))
+    )]
     pub fn rustls_crypto_provider(
         &mut self,
         provider: std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>,
@@ -1368,7 +1390,7 @@ pub(crate) trait ConfigString {
     }
 
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -1390,7 +1412,7 @@ pub(crate) trait ConfigString {
     }
 
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
@@ -1417,14 +1439,15 @@ pub(crate) trait ConfigString {
     }
 
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
     fn tls_backend_missing() -> crate::Error {
         crate::Error::Tls(
             "encryption was requested (`encrypt=...`) but the crate was compiled without a TLS \
-             backend; enable one of the `native-tls`, `rustls` or `vendored-openssl` features."
+             backend; enable one of the `native-tls`, `rustls`, `rustls-no-provider`, or \
+             `vendored-openssl` features."
                 .to_string(),
         )
     }
@@ -1532,7 +1555,7 @@ mod tests {
         assert_eq!("localhost:1444", config.get_addr());
     }
 
-    #[cfg(feature = "rustls")]
+    #[cfg(feature = "rustls-no-provider")]
     #[test]
     fn client_certificate_debug_lists_paths_without_secret_material() {
         let mut config = Config::new();
@@ -1542,7 +1565,7 @@ mod tests {
         assert!(shown.contains("client.key"), "{shown}");
     }
 
-    #[cfg(feature = "rustls")]
+    #[cfg(feature = "rustls-no-provider")]
     #[test]
     fn builder_exercises_every_chainable_setting() {
         use std::time::Duration;

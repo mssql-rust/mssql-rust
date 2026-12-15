@@ -1,7 +1,7 @@
 #![cfg(all(
     unix,
     any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )
@@ -51,7 +51,7 @@ fn server() -> (&'static str, u16) {
 
 #[test]
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -87,7 +87,7 @@ fn connect_to_custom_cert_instance_ado() -> Result<()> {
 
 #[test]
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -129,7 +129,7 @@ fn connect_to_custom_cert_instance_jdbc() -> Result<()> {
 // an equivalent certificate.
 #[test]
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -172,7 +172,7 @@ fn connect_to_custom_cert_instance_via_bundle_bytes() -> Result<()> {
 // and trusted.
 #[test]
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -287,7 +287,7 @@ fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -
 // cleartext PRELOGIN packet instead.
 #[test]
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]

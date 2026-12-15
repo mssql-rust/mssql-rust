@@ -137,9 +137,15 @@ Group these so users take one migration, not several.
    and 2025 CU11.
 3. [x] **Fresh dependency resolution.** Done: `cfc9328` and `002223e`.
    Restored test builds and checked the refreshed graph with cargo-deny.
-4. [ ] **#456 / #457 — allow applications to supply the rustls provider.**
-   There are now concrete requests to omit AWS-LC from the dependency
-   graph. Keep the existing `rustls` defaults and backend selection intact.
+4. [x] **#456 / #457 — allow applications to supply the rustls provider.**
+   Added `rustls-no-provider`, keeping `rustls` (`aws-lc-rs` +
+   `prefer-post-quantum`) and backend priority intact. Done: see commit
+   "feat(tls): add provider-neutral rustls-no-provider feature (upstream
+   #456, #457)". Verified via `cargo tree` (zero crypto backends),
+   `tests/rustls-provider` contracts (`default`, `aws-lc`, `ring`,
+   `legacy-rustls`), MSRV 1.98, `cargo deny check`, and live SQL Server
+   2022 CU27 (`16.0.4315.2`); SQL Server 2025 CU11 on port 11433 could not
+   be re-run because another local container bound 11433.
    - [x] Verify provider precedence through the driver. Done: `2b866f5`.
 
 ## Next breaking window

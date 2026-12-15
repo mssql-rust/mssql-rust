@@ -8,7 +8,7 @@
 //! only, and these backends always trusted the system roots as well.
 //! (rustls is covered by tests/tls_local.rs.)
 #![cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
 

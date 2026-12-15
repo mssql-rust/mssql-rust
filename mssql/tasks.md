@@ -428,11 +428,10 @@ Every item below got a full-diff review on 2026-11-29. Its decision is
 recorded in the "Upstream triage, 2026-11-29" section that follows. The
 entries stay here unchecked as the record of the first pass.
 
-- [ ] **#456 — provider-neutral rustls feature.** Full-diff review still needs
-  completion against this fork's Ring-fallback implementation. If built, add
-  the feature to the crate/site `llms.json` and `llms.txt`, README, maintainer
-  feature docs and the CI matrix; verify the dependency graph contains no
-  crypto backend and test caller-installed Ring/AWS-LC providers.
+- [x] **#456 — provider-neutral rustls feature.** Full-diff review
+  completed and implemented as `rustls-no-provider` (see 2026-12-15
+  entry below). Updated README, skills, crate/site `llms.json`, and CI
+  (`clippy`, `msrv`, and `rustls-provider-contract` job).
 - [ ] **#458 — per-login external authentication + SPN override.** Full diff
   read. Additive and well isolated with a scripted TDS server, but the actual
   Kerberos exchange was not live-tested upstream. Re-review the empty-token and
@@ -744,17 +743,16 @@ findings are in [`issues.md`](issues.md)'s matching section.
   4.0 window, after #475, once a SQL Server 2025 (17.0 CU11+) image runs on
   this host or in CI. #413's entry records the ARM/QEMU crash that may block
   this.
-- [ ] **#456 (+ issue #457) — provider-neutral rustls.** Updated 2026-12-07:
+- [x] **#456 (+ issue #457) — provider-neutral rustls.** Updated 2026-12-07:
   `a8a0647` and `0c08132` switched the `rustls` backend from `ring` to
   `aws-lc-rs` (with `prefer-post-quantum` for `X25519MLKEM768`), and
   `deny.toml` now bans `ring`. A process-installed or per-`Config` provider
   is already honoured (`rustls_tls_stream.rs`, `Config::rustls_crypto_provider`).
   What remains is a provider-neutral feature that also drops `aws-lc-rs`,
   for `aws-lc-fips`, `rustls-openssl` or `symcrypt` users. Porting it
-  means renaming 78 `feature = "rustls"` gates across 11 files, including
-  the backend-priority gates (`tls_stream.rs`). **Move to Build**
-  when someone asks for a `rustls` build without `aws-lc-rs`.
-  Condition met on recheck, see the 2026-12-15 entry below.
+  means renaming `feature = "rustls"` gates, including
+  the backend-priority gates (`tls_stream.rs`). **Done**: see the
+  2026-12-15 entry below.
 - [ ] **#458 (external-auth trait).** `ExternalAuth`/`AuthFuture` would be
   a lasting public trait commitment. As written it sends follow-up tokens as
   0x10, not 0x11 (contrary to this fork's #351 fix). It filters empty tokens,
@@ -826,18 +824,27 @@ proposals against 4.0.2.
 
 ### Build with modifications
 
-- [ ] **#456 / #457 — provider-neutral rustls.** The OpenTelemetry and
-  Voltius use cases now meet the earlier condition to build without
-  `aws-lc-sys`. Preserve AWS-LC and `prefer-post-quantum` on `rustls`,
-  and keep `ring` out of the graph. The opt-in backend should use
-  `Config::rustls_crypto_provider` first, then an installed provider,
-  and return a TLS error if neither exists. Check a downstream build
-  without dev-dependencies so feature unification cannot mask a backend.
-  - [x] Verify existing provider selection. Done: `2b866f5`. Tested
-    the actual client configuration with a fallback, an installed
-    provider in an isolated process and a per-connection override.
-    All 637 rustls library tests passed. The unchanged connection path
-    also passed live on SQL Server 2022 and 2025 CU11 (Strict).
+- [x] **#456 / #457 — provider-neutral rustls.** Added
+  `rustls-no-provider`, removing `aws_lc_rs` from `tokio-rustls` default
+  features and moving `tokio-rustls/aws_lc_rs` + `rustls_`
+  (`prefer-post-quantum`) onto `rustls = ["rustls-no-provider", ...]`.
+  Updated TLS-availability, priority, and component API gates to
+  `feature = "rustls-no-provider"`. `client_config` resolves
+  `Config::rustls_crypto_provider` -> `CryptoProvider::get_default()` ->
+  `aws_lc_rs` (`rustls`) or `Error::Tls` (`rustls-no-provider` alone).
+  Added excluded downstream workspace `tests/rustls-provider/` to prevent
+  `azure_core` dev-dependency unification from masking `aws-lc-rs` and to
+  keep `ring` out of `mssql/Cargo.lock` (`deny.toml`).
+  - [x] Verify existing provider selection. Done: `2b866f5`.
+  - [x] Verify `rustls-no-provider` graph and provider contracts. Done: see
+    commit "feat(tls): add provider-neutral rustls-no-provider feature
+    (upstream #456, #457)". Checked `cargo tree` (zero crypto backends),
+    isolated contract tests under `RUSTFLAGS="-Dwarnings"` (`default`,
+    `aws-lc`, `ring`, `legacy-rustls`), MSRV `1.98`, `clippy`, `cargo deny
+    check`, `cargo audit`, and live SQL Server 2022 CU27 (`16.0.4315.2`,
+    both `aws-lc` and `ring` via `rustls-no-provider` plus `native-tls`,
+    `rustls`, `vendored-openssl` suites). SQL Server 2025 CU11 on port
+    11433 could not be re-run because an unrelated container bound 11433.
 
 ### Defer
 

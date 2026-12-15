@@ -64,6 +64,8 @@ jobs:
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --no-default-features --features=rustls-no-provider,tds73 -- -D warnings
+          cargo check --lib --no-default-features --features=rustls-no-provider,tds73
           cargo clippy --workspace --all-targets --features=all -- -D warnings
           cargo clippy --workspace --all-targets --all-features -- -D warnings
       # Windows builds with a Unix-only auth backend and no `winauth`. Only
@@ -114,7 +116,10 @@ jobs:
       - name: Check MSRV
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.name }}
-        run: cargo check --all-targets --workspace
+        run: |
+          cargo check --all-targets --workspace
+          cargo check --lib --no-default-features --features=rustls-no-provider,tds73
+          cargo check --manifest-path tests/rustls-provider/Cargo.toml --tests
 
   cargo-test-linux:
     runs-on: ubuntu-latest
@@ -545,3 +550,24 @@ jobs:
       - name: Stop Lima VM
         if: always()
         run: limactl stop --force mssql-ci || true
+
+  rustls-provider-contract:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-Dwarnings"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: "mssql/tests/rustls-provider -> target"
+      - name: Verify rustls-no-provider dependency graph and provider contracts
+        run: |
+          cargo test --manifest-path tests/rustls-provider/Cargo.toml
+          cargo test --manifest-path tests/rustls-provider/Cargo.toml --features aws-lc
+          cargo test --manifest-path tests/rustls-provider/Cargo.toml --features ring
+          cargo test --manifest-path tests/rustls-provider/Cargo.toml --features legacy-rustls

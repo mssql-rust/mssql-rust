@@ -12,7 +12,7 @@
 //! ignore `SSL_CERT_FILE`, and vendored OpenSSL on Windows doesn't take
 //! its default roots from it either.
 #![cfg(all(
-    not(feature = "rustls"),
+    not(feature = "rustls-no-provider"),
     unix,
     any(
         feature = "vendored-openssl",

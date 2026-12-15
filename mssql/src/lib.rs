@@ -211,11 +211,11 @@
 //!
 //! # TLS
 //!
-//! When compiled with a TLS feature (`native-tls` by default, or `rustls`
-//! and `vendored-openssl` as alternatives), traffic is encrypted for all
-//! [`EncryptionLevel`]s except `Off`/`NotSupported`. TLS is handled with the
-//! given `TcpStream`, so it works the same regardless of which runtime
-//! connected it.
+//! When compiled with a TLS feature (`native-tls` by default, or `rustls`,
+//! `rustls-no-provider`, and `vendored-openssl` as alternatives), traffic is
+//! encrypted for all [`EncryptionLevel`]s except `Off`/`NotSupported`. TLS is
+//! handled with the given `TcpStream`, so it works the same regardless of
+//! which runtime connected it.
 //!
 //! Server certificate trust defaults to the operating system's certificate
 //! store; [`Config::trust_cert`] disables validation entirely (development
@@ -227,7 +227,10 @@
 //! useful in minimal containers that don't ship one. On rustls,
 //! `Config::rustls_server_cert_verifier`, `rustls_client_cert_resolver` and
 //! `rustls_crypto_provider` take a caller's own rustls components; the crate
-//! still chooses the TLS versions and ALPN.
+//! still chooses the TLS versions and ALPN. With `rustls-no-provider`, no
+//! built-in crypto provider is linked automatically, so callers supply one
+//! per connection via `Config::rustls_crypto_provider` or process-wide via
+//! [`rustls::crypto::CryptoProvider::install_default`].
 //!
 //! [`EncryptionLevel::Strict`] additionally implements TDS 8.0's mandatory
 //! encryption: the TLS handshake happens *before* any TDS bytes at all
@@ -383,8 +386,11 @@ pub use uuid::Uuid;
 /// [`Config::rustls_crypto_provider`] take. Use it rather than a direct
 /// `rustls` dependency, so the versions can't drift apart. A rustls major
 /// release will need an `mssql` major release.
-#[cfg(feature = "rustls")]
-#[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rustls")))]
+#[cfg(feature = "rustls-no-provider")]
+#[cfg_attr(
+    all(docsrs, feature = "docs"),
+    doc(cfg(feature = "rustls-no-provider"))
+)]
 pub use tokio_rustls::rustls;
 
 use sql_read_bytes::*;

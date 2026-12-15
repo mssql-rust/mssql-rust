@@ -1,7 +1,7 @@
 #[cfg(all(windows, feature = "winauth"))]
 use crate::client::negotiate::{Account, Negotiate};
 #[cfg(any(
-    feature = "rustls",
+    feature = "rustls-no-provider",
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
@@ -127,7 +127,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // already be wrapped in TLS before the connection struct below is
         // even built.
         #[cfg(any(
-            feature = "rustls",
+            feature = "rustls-no-provider",
             feature = "native-tls",
             feature = "vendored-openssl"
         ))]
@@ -153,7 +153,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         };
 
         #[cfg(not(any(
-            feature = "rustls",
+            feature = "rustls-no-provider",
             feature = "native-tls",
             feature = "vendored-openssl"
         )))]
@@ -163,7 +163,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             // LOGIN7 credentials are written.
             if config.encryption != EncryptionLevel::NotSupported {
                 return Err(crate::Error::Tls(format!(
-                    "EncryptionLevel::{:?} requires a TLS feature (rustls, native-tls, or vendored-openssl) to be enabled",
+                    "EncryptionLevel::{:?} requires a TLS feature (rustls, rustls-no-provider, native-tls, or vendored-openssl) to be enabled",
                     config.encryption
                 )));
             }
@@ -298,7 +298,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -318,7 +318,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
@@ -871,7 +871,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
     /// Implements the TLS handshake with the SQL Server.
     #[cfg(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
@@ -938,7 +938,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
     /// Implements the TLS handshake with the SQL Server.
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
@@ -958,7 +958,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             | EncryptionLevel::Required
             | EncryptionLevel::Strict => {
                 Err(crate::Error::Tls(
-                    "TLS encryption was requested (or negotiated with the server), but no TLS feature (rustls, native-tls, or vendored-openssl) is enabled".into(),
+                    "TLS encryption was requested (or negotiated with the server), but no TLS feature (rustls, rustls-no-provider, native-tls, or vendored-openssl) is enabled".into(),
                 ))
             }
         }
@@ -1463,7 +1463,7 @@ mod timeout_tests {
     }
 
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
@@ -1485,7 +1485,7 @@ mod timeout_tests {
     }
 
     #[cfg(not(any(
-        feature = "rustls",
+        feature = "rustls-no-provider",
         feature = "native-tls",
         feature = "vendored-openssl"
     )))]
@@ -1546,7 +1546,7 @@ mod timeout_tests {
             .unwrap();
 
         #[cfg(any(
-            feature = "rustls",
+            feature = "rustls-no-provider",
             feature = "native-tls",
             feature = "vendored-openssl"
         ))]
@@ -1560,7 +1560,7 @@ mod timeout_tests {
         }
 
         #[cfg(not(any(
-            feature = "rustls",
+            feature = "rustls-no-provider",
             feature = "native-tls",
             feature = "vendored-openssl"
         )))]
