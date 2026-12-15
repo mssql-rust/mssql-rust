@@ -29,6 +29,12 @@ context for this fork's positioning but not itself an action item.
   so `encrypt=true` in a connection string still went cleartext. Found
   while triaging upstream Tiberius 0.13.0, which fixed exactly this
   (tiberius-rs/tiberius `bd3251a`). Ported in `b1e9372`.
+  **Rechecked 2026-12-15.** Negotiation in a build without TLS always
+  returned `NotSupported`, so the guard in `tls_handshake` could never see
+  a direct API request. Done: `bad863b`. Check the configured level before
+  PRELOGIN. A recording transport confirms that `Off` (login encryption),
+  `On`, `Required` and `Strict` all fail with zero bytes written. The
+  plaintext suite passed live on SQL Server 2022.
 - [x] **#316** — Reading a legitimate, in-spec `datetime` value before 1900
   (e.g. `1899-12-30`) panics via an `i32→u64` cast overflow in
   `src/tds/time/time.rs` (`from_days(dt.days as u64, 1900)`). SQL Server's
@@ -409,7 +415,12 @@ recorded in place under "Build with modifications", not left in Defer.
 scoped out and built. What's left to build, if wanted: the rest of the
 "Defer" list.
 
-## native-tls fails the TLS handshake on macOS (local only)
+## macOS native-tls handshake failure (resolved)
+
+- [x] Done: `49fdabc`. Security.framework flushed after each TLS record.
+  SQL Server expected a complete handshake flight in one PRELOGIN message.
+  Verified live on macOS with SQL Server 2022 and 2025, and rechecked
+  against 2022 on 2026-12-15. The original investigation follows.
 
 Found 2026-11-18 while verifying 2.0.0. On this Mac (Darwin 27), every
 encrypted connection through the `native-tls` backend (Security.framework)
@@ -562,7 +573,8 @@ build order is in [`plan.md`](plan.md).
   isn't. With the new certificate in the container, native-tls still fails
   every live test against Azure SQL Edge, and `main` fails the same way.
   `TrustServerCertificate=true` skips certificate validation there anyway.
-  That note stays open. Original finding: Probed with `openssl s_server`:
+  The separate handshake issue was fixed in `49fdabc`. Original finding:
+  Probed with `openssl s_server`:
   Security.framework fails with "The validity period in the certificate
   exceeds the maximum allowed". `docker/certs/mtls/` runs to 2036, and the
   SQL Server test certificate (`docker/certs/server.crt`) is also
@@ -720,3 +732,23 @@ fix. Each was already triaged here on 2026-11-29. Status:
     A `FOR JSON` row is about 2 KB, so that doesn't affect this workload.
   - `row.try_get::<Vec<u8>, _>` not compiling, which #476 mentions, is
     #169, deferred above.
+
+## Upstream issue triage, 2026-12-15 (tiberius-rs/tiberius)
+
+Read both issue threads and checked the reports against 4.0.2.
+
+### Already resolved
+
+- [x] **#480 — server error text in production logs.** Done: `a4676e8`.
+  The ERROR event carries only code, state, class and line. Text remains
+  available at DEBUG and in the returned error. Re-ran the capture test
+  `server_message_text_is_not_logged_above_debug`.
+
+### Build now
+
+- [x] **#481 — nullable smallmoney reported as money.** Done: `a53723d`.
+  Reproduced with both the metadata unit test and a live SQL Server 2022
+  query. Both types use MONEYN. Its declared width distinguishes
+  `Money4` (4 bytes) from `Money` (8 bytes), including on NULL rows.
+  Tested every possible width byte and verified exact values and NULLs
+  in `tests/money.rs` on SQL Server 2022 and 2025 CU11.

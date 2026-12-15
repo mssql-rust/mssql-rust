@@ -462,11 +462,14 @@ entries stay here unchecked as the record of the first pass.
 
 ## Dependency follow-up
 
-- [ ] Re-run the repaired weekly Cargo update. A local non-writing
+- [x] Re-run the repaired weekly Cargo update locally. Done: `cfc9328`,
+  `002223e` (2026-12-15). The ignored lockfile picked up 40 compatible
+  updates including p521 0.14.1. Fixed the clean test build, checked
+  cargo-deny and cargo-audit, and removed obsolete audit exceptions.
+  The earlier non-writing
   `cargo update --dry-run` found 12 compatible lockfile updates (`bytes`,
   `clap`, `clap_lex`, `jiff`, `jiff-core`, `jiff-static`, `rand`, `regex`,
-  `regex-automata`, `regex-syntax`, `uuid`, `zeroize`). Apply and verify those
-  in a separate dependency-only change; do not mix them into the fixes above.
+  `regex-automata`, `regex-syntax`, `uuid`, `zeroize`).
 - [x] The site dependency audit was clean: `npm outdated --json` returned an
   empty object.
 
@@ -751,6 +754,7 @@ findings are in [`issues.md`](issues.md)'s matching section.
   means renaming 78 `feature = "rustls"` gates across 11 files, including
   the backend-priority gates (`tls_stream.rs`). **Move to Build**
   when someone asks for a `rustls` build without `aws-lc-rs`.
+  Condition met on recheck, see the 2026-12-15 entry below.
 - [ ] **#458 (external-auth trait).** `ExternalAuth`/`AuthFuture` would be
   a lasting public trait commitment. As written it sends follow-up tokens as
   0x10, not 0x11 (contrary to this fork's #351 fix). It filters empty tokens,
@@ -805,3 +809,48 @@ findings are in [`issues.md`](issues.md)'s matching section.
 - **#455** — upstream's own dev→main release pipeline. This fork already
   publishes through OIDC trusted publishing (`publish.yml`). No
   CI hunk was worth taking.
+
+## Upstream PR triage, 2026-12-15 (tiberius-rs/tiberius)
+
+Reviewed the new PRs and rechecked the changed dependency and provider
+proposals against 4.0.2.
+
+### Reject
+
+- [ ] **#482 — skip TLS when one peer sends OFF and the other NOT_SUP.**
+  In particular, a caller requesting `EncryptionLevel::Off` still expects
+  login encryption. Skipping the handshake here would silently expose
+  credentials. Keep plaintext an explicit choice. Reviewing this path
+  also exposed the separate no-backend API bug in issue #305, fixed in
+  `bad863b` with a zero-write test and live plaintext verification.
+
+### Build with modifications
+
+- [ ] **#456 / #457 — provider-neutral rustls.** The OpenTelemetry and
+  Voltius use cases now meet the earlier condition to build without
+  `aws-lc-sys`. Preserve AWS-LC and `prefer-post-quantum` on `rustls`,
+  and keep `ring` out of the graph. The opt-in backend should use
+  `Config::rustls_crypto_provider` first, then an installed provider,
+  and return a TLS error if neither exists. Check a downstream build
+  without dev-dependencies so feature unification cannot mask a backend.
+  - [x] Verify existing provider selection. Done: `2b866f5`. Tested
+    the actual client configuration with a fallback, an installed
+    provider in an isolated process and a per-connection override.
+    All 637 rustls library tests passed. The unchanged connection path
+    also passed live on SQL Server 2022 and 2025 CU11 (Strict).
+
+### Defer
+
+- [ ] **#464 — sspi 0.24.** The revised PR now targets 0.24 for pkcs1
+  compatibility. A scratch build passed on Rust 1.98 and 1.100.1, but
+  `impl From<sspi::Error> for Error` exposes the version on Unix with
+  `sspi-rs`. A downstream crate using that conversion with sspi 0.23.1
+  compiled against 4.0.2. With the proposed bump, Cargo could not even
+  resolve the two exact picky prereleases together. Revisit at the next
+  major release. No live authentication test was run for this experiment.
+- [ ] **#483 — precomputed Kerberos token.** The one-shot AP-REQ path
+  copies the token and skips processing the final SSPI response via
+  `flush_done`. It cannot handle a continuation and does not implement
+  #458's provider interface. Revisit with a KDC and a domain-joined
+  server to verify completion, replay handling and failure responses.
+  Keep token bytes out of logs and avoid retaining extra copies.

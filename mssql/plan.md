@@ -4,7 +4,7 @@ This file orders the open work from [`tasks.md`](tasks.md) (upstream pull
 requests) and [`issues.md`](issues.md) (upstream issues) into releases. Those
 two files hold each item's full assessment and evidence. This file holds only
 the order, the release each item belongs to, and why. Last revised
-2026-11-29, after the upstream triage of that date. Check items off here
+2026-12-15, after the upstream triage of that date. Check items off here
 **and** in the source file when they land.
 
 Priority rule, as everywhere in this fork: security and data integrity
@@ -56,8 +56,8 @@ first.
     (issues.md, found 2026-11-29). Done: see commit "Issue the TLS test
     certificates for 397 days". Renew by 2027-11-14, when `customCA.crt`
     expires (see `docker/certs/README.md`). The older macOS native-tls
-    failure against SQL Server has a different cause and stays open in
-    issues.md.
+    failure against SQL Server was a separate handshake framing bug.
+    Done: `49fdabc`, verified live on macOS.
 12. [x] **Investigate the vendored-openssl `custom-cert` flake** (issues.md,
     found 2026-11-29). Investigated: an Azure SQL Edge bug, triggered by the
     TLS alert OpenSSL sends when the test rejects the certificate. Fixed by
@@ -127,12 +127,33 @@ Group these so users take one migration, not several.
    here because it builds on 4.0's strict UTF-16 default. Verified live on
    SQL Server 2022 and 2025 CU11.
 
+## After 4.0.2
+
+1. [x] **#305 — reject encryption requests without a TLS backend** before
+   sending PRELOGIN. Done: `bad863b`, tested with a recording transport
+   and the plaintext suite on SQL Server 2022.
+2. [x] **#481 — distinguish nullable smallmoney from money.** Done:
+   `a53723d`, verified with decoder tests and live on SQL Server 2022
+   and 2025 CU11.
+3. [x] **Fresh dependency resolution.** Done: `cfc9328` and `002223e`.
+   Restored test builds and checked the refreshed graph with cargo-deny.
+4. [ ] **#456 / #457 — allow applications to supply the rustls provider.**
+   There are now concrete requests to omit AWS-LC from the dependency
+   graph. Keep the existing `rustls` defaults and backend selection intact.
+   - [x] Verify provider precedence through the driver. Done: `2b866f5`.
+
+## Next breaking window
+
+- [ ] **#464 — update sspi.** The public error conversion ties callers
+  to the same incompatible 0.x line. Re-evaluate alongside the public
+  `bigdecimal` 0.3 → 0.4 transition.
+
 ## Waiting on a condition (re-check each pass)
 
 | Item | Moves to Build when |
 | --- | --- |
-| #456 provider-neutral rustls feature | someone asks for a build without `aws-lc-rs` (e.g. `aws-lc-fips`, `rustls-openssl`, `symcrypt`) — `a8a0647`/`0c08132` already switched `rustls` from `ring` to `aws-lc-rs` (`prefer-post-quantum`) and `deny.toml` bans `ring` |
 | #458 external-auth trait | #465's internal SSPI loop has landed **and** someone asks for a pluggable provider |
+| #483 caller-supplied Kerberos token | a KDC and domain-joined SQL Server are available to verify the exchange, including the server's final response |
 | #30 prepared statements | someone shows a workload where `sp_executesql` plan reuse falls short |
 | #54 Always Encrypted | a funded design, an external crypto review, and Microsoft test vectors exist |
 | #169 owned `FromSql` | revisit as `Row::take` only if asked again |
