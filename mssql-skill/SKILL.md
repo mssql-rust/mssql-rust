@@ -45,7 +45,7 @@ needs `.compat_write()`. `Config` can also come from an ADO.NET or JDBC string
 `Config` (connection settings, timeouts: handshake 15s, command 30s), `Client`
 (`query`, `execute`, `bulk_insert*`, `call_procedure`, `column_metadata`,
 `begin_transaction*`/`commit_transaction`/`rollback_transaction`/savepoints),
-`Query` (dynamic binding, `Query::placeholders` for `IN` lists, 2100-parameter cap),
+`Query` (dynamic binding, `Query::placeholders` for `IN` lists, 2098-parameter cap),
 `Row` (`get` panics on mismatch, `try_get` returns `Result`), `ColumnData` with
 `FromSql`/`ToSql`. Placeholders are `@P1`, `@P2`, ... Each value is nullable via `Option`.
 
@@ -70,7 +70,7 @@ mssql = { version = "4", default-features = false, features = ["rustls", "tds73"
 `ca_certificate_bundle.rs`, `webpki_roots.rs`, `redirects.rs`, `serde_json.rs`.
 Run one with `cd mssql && cargo run --example tokio`.
 
-## Notes on recent behavior (unreleased on `release/4.0`; see `mssql/CHANGELOG.md`)
+## Behavior since 4.0
 
 Public enums (`QueryItem`, `ColumnType`, `TypeInfo`, `AuthMethod`, `EncryptionLevel`,
 `Error`) are `#[non_exhaustive]` - add a wildcard `_` arm to every `match`. UTF-16 text

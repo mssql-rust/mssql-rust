@@ -62,7 +62,7 @@ installed):
 
 ```sh
 ./docker/test-server.sh up      # build, start, wait until it accepts connections
-export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true'
+export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true'
 cargo test
 ./docker/test-server.sh down    # stop and remove when done
 ```
@@ -75,31 +75,36 @@ and macOS jobs use.
 
 ## Testing against SQL Server 2022/2025 on Apple Silicon
 
-Only Azure SQL Edge runs natively on arm64. The 2022 and 2025 images are
-x86-64-only, segfault under podman/QEMU, and run fine under **Docker Desktop
-with Settings → General → "Use Rosetta for x86_64/amd64 emulation"** on:
+Use the project's pinned image on x86-64. For a separate test server,
+choose a free port and unused container name (SS25-2/5/6):
 
 ```sh
-docker --context desktop-linux run -d --name mssql-2025 --platform linux/amd64 \
-  -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=<YourStrong@Passw0rd>' -p 1436:1433 \
-  mcr.microsoft.com/mssql/server:2025-latest
-export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1436;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true'
+export IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435
+./docker/test-server.sh up
+export MSSQL_TEST_CONNECTION_STRING="server=tcp:localhost,$PORT;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true"
 cargo test --no-default-features --features rustls,tds73
+./docker/test-server.sh down
 ```
+
+On Apple silicon, SQL Server 2022 works under Rosetta in Podman. The
+2025 Linux image failed under Rosetta on the project host. Use the
+provisioned Windows VM or x86-64 CI for 2025. Record the CU from
+`SELECT @@VERSION` for each live run. See
+[the SQL Server 2025 spec](../../mssql/spec/sql-server-2025-testing/index.md).
 
 A real TDS 8.0 Strict login (`tests/strict.rs`, opt-in through
 `MSSQL_TEST_STRICT_CONNECTION_STRING=...;encrypt=strict;TrustServerCertificateCA=<cert>`)
 needs the server started with `--hostname localhost`, plus an `mssql.conf` with
 `tlscert`/`tlskey` (CN/SAN `localhost`, `keyUsage=digitalSignature,keyEncipherment`,
 `extendedKeyUsage=serverAuth`, `CA:FALSE`) and `tlsprotocols = 1.2,1.3`.
-Verified on SQL Server 2025. SQL Server 2022 on Linux refused Strict here
+Verified on SQL Server 2025 CU11. SQL Server 2022 on Linux refused Strict here
 (error 17821) with the same certificate.
 
 ## The feature-flag matrix CI actually exercises
 
 Touching TLS, date/time, or decimal handling is not fully checked by the
 default build alone. CI's `cargo-test-linux` job runs the full cross
-product of SQL Server versions (2017, 2019, 2022, azure-sql-edge) against:
+product of SQL Server versions (2017, 2019, 2022, 2025, azure-sql-edge) against:
 
 ```sh
 cargo test --features=all
@@ -121,10 +126,8 @@ to what changed, not necessarily all of them — but if the change touches a
 shared code path (e.g. `Config` parsing, the TLS-backend-selection logic),
 run at least one leg per TLS backend.
 
-If the `serde` feature is involved, its tests are gated behind
-`required-features = ["serde"]` in `Cargo.toml`'s `[[test]]` entry for
-`tests/serde.rs` — `cargo test --features=all` or
-`cargo test --features=serde` both cover it; plain `cargo test` does not.
+The `serde` tests are a feature-gated module in `tests/main.rs`.
+Run them with `cargo test --features serde --test main serde_tests::`.
 
 ## Security-relevant checks
 

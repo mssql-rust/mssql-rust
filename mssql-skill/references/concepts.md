@@ -101,7 +101,7 @@ conflicting `TlsStream` implementations.
 | Backend | Feature | When to pick it |
 | --- | --- | --- |
 | `native-tls` | `native-tls` (default) | Links to the OS's own TLS library (OpenSSL on Linux, Schannel on Windows, Security Framework on macOS). Security patches arrive with OS/library updates, no recompile needed. |
-| `rustls` | `rustls` | Pure Rust, no dynamic system dependency. **Recommended on macOS**: Security Framework doesn't work correctly with SQL Server's TLS settings there. Needs a rebuild to pick up a new TLS version. |
+| `rustls` | `rustls` | Uses AWS-LC by default. Supports TLS 1.3 with Strict encryption on macOS, where native-tls is limited to TLS 1.2. Rebuild to pick up a new TLS version. |
 | `vendored-openssl` | `vendored-openssl` | Statically links a specific OpenSSL build — useful when you need a consistent, self-contained TLS stack independent of what the OS ships. |
 
 Certificate trust defaults to the OS certificate store. `Config::trust_cert()`
@@ -121,6 +121,9 @@ handshake happens *before* any TDS bytes, closing a downgrade window;
 needs SQL Server 2022+ or Azure SQL — see
 [`examples/strict_encryption.rs`](../../mssql/examples/strict_encryption.rs)),
 `Off` (only login is encrypted), and `NotSupported` (nothing is encrypted).
+Without a TLS backend the default is `NotSupported`. In the working tree,
+explicitly selecting any other level through `Config::encryption` fails
+before PRELOGIN. See the security entry in the changelog.
 
 ## Choosing an authentication method
 

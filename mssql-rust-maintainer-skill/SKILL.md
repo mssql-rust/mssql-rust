@@ -34,13 +34,13 @@ Live tests (protocol, bulk insert, auth, TLS changes need them):
 
 ```sh
 ./docker/test-server.sh up        # podman or docker, default azure-sql-edge (arm64 and x86_64)
-export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true'
+export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true'
 cargo test
 ./docker/test-server.sh down
 IMAGE=mssql-2025 NAME=mssql-test-2025 PORT=1435 ./docker/test-server.sh up   # full 2017..2025 images are x86_64 only
 ```
 
-On Apple silicon the full images need Rosetta in the Podman machine (`podman machine init --rosetta`); they crash under QEMU. See `mssql/spec/sql-server-2025-testing`. Tests that need a server are opt-in by env var (`MSSQL_TEST_CONNECTION_STRING`; Strict TLS uses `MSSQL_TEST_STRICT_CONNECTION_STRING`). CI runs a feature matrix: `--features=all`, `--no-default-features` with each of `jiff`, `time`, `rustls`, `rustls-webpki-roots`, `vendored-openssl`; `serde` tests need `--features serde` or `all`. Touching Config parsing or TLS selection: run one leg per TLS backend.
+On Apple silicon the full images need Rosetta in the Podman machine (`podman machine init --rosetta`); they crash under QEMU. See `mssql/spec/sql-server-2025-testing`. Set `MSSQL_TEST_CONNECTION_STRING` explicitly. Many tests default to localhost:1433. The Strict login test requires `MSSQL_TEST_STRICT_CONNECTION_STRING`. CI runs a feature matrix: `--features=all`, `--no-default-features` with each of `jiff`, `time`, `rustls`, `rustls-webpki-roots`, `vendored-openssl`; `serde` tests need `--features serde` or `all`. Touching Config parsing or TLS selection: run one leg per TLS backend.
 
 ## Discipline
 
@@ -58,7 +58,7 @@ Version lives in `mssql/Cargo.toml` (single source of truth; releases tagged `vX
 ## Pitfalls
 
 - Never use Docker Desktop or Ollama in this project's workflow; prefer podman.
-- A `cargo test` without a server skips most coverage; say so when claiming "tested".
+- For offline tests run `cargo test --lib`. A plain `cargo test` may attempt live logins even without a connection string.
 - `async-std` support was removed (use smol); `chrono` feature was removed (use `jiff` or `time`).
 
 ## Checklists
