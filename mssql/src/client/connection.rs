@@ -158,10 +158,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             feature = "vendored-openssl"
         )))]
         let transport = {
-            if config.encryption == EncryptionLevel::Strict {
-                return Err(crate::Error::Tls(
-                    "EncryptionLevel::Strict requires a TLS feature (rustls, native-tls, or vendored-openssl) to be enabled".into(),
-                ));
+            // Check the caller's choice before PRELOGIN. In this build
+            // negotiated_encryption always returns NotSupported, even if
+            // the caller requested TLS for the login alone (Off).
+            if config.encryption != EncryptionLevel::NotSupported {
+                return Err(crate::Error::Tls(format!(
+                    "EncryptionLevel::{:?} requires a TLS feature (rustls, native-tls, or vendored-openssl) to be enabled",
+                    config.encryption
+                )));
             }
 
             Framed::new(MaybeTlsStream::Raw(tcp_stream), PacketCodec)
@@ -940,11 +944,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     )))]
     async fn tls_handshake(self, _: &Config, encryption: EncryptionLevel) -> crate::Result<Self> {
         match encryption {
-            // The caller explicitly asked for no encryption, or the server
-            // told us during PRELOGIN that it doesn't support any - either
-            // way, proceeding in cleartext here matches what was actually
-            // requested/negotiated, not a silent downgrade.
-            EncryptionLevel::Off | EncryptionLevel::NotSupported => {
+            EncryptionLevel::NotSupported => {
                 event!(
                     Level::WARN,
                     "TLS encryption is not enabled. All traffic including the login credentials are not encrypted."
@@ -952,17 +952,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
                 Ok(self)
             }
-            // `On`/`Required` mean the caller asked for encryption and the
-            // server confirmed it supports it, but no TLS backend is
-            // compiled into this build to actually perform the handshake.
-            // Silently falling through to cleartext here (the old
-            // behavior) would leak the login credentials and all query
-            // traffic on the wire while the caller believes `encrypt=true`
-            // is in effect - fail loudly instead. `Strict` can't reach this
-            // function at all (see the hard error in `Connection::connect`
-            // when no TLS feature is compiled in), but is included for
-            // defense in depth.
-            EncryptionLevel::On | EncryptionLevel::Required | EncryptionLevel::Strict => {
+            // Defense in depth if negotiation changes.
+            EncryptionLevel::Off
+            | EncryptionLevel::On
+            | EncryptionLevel::Required
+            | EncryptionLevel::Strict => {
                 Err(crate::Error::Tls(
                     "TLS encryption was requested (or negotiated with the server), but no TLS feature (rustls, native-tls, or vendored-openssl) is enabled".into(),
                 ))
@@ -1466,6 +1460,28 @@ mod timeout_tests {
         legacy.extend_from_slice(&0u16.to_le_bytes());
         legacy.extend_from_slice(&0u32.to_le_bytes());
         assert!(ends_in_attention_ack(&legacy, FeatureLevel::SqlServer2000));
+    }
+
+    #[cfg(not(any(
+        feature = "rustls",
+        feature = "native-tls",
+        feature = "vendored-openssl"
+    )))]
+    #[tokio::test]
+    async fn encryption_requests_without_a_backend_fail_before_prelogin() {
+        for level in [
+            EncryptionLevel::Off,
+            EncryptionLevel::On,
+            EncryptionLevel::Required,
+            EncryptionLevel::Strict,
+        ] {
+            let mut config = Config::new();
+            config.encryption(level);
+            let mut transport = futures_util::io::Cursor::new(Vec::new());
+            let result = Connection::connect(config, &mut transport).await;
+            assert!(matches!(result, Err(crate::Error::Tls(_))), "{level:?}");
+            assert!(transport.get_ref().is_empty(), "{level:?}");
+        }
     }
 
     #[tokio::test]

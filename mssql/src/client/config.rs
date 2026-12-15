@@ -266,7 +266,8 @@ impl Config {
     /// Set the preferred encryption level.
     ///
     /// - With `tls` feature, defaults to `Required`.
-    /// - Without `tls` feature, defaults to `NotSupported`.
+    /// - Without a TLS backend, defaults to `NotSupported`. Connecting with
+    ///   any other level fails before PRELOGIN, including `Off` (login-only TLS).
     pub fn encryption(&mut self, encryption: EncryptionLevel) {
         self.encryption = encryption;
     }

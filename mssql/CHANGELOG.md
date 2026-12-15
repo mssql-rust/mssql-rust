@@ -14,6 +14,13 @@ forward.
 
 ## Unreleased
 
+### Security
+
+- Builds without a TLS backend now reject `Config::encryption` requests
+  for `On`, `Required` and `Off` (login-only TLS) before sending PRELOGIN.
+  Previously these settings could result in a plaintext login. `Strict`
+  was already rejected. The no-TLS default remains `NotSupported`.
+
 ## Version 4.0.2
 
 Released 2026-12-10.
