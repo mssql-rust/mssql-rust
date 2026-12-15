@@ -21,9 +21,14 @@ Released 2026-12-15.
 ### Security
 
 - Builds without a TLS backend now reject `Config::encryption` requests
-  for `On`, `Required` and `Off` (login-only TLS) before sending PRELOGIN.
-  Previously these settings could result in a plaintext login. `Strict`
-  was already rejected. The no-TLS default remains `NotSupported`.
+  for `On`, `Required` and `Off` (login-only TLS) before sending PRELOGIN,
+  and also fail before sending LOGIN7 credentials if the server's PRELOGIN
+  response requires encryption. Previously these settings could result in a
+  plaintext login. `Strict` was already rejected. The no-TLS default remains
+  `NotSupported`.
+- Builds with a TLS backend now reject server PRELOGIN downgrades to `Off`
+  or `NotSupported` when `EncryptionLevel::Required` was requested, and to
+  `NotSupported` when `EncryptionLevel::Off` (login-only TLS) was requested.
 
 ### Fixed
 

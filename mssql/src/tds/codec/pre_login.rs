@@ -70,7 +70,10 @@ impl PreloginMessage {
             }
             (EncryptionLevel::Off, EncryptionLevel::Off) => Ok(EncryptionLevel::Off),
             (EncryptionLevel::On, EncryptionLevel::Off)
-            | (EncryptionLevel::On, EncryptionLevel::NotSupported) => Err(Error::Protocol(
+            | (EncryptionLevel::On, EncryptionLevel::NotSupported)
+            | (EncryptionLevel::Required, EncryptionLevel::Off)
+            | (EncryptionLevel::Required, EncryptionLevel::NotSupported)
+            | (EncryptionLevel::Off, EncryptionLevel::NotSupported) => Err(Error::Protocol(
                 "server declined the requested encryption level".into(),
             )),
             // Strict mode's TLS handshake already happened before PRELOGIN
@@ -88,7 +91,7 @@ impl PreloginMessage {
         feature = "vendored-openssl"
     )))]
     pub fn negotiated_encryption(&self, _: EncryptionLevel) -> Result<EncryptionLevel> {
-        Ok(EncryptionLevel::NotSupported)
+        Ok(self.encryption)
     }
 }
 
@@ -448,19 +451,65 @@ mod tests {
                 EncryptionLevel::Required,
                 Ok(EncryptionLevel::On),
             ),
+            (
+                EncryptionLevel::Required,
+                EncryptionLevel::On,
+                Ok(EncryptionLevel::On),
+            ),
+            (
+                EncryptionLevel::Off,
+                EncryptionLevel::On,
+                Ok(EncryptionLevel::On),
+            ),
+            (
+                EncryptionLevel::Off,
+                EncryptionLevel::Required,
+                Ok(EncryptionLevel::On),
+            ),
         ] {
             let mut response = PreloginMessage::new();
             response.encryption = offered;
             assert_eq!(response.negotiated_encryption(expected), result);
         }
 
-        for offered in [EncryptionLevel::Off, EncryptionLevel::NotSupported] {
+        for (expected, offered) in [
+            (EncryptionLevel::On, EncryptionLevel::Off),
+            (EncryptionLevel::On, EncryptionLevel::NotSupported),
+            (EncryptionLevel::Required, EncryptionLevel::Off),
+            (EncryptionLevel::Required, EncryptionLevel::NotSupported),
+            (EncryptionLevel::Off, EncryptionLevel::NotSupported),
+        ] {
             let mut response = PreloginMessage::new();
             response.encryption = offered;
-            assert!(matches!(
-                response.negotiated_encryption(EncryptionLevel::On),
-                Err(Error::Protocol(_))
-            ));
+            assert!(
+                matches!(
+                    response.negotiated_encryption(expected),
+                    Err(Error::Protocol(_))
+                ),
+                "expected = {expected:?}, offered = {offered:?}"
+            );
+        }
+    }
+
+    #[cfg(not(any(
+        feature = "rustls",
+        feature = "native-tls",
+        feature = "vendored-openssl"
+    )))]
+    #[test]
+    fn negotiated_encryption_preserves_server_requirement_without_tls_backend() {
+        for offered in [
+            EncryptionLevel::NotSupported,
+            EncryptionLevel::Off,
+            EncryptionLevel::On,
+            EncryptionLevel::Required,
+        ] {
+            let mut response = PreloginMessage::new();
+            response.encryption = offered;
+            assert_eq!(
+                response.negotiated_encryption(EncryptionLevel::NotSupported),
+                Ok(offered)
+            );
         }
     }
 }

@@ -55,9 +55,12 @@ Requirements are cited by ID (for example `TLS-TRUST-3`).
   rejected.
 - **TLS-TRUST-9. Honor explicit encryption requests.** A build without a
   TLS backend MUST reject every `Config::encryption` level except
-  `NotSupported` before sending PRELOGIN. `Off` requests an encrypted
-  login. The no-backend default and connection-string opt-outs
-  (`encrypt=false` or `encrypt=DANGER_PLAINTEXT`) select `NotSupported`.
+  `NotSupported` before sending PRELOGIN, and if `NotSupported` is configured
+  and the server's PRELOGIN response demands encryption (`Off`, `On`, or
+  `Required`), the driver MUST fail with `Error::Tls` before sending
+  `LOGIN7`. `Off` requests an encrypted login. The no-backend default and
+  connection-string opt-outs (`encrypt=false` or `encrypt=DANGER_PLAINTEXT`)
+  select `NotSupported`.
 
 ## Conformance on 2026-11-29
 

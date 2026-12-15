@@ -158,9 +158,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             feature = "vendored-openssl"
         )))]
         let transport = {
-            // Check the caller's choice before PRELOGIN. In this build
-            // negotiated_encryption always returns NotSupported, even if
-            // the caller requested TLS for the login alone (Off).
+            // Check the caller's choice before PRELOGIN. Server-demanded
+            // encryption in PRELOGIN is rejected in `tls_handshake` before any
+            // LOGIN7 credentials are written.
             if config.encryption != EncryptionLevel::NotSupported {
                 return Err(crate::Error::Tls(format!(
                     "EncryptionLevel::{:?} requires a TLS feature (rustls, native-tls, or vendored-openssl) to be enabled",
@@ -952,7 +952,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
                 Ok(self)
             }
-            // Defense in depth if negotiation changes.
+            // Server demanded encryption in PRELOGIN; refuse before sending LOGIN7.
             EncryptionLevel::Off
             | EncryptionLevel::On
             | EncryptionLevel::Required
@@ -1481,6 +1481,59 @@ mod timeout_tests {
             let result = Connection::connect(config, &mut transport).await;
             assert!(matches!(result, Err(crate::Error::Tls(_))), "{level:?}");
             assert!(transport.get_ref().is_empty(), "{level:?}");
+        }
+    }
+
+    #[cfg(not(any(
+        feature = "rustls",
+        feature = "native-tls",
+        feature = "vendored-openssl"
+    )))]
+    #[tokio::test]
+    async fn server_required_encryption_without_a_backend_fails_before_login() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_util::compat::TokioAsyncWriteCompatExt;
+
+        for server_enc in [0x00u8, 0x01, 0x03] {
+            let (client_io, mut server_io) = tokio::io::duplex(4096);
+            let server = tokio::spawn(async move {
+                let mut header = [0u8; HEADER_BYTES];
+                server_io.read_exact(&mut header).await.unwrap();
+                let total_len = usize::from(u16::from_be_bytes([header[2], header[3]]));
+                let mut body = vec![0u8; total_len - HEADER_BYTES];
+                server_io.read_exact(&mut body).await.unwrap();
+
+                let response = [
+                    0x04, 0x01, 0x00, 0x0f, 0x00, 0x00, 0x01,
+                    0x00, // TDS PRELOGIN header (len=15)
+                    0x01, 0x00, 0x06, 0x00, 0x01, 0xff,
+                    server_enc, // ENCRYPTION field + term + byte
+                ];
+                server_io.write_all(&response).await.unwrap();
+                server_io.flush().await.unwrap();
+
+                let mut trailing = Vec::new();
+                server_io.read_to_end(&mut trailing).await.unwrap();
+                trailing
+            });
+
+            let mut config = Config::new();
+            config.encryption(EncryptionLevel::NotSupported);
+            config.authentication(AuthMethod::sql_server("sa", "TopSecret123!"));
+
+            let result = Connection::connect(config, client_io.compat_write()).await;
+            assert!(
+                matches!(result, Err(crate::Error::Tls(ref msg)) if msg.contains("no TLS feature")),
+                "server_enc = {server_enc:#04x}, result = {result:?}"
+            );
+            drop(result);
+
+            let trailing = server.await.unwrap();
+            assert!(
+                trailing.is_empty(),
+                "expected zero post-PRELOGIN bytes (no LOGIN7) for server_enc={server_enc:#04x}, got {} bytes",
+                trailing.len()
+            );
         }
     }
 
