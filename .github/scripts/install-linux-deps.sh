@@ -17,8 +17,15 @@ install() {
 for attempt in 1 2 3; do
   install && exit 0
   echo "apt attempt $attempt failed"
-  if ! apt-cache policy 2>/dev/null | grep -q 'archive.ubuntu.com'; then
+  if (( attempt == 3 )); then
+    exit 1
+  fi
+  # Read the whole policy. With pipefail, grep -q can give apt-cache
+  # SIGPIPE and turn a match into a spurious missing-archive result.
+  if policy=$(apt-cache policy) && [[ $policy != *archive.ubuntu.com* ]]; then
+    # shellcheck source=/dev/null
     codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+    [[ -n $codename ]] || exit 1
     echo "no Ubuntu archive in the apt sources; adding one for $codename"
     sudo tee /etc/apt/sources.list.d/ci-ubuntu-archive.sources > /dev/null <<EOF
 Types: deb
