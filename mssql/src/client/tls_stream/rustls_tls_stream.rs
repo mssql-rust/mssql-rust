@@ -576,27 +576,6 @@ mod handshake_error_tests {
         assert!(matches!(err, Error::Io { .. }), "{err:?}");
     }
 
-    #[test]
-    fn process_default_provider_is_honored_or_falls_back_to_aws_lc_rs() {
-        // Whatever is installed (nothing, in this test binary), building a
-        // config with the resolved provider must work.
-        let provider = CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
-        assert!(ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .is_ok());
-    }
-
-    /// The fallback provider offers the post-quantum hybrid first. Without
-    /// rustls's `prefer-post-quantum` feature it comes last and X25519 is
-    /// negotiated instead.
-    #[test]
-    fn the_fallback_provider_prefers_the_post_quantum_hybrid() {
-        let first = aws_lc_rs::default_provider().kx_groups[0].name();
-        assert_eq!(first, tokio_rustls::rustls::NamedGroup::X25519MLKEM768);
-    }
-
     // trust_cert_ca adds the CA to the platform roots; trust_cert_ca_only
     // trusts it alone.
     #[test]
@@ -816,6 +795,47 @@ mod component_tests {
 
     fn default_provider() -> Arc<CryptoProvider> {
         Arc::new(aws_lc_rs::default_provider())
+    }
+
+    #[test]
+    fn the_fallback_provider_prefers_the_post_quantum_hybrid() {
+        let mut config = config(crate::EncryptionLevel::Strict);
+        config.trust_cert_ca_only(format!("{DIR}/ca.pem"));
+        let client = client_config(&config).unwrap();
+        let first = client.crypto_provider().kx_groups[0].name();
+        assert_eq!(first, tokio_rustls::rustls::NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    fn rustls_provider_precedence() {
+        // install_default cannot be undone. Run this test alone in a
+        // child process so other tests still exercise the fallback.
+        const CHILD: &str = "MSSQL_TEST_PROVIDER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("::rustls_provider_precedence")
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{output:?}"
+            );
+            return;
+        }
+
+        let mut config = config(crate::EncryptionLevel::Strict);
+        config.trust_cert_ca_only(format!("{DIR}/ca.pem"));
+        aws_lc_rs::default_provider().install_default().unwrap();
+        let installed = CryptoProvider::get_default().unwrap();
+        let client = client_config(&config).unwrap();
+        assert!(Arc::ptr_eq(client.crypto_provider(), installed));
+
+        let explicit = default_provider();
+        config.rustls_crypto_provider(explicit.clone());
+        let client = client_config(&config).unwrap();
+        assert!(Arc::ptr_eq(client.crypto_provider(), &explicit));
     }
 
     /// Verifies against the test CA, as `trust_cert_ca_only` would, and
