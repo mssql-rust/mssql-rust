@@ -16,5 +16,9 @@ proc-macro = true
 [dependencies]
 quote = "1"
 syn = "3"
+# azure_core_macros 1.0.0 formats syn 2 nodes with Debug but enables only
+# "full". Enable the missing feature in the test-only proc-macro graph.
+# A regular dev-dependency wouldn't unify with host tools under resolver 2.
+syn2 = { package = "syn", version = "2", features = ["extra-traits"] }
 darling = "0.24"
 proc-macro2 = "1"
