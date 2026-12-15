@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.0.3
+
+Released 2026-12-15.
+
 ### Security
 
 - Builds without a TLS backend now reject `Config::encryption` requests
