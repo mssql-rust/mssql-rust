@@ -2,7 +2,7 @@
 //! integer, from upstream Tiberius #461 (redesigned, 4.0).
 
 use futures_util::TryStreamExt;
-use mssql::{numeric::Numeric, ColumnData, Config, ProcParam, QueryItem, TokenRow};
+use mssql::{numeric::Numeric, ColumnData, ColumnType, Config, ProcParam, QueryItem, TokenRow};
 use once_cell::sync::Lazy;
 use std::env;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -119,6 +119,13 @@ async fn nulls_in_nbc_rows_are_money_nulls() -> mssql::Result<()> {
         .zip([(2, 9_007_199_254_740_990_001), (3, -2_147_483_648)])
     {
         for i in 0..8 {
+            // Upstream #481: both types use MONEYN, even for NULLs.
+            let ty = if i % 2 == 0 {
+                ColumnType::Money
+            } else {
+                ColumnType::Money4
+            };
+            assert_eq!(row.columns()[i].column_type(), ty, "c{}", i + 1);
             let expected = if i == set {
                 ColumnData::Money(Some(scaled))
             } else {

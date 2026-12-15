@@ -518,6 +518,13 @@ impl TypeInfo {
                 };
 
                 let vty = match ty {
+                    // MONEYN declares the width even when all values are NULL.
+                    // Reject other widths before reporting a type to the caller.
+                    VarLenType::Money if !matches!(len, 4 | 8) => {
+                        return Err(Error::Protocol(
+                            "money_column_length: expected 4 or 8 bytes".into(),
+                        ));
+                    }
                     VarLenType::Decimaln | VarLenType::Numericn => {
                         let precision = src.read_u8().await?;
                         let scale = src.read_u8().await?;
@@ -825,6 +832,26 @@ mod tests {
                 matches!(err, Error::Protocol(_)),
                 "{precision}/{scale}: {err:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn money_column_length_must_identify_a_money_type() {
+        for len in u8::MIN..=u8::MAX {
+            let wire = [u8::from(VarLenType::Money), len];
+            let mut bytes = BytesMut::from(wire.as_slice()).into_sql_read_bytes();
+            let result = TypeInfo::decode(&mut bytes).await;
+            if matches!(len, 4 | 8) {
+                assert_eq!(
+                    result.unwrap(),
+                    TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, len.into(), None))
+                );
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    Error::Protocol("money_column_length: expected 4 or 8 bytes".into())
+                );
+            }
         }
     }
 

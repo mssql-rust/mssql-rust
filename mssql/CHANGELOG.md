@@ -21,6 +21,14 @@ forward.
   Previously these settings could result in a plaintext login. `Strict`
   was already rejected. The no-TLS default remains `NotSupported`.
 
+### Fixed
+
+- Nullable `smallmoney` columns now report `ColumnType::Money4`, matching
+  non-nullable `smallmoney` (upstream Tiberius #481). Callers matching
+  `ColumnType::Money` for both types should include `Money4` too. Both
+  still decode as exact `ColumnData::Money` values. Invalid MONEYN
+  metadata widths now return `Error::Protocol`.
+
 ## Version 4.0.2
 
 Released 2026-12-10.

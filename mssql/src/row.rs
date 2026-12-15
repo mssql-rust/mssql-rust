@@ -53,11 +53,11 @@ pub enum ColumnType {
     Float4,
     /// A 64-bit floating point value.
     Float8,
-    /// Money value.
+    /// A `money` column, nullable or not.
     Money,
     /// A TDS 7.2 datetime value.
     Datetime,
-    /// A 32-bit money value.
+    /// A `smallmoney` column, nullable or not.
     Money4,
     /// A unique identifier, UUID.
     Guid,
@@ -147,6 +147,8 @@ impl From<&TypeInfo> for ColumnType {
                     8 => Self::Float8,
                     _ => Self::Floatn,
                 },
+                // Both nullable money types use MONEYN (upstream #481).
+                VarLenType::Money if cx.len() == 4 => Self::Money4,
                 VarLenType::Money => Self::Money,
                 VarLenType::Datetimen => Self::Datetimen,
                 #[cfg(feature = "tds73")]
@@ -827,6 +829,10 @@ mod tests {
             (3, ColumnType::Floatn),
         ] {
             let ty = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Floatn, len, None));
+            assert_eq!(public, ColumnType::from(&ty));
+        }
+        for (len, public) in [(4, ColumnType::Money4), (8, ColumnType::Money)] {
+            let ty = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, len, None));
             assert_eq!(public, ColumnType::from(&ty));
         }
     }
