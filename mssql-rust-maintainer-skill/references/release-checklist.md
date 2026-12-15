@@ -17,9 +17,8 @@ steps below, is the other supported path and needs its own credentials. If
 the actual workflow files disagree with this description, trust them over
 this document, and update this checklist to match.
 
-The steps below are inferred from what the repository's own files actually
-track — `CHANGELOG.md`'s structure and `Cargo.toml`'s `version` field — not
-from a documented release runbook, because none exists yet.
+The sequence below follows the [4.0.2 release](https://github.com/mssql-rust/mssql-rust/releases/tag/v4.0.2)
+and its [trusted publishing run](https://github.com/mssql-rust/mssql-rust/actions/runs/48538034676).
 
 ## What the repo's own files establish
 
@@ -51,45 +50,28 @@ from a documented release runbook, because none exists yet.
    but only on verification it ran itself, this session; an earlier
    session's or a human's say-so isn't a substitute for re-running the
    matrix against the exact commit being released.
-2. **Run the full verification matrix** from
-   [`verification-commands.md`](verification-commands.md) against the exact
-   commit you intend to release: build, `cargo test --lib`, `cargo fmt
-   --check`, `cargo clippy --features=all -- -D warnings`, the MSRV check,
-   and at least the `--features=all` and default-feature legs of the
-   live-database suite via `docker/test-server.sh`.
-3. **Decide the version number** per semver, informed by what's actually in
+2. **Decide the version number** per semver, informed by what's actually in
    `Unreleased` — a breaking API change (this fork's changelog marks these
    `BREAKING:` in past entries) needs a major/minor bump per the crate's
    pre-1.0/post-1.0 status at the time; an additive feature or fix-only
    release does not.
-4. **Turn `## Unreleased` into a dated version section**: rename the
+3. **Turn `## Unreleased` into a dated version section**. Rename the
    heading to `## Version X.Y.Z` (matching the existing history's format)
    and start a fresh, empty `## Unreleased` above it for the next cycle.
-5. **Bump `version` in `mssql/Cargo.toml`** to match. `Cargo.lock` will pick
-   up the change on the next build; check it's committed alongside.
-6. **Tag the release** — no tagging convention is documented in this
-   repository; the crate's history (`## Version 0.12.3`, etc.) suggests a
-   plain version string, but confirm against the actual git tags already
-   pushed (`git tag --list`) before inventing a new format.
-7. **Publish**: dispatch `.github/workflows/publish.yml` (`gh workflow run
-   publish.yml`, or the Actions tab) for the tagged commit — it runs its own
-   `cargo publish --dry-run` safety net before publishing for real via
-   crates.io trusted publishing (OIDC, no token to manage). Alternatively,
-   `cargo publish` from a clean checkout of the tagged commit, after your
-   own `cargo publish --dry-run` first, if publishing locally instead.
-8. **Push the tag and the version-bump commit**, per this repo's standing
-   "ask first before pushing" convention if one is in effect for your
-   environment.
-
-## What's honestly unverified about this checklist
-
-- Whether releases have historically been tagged at all, and if so, in what
-  format — check `git tag --list` rather than assuming.
-- Whether GitHub Releases (as opposed to just crates.io + a CHANGELOG
-  section) are part of the intended process — no workflow or template for
-  one exists in this tree today.
-
-If any of these turn out to be handled elsewhere (a maintainer's local
-script, a process that lives outside this repository), update this file to
-say so concretely, with a pointer — don't let this checklist keep asserting
-"no process exists" once one does.
+4. **Bump `version` in `mssql/Cargo.toml`** and both `llms.json` files
+   (`mssql/` and `mssql-rust.github.io/static/`). Commit the release.
+   The crate ignores `Cargo.lock`. The site's package version is independent.
+5. **Run the full [verification matrix](verification-commands.md)** on that
+   exact commit, including build, library tests, formatting, Clippy,
+   MSRV, security checks and live SQL Server tests with default features,
+   `--features=all` and the relevant backend configurations. Run
+   `cargo publish --dry-run` from `mssql/`. Push the commit and verify
+   the Cargo tests workflow for the same SHA before publishing.
+6. **Tag the verified commit** with an annotated tag, for example
+   `git tag -a vX.Y.Z -m "mssql X.Y.Z" <sha>`. Push the tag to origin.
+7. **Publish** with `gh workflow run publish.yml --ref vX.Y.Z`. Check
+   that the run uses the tagged SHA. Wait for both jobs and verify the
+   version on crates.io.
+8. **Publish the GitHub Release** for the existing tag with the title
+   `mssql X.Y.Z` and the dated changelog entries. Export the updated
+   site from main with `make github-pages` at the repository root.
