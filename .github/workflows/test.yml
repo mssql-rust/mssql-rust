@@ -197,6 +197,10 @@ jobs:
       - name: Run tests
         run: cargo test ${{matrix.features}}
 
+      - name: Stop Lima VM
+        if: always()
+        run: limactl stop --force mssql-ci || true
+
   # Coverage of the unit tests plus the whole live suite, against SQL Server
   # 2022 (mssql/scripts/llvm-cov-live.sh has the feature set). Line and function
   # coverage must both remain strictly above 95%.
@@ -458,6 +462,9 @@ jobs:
       # Homebrew built QEMU and its dependencies from source on Intel
       # (run 49002252283), exhausting both 25-minute attempts. Use Lima's
       # native VZ backend and run Compose in its Linux guest.
+      # Nested VZ + Ubuntu cloud-init + get.docker.com routinely takes
+      # 8.5–12.5m on macos-26-intel (10m timed out both attempts in run
+      # 49577202575), so allow 20m per attempt and 45m overall.
       - name: Install Lima
         run: |
           cd "$RUNNER_TEMP" || exit 1
@@ -469,16 +476,17 @@ jobs:
           echo "$RUNNER_TEMP/lima/bin" >> "$GITHUB_PATH"
 
       - name: Set up Docker
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           # Retry a failed image download or guest boot in a fresh VM.
           for attempt in 1 2; do
             if limactl start --tty=false --name=mssql-ci --vm-type=vz --memory=6 \
-                --mount-only="$PWD" --timeout=10m template:docker &&
+                --mount-only="$PWD" --timeout=20m template:docker &&
                 limactl shell mssql-ci docker compose version; then
               exit 0
             fi
             echo "Lima setup failed on attempt $attempt"
+            tail -n 40 "$HOME/.lima/mssql-ci/ha.stderr.log" "$HOME/.lima/mssql-ci/serial"*.log 2>/dev/null || true
             limactl delete --force mssql-ci || true
           done
           exit 1
@@ -533,3 +541,7 @@ jobs:
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
+
+      - name: Stop Lima VM
+        if: always()
+        run: limactl stop --force mssql-ci || true
