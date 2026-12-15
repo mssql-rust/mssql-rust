@@ -7,10 +7,7 @@ all-features = true
 
 [advisories]
 # Every ignore is a documented, accepted risk; see .cargo/audit.toml for the
-# full justification of the shared ones. Only advisories cargo-deny actually
-# matches in this tree are listed: audit.toml's RUSTSEC-2026-0235 (rkyv,
-# absent from Cargo.lock) and RUSTSEC-2026-0097 (rand 0.7.3 is outside its
-# affected range) aren't. Remove an entry as soon as a real fix is released.
+# RSA justification. Remove an entry as soon as it no longer applies.
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa via sspi/picky; sspi-rs only uses NTLM, which never touches RSA" },
   { id = "RUSTSEC-2026-0441", reason = "pin-utils (unmaintained, not vulnerable) via sspi's async-dnssd; no maintained release drops it" },
