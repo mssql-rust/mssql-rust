@@ -121,9 +121,10 @@ handshake happens *before* any TDS bytes, closing a downgrade window;
 needs SQL Server 2022+ or Azure SQL — see
 [`examples/strict_encryption.rs`](../../mssql/examples/strict_encryption.rs)),
 `Off` (only login is encrypted), and `NotSupported` (nothing is encrypted).
-Without a TLS backend the default is `NotSupported`. In the working tree,
-explicitly selecting any other level through `Config::encryption` fails
-before PRELOGIN. See the security entry in the changelog.
+Without a TLS backend the default is `NotSupported`; selecting any other
+level through `Config::encryption` fails before PRELOGIN, and a server
+that demands encryption in PRELOGIN fails before LOGIN7 credentials are
+sent. See the security entry in the changelog.
 
 ## Choosing an authentication method
 
