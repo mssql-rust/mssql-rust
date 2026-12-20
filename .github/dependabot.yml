@@ -11,6 +11,14 @@ updates:
     labels:
       - "dependencies"
       - "rust"
+    # Deferred to the 5.0 breaking window (mssql/plan.md #464):
+    # `impl From<sspi::Error> for Error` (Unix `sspi-rs`) and `bigdecimal`
+    # conversions are public API, so 0.x minor bumps break 4.x consumers.
+    ignore:
+      - dependency-name: "sspi"
+        versions: [">= 0.24.0"]
+      - dependency-name: "bigdecimal"
+        versions: [">= 0.4.0"]
 
   # Pinned SHAs in .github/workflows/*.yml.
   - package-ecosystem: "github-actions"

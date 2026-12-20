@@ -202,10 +202,6 @@ jobs:
       - name: Run tests
         run: cargo test ${{matrix.features}}
 
-      - name: Stop Lima VM
-        if: always()
-        run: limactl stop --force mssql-ci || true
-
   # Coverage of the unit tests plus the whole live suite, against SQL Server
   # 2022 (mssql/scripts/llvm-cov-live.sh has the feature set). Line and function
   # coverage must both remain strictly above 95%.
@@ -229,7 +225,7 @@ jobs:
           shared-key: coverage
           workspaces: "mssql -> target"
 
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347  # v2.90.17
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c  # v2.91.3
         with:
           tool: cargo-llvm-cov
 
