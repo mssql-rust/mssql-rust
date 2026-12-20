@@ -1,0 +1,213 @@
+#!/bin/sh
+# Self-tests for bin/ci-changes, bin/ci-local, and .githooks/pre-push.
+set -eu
+
+unset $(git rev-parse --local-env-vars 2>/dev/null || true) 2>/dev/null || true
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/test-ci-local.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+assert_eq() {
+  expected="$1"
+  actual="$2"
+  msg="$3"
+  if [ "$expected" != "$actual" ]; then
+    fail "$msg (expected '$expected', got '$actual')"
+  fi
+}
+
+# 1. Test bin/ci-changes via --stdin.
+out=$(printf 'spec/tests/optimizations/index.md\nAGENTS.md\nmssql/README.md\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "false" "$rust" "docs-only stdin must set rust=false"
+assert_eq "" "$crates" "docs-only stdin must set crates=''"
+assert_eq "true" "$docs" "docs-only stdin must set docs=true"
+assert_eq "false" "$site" "docs-only stdin must set site=false"
+
+out=$(printf 'mssql-rust.github.io/src/routes/+page.svelte\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "false" "$rust" "site-only stdin must set rust=false"
+assert_eq "true" "$site" "site-only stdin must set site=true"
+
+out=$(printf 'mssql/src/client.rs\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "true" "$rust" "mssql src change must set rust=true"
+assert_eq "mssql" "$crates" "mssql src change must list mssql crate"
+
+out=$(printf 'mssql/runtimes-macro/src/lib.rs\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "true" "$rust" "runtimes-macro change must set rust=true"
+assert_eq "mssql runtimes-macro" "$crates" "runtimes-macro change must list mssql and runtimes-macro"
+
+out=$(printf 'mssql/tests/rustls-provider/src/lib.rs\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "true" "$rust" "rustls-provider change must set rust=true"
+assert_eq "rustls-provider" "$crates" "rustls-provider change must list rustls-provider"
+
+out=$(printf 'bin/ci-local\n.github/workflows/test.yml\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "false" "$rust" "scripts+ci stdin must set rust=false"
+assert_eq "true" "$scripts" "bin/ci-local must set scripts=true"
+assert_eq "true" "$ci" ".github workflow must set ci=true"
+
+out=$(printf 'rust-toolchain.toml\n' | "$ROOT/bin/ci-changes" --stdin --format=env)
+eval "$out"
+assert_eq "true" "$rust" "rust-toolchain.toml must set rust=true"
+
+# 2. Test bin/ci-local --list across all profiles.
+for flag in "" "--smoke" "--fast" "--full"; do
+  list_out=$("$ROOT/bin/ci-local" $flag --list)
+  case "$list_out" in
+    *"doc-checks"*) ;;
+    *) fail "ci-local $flag --list missing doc-checks" ;;
+  esac
+done
+
+# 3. Test isolated temp repo: untracked tasks.md + docs-only zero-Cargo skip.
+repo="$TMP/repo"
+mkdir -p "$repo/bin" "$repo/.githooks" "$repo/spec" "$repo/mssql/src" "$TMP/fakebin"
+cp "$ROOT/bin/ci-changes" "$ROOT/bin/ci-local" "$ROOT/bin/install-hooks" "$repo/bin/"
+cp "$ROOT/.githooks/pre-push" "$repo/.githooks/"
+chmod +x "$repo/bin/ci-changes" "$repo/bin/ci-local" "$repo/bin/install-hooks" "$repo/.githooks/pre-push"
+
+cat >"$repo/spec/index.md" <<'EOF'
+# Spec
+EOF
+cat >"$repo/mssql/.gitignore" <<'EOF'
+target
+EOF
+cat >"$repo/mssql/src/lib.rs" <<'EOF'
+pub fn ok() {}
+EOF
+
+git -C "$repo" init -b main >/dev/null 2>&1
+git -C "$repo" config user.email "test@example.com"
+git -C "$repo" config user.name "Test User"
+git -C "$repo" add bin .githooks spec mssql
+git -C "$repo" commit -m "init" >/dev/null 2>&1
+
+# Add untracked tasks.md; ci-changes must ignore it by default.
+printf 'scratch tasks\n' >"$repo/tasks.md"
+out=$(cd "$repo" && "$repo/bin/ci-changes" --format=env)
+eval "$out"
+assert_eq "0" "$changed_count" "untracked tasks.md must be ignored by default"
+assert_eq "false" "$rust" "untracked tasks.md must not trigger rust"
+
+out=$(cd "$repo" && "$repo/bin/ci-changes" --include-tasks-md --format=env)
+eval "$out"
+assert_eq "1" "$changed_count" "--include-tasks-md must include tasks.md"
+assert_eq "true" "$docs" "--include-tasks-md must classify tasks.md as docs"
+assert_eq "false" "$rust" "tasks.md must not trigger rust"
+
+# Commit a docs-only change and verify zero Cargo invocations under --changed.
+printf '\nUpdated doc.\n' >>"$repo/spec/index.md"
+git -C "$repo" add spec/index.md
+git -C "$repo" commit -m "docs: update spec" >/dev/null 2>&1
+
+cargo_marker="$TMP/cargo-was-called"
+cat >"$TMP/fakebin/cargo" <<EOF
+#!/bin/sh
+echo "cargo called: \$*" >"$cargo_marker"
+exit 99
+EOF
+chmod +x "$TMP/fakebin/cargo"
+
+out=$(cd "$repo" && "$repo/bin/ci-changes" --base HEAD~1 --format=env)
+eval "$out"
+assert_eq "false" "$rust" "--base HEAD~1 docs commit must set rust=false"
+assert_eq "true" "$docs" "--base HEAD~1 docs commit must set docs=true"
+
+PATH="$TMP/fakebin:$PATH" CI_LOCAL_SKIP_SELF_TEST=1 \
+  "$repo/bin/ci-local" --changed HEAD~1 >/dev/null
+if [ -e "$cargo_marker" ]; then
+  fail "docs-only ci-local --changed invoked cargo unexpectedly"
+fi
+
+# Also test working-tree --changed with only untracked tasks.md present.
+PATH="$TMP/fakebin:$PATH" CI_LOCAL_SKIP_SELF_TEST=1 \
+  "$repo/bin/ci-local" --changed >/dev/null
+if [ -e "$cargo_marker" ]; then
+  fail "untracked-tasks-only ci-local --changed invoked cargo unexpectedly"
+fi
+
+# 4. Test 4-mirror .githooks/pre-push stamp deduplication with real git push.
+for i in 1 2 3 4; do
+  git init --bare "$TMP/mirror$i.git" >/dev/null 2>&1
+done
+git -C "$repo" remote add origin "$TMP/mirror1.git"
+git -C "$repo" config --unset-all remote.origin.pushurl >/dev/null 2>&1 || true
+for i in 1 2 3 4; do
+  git -C "$repo" config --add remote.origin.pushurl "$TMP/mirror$i.git"
+done
+(cd "$repo" && "$repo/bin/install-hooks" >/dev/null)
+assert_eq ".githooks" "$(git -C "$repo" config --get core.hooksPath)" "install-hooks must set core.hooksPath"
+
+push_log="$TMP/runner.calls"
+cat >"$TMP/fake-runner.sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$push_log"
+exit 0
+EOF
+chmod +x "$TMP/fake-runner.sh"
+
+(
+  cd "$repo"
+  CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=smoke \
+    git push origin main >/dev/null 2>&1
+)
+
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "1" "$call_count" "4-mirror git push must invoke runner exactly once"
+stamp_path="$repo/.git/ci-local-pre-push.stamp"
+[ -f "$stamp_path" ] || fail "pre-push stamp was not created at $stamp_path"
+for i in 1 2 3 4; do
+  git --git-dir="$TMP/mirror$i.git" rev-parse --verify refs/heads/main >/dev/null 2>&1 || \
+    fail "mirror$i did not receive refs/heads/main"
+done
+
+# Mutating untracked tasks.md must keep stamp valid and not re-run.
+printf 'more scratch tasks\n' >>"$repo/tasks.md"
+head_sha=$(git -C "$repo" rev-parse HEAD)
+printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$head_sha" | \
+  (cd "$repo" && CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=smoke ./.githooks/pre-push origin "$TMP/mirror2.git" >/dev/null 2>&1)
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "1" "$call_count" "mutating untracked tasks.md must not invalidate pre-push stamp"
+
+# Dry run and off mode must not run runner.
+printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$head_sha" | \
+  (cd "$repo" && CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_DRY_RUN=1 ./.githooks/pre-push origin "$TMP/mirror1.git" >/dev/null)
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "1" "$call_count" "CI_PRE_PUSH_DRY_RUN=1 must not run runner"
+
+printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$head_sha" | \
+  (cd "$repo" && CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=off ./.githooks/pre-push origin "$TMP/mirror1.git" >/dev/null 2>&1)
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "1" "$call_count" "CI_PRE_PUSH_MODE=off must not run runner"
+
+# CI_PRE_PUSH_NO_CACHE=1 must bypass stamp and re-run.
+printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$head_sha" | \
+  (cd "$repo" && CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_NO_CACHE=1 CI_PRE_PUSH_MODE=smoke ./.githooks/pre-push origin "$TMP/mirror1.git" >/dev/null 2>&1)
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "2" "$call_count" "CI_PRE_PUSH_NO_CACHE=1 must bypass stamp"
+
+# New commit invalidates stamp and runs once for all 4 mirrors under CI_PRE_PUSH_MODE=changed.
+printf '\nAnother doc note.\n' >>"$repo/spec/index.md"
+git -C "$repo" add spec/index.md
+git -C "$repo" commit -m "docs: second update" >/dev/null 2>&1
+(
+  cd "$repo"
+  CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=changed \
+    git push origin main >/dev/null 2>&1
+)
+call_count=$(wc -l <"$push_log" | tr -d ' ')
+assert_eq "3" "$call_count" "new commit push across 4 mirrors must run runner once"
+last_arg=$(tail -n 1 "$push_log")
+assert_eq "--changed-stdin" "$last_arg" "CI_PRE_PUSH_MODE=changed must pass --changed-stdin"
+
+echo "OK: all bin/test-ci-local checks passed"

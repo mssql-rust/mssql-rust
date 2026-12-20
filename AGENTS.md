@@ -83,6 +83,21 @@ here" are both fine; silence about which one happened is not. See
 [`agents/rust.md`](agents/rust.md) for the actual commands
 (`cargo test`/`clippy`/`docker/test-server.sh`).
 
+For fast, tiered local CI checks without a live SQL Server (per
+[`spec/tests/optimizations/index.md`](spec/tests/optimizations/index.md)):
+
+- `make smoke` (`bin/ci-local --smoke`) — cheap-first fail-fast doc/link/script
+  checks, `bin/test-ci-local`, `cargo fmt --check`, single-pass Clippy `-D warnings`,
+  and `cargo nextest run --profile smoke --lib`.
+- `make test-changed` (`bin/ci-local --changed`) — classifies changes via
+  `bin/ci-changes` and skips Cargo entirely (`rust=false`) for docs/site-only edits.
+- `make ci-fast` (`bin/ci-local --fast`) — full feature-matrix Clippy/tests,
+  DB-free integration tests, DB-free doctests, and `cargo doc --no-deps`.
+- `bin/ci-local --full` — adds site check/build (`mssql-rust.github.io/`) and the
+  live SQL Server suite when `MSSQL_TEST_URL`/`MSSQL_TEST_CONNECTION_STRING` is set.
+- `make install-hooks` (`bin/install-hooks`) — enables `.githooks/pre-push` with
+  4-mirror stamp deduplication (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`).
+
 ## Release authorization
 
 An AI agent may decide a specific release of the `mssql` crate is ready and

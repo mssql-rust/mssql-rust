@@ -1,0 +1,514 @@
+#!/bin/sh
+# Local CI runner for mssql-rust.
+#
+# Usage:
+#   bin/ci-local [--smoke | --fast | --full] [--changed [BASE]] [--list] [--keep-going | --fail-fast]
+#
+# Modes:
+#   --smoke   (default) Cheap-first fail-fast: doc/script checks, ci-local tests,
+#             cargo fmt --check, single-pass clippy -D warnings, and offline unit
+#             tests (cargo nextest --profile smoke --lib, fallback cargo test --lib).
+#   --fast    Full offline checks: clippy feature matrix + check, unit test matrix,
+#             DB-free integration tests + rustls-provider contract, DB-free doctests
+#             (full doctests if live SQL Server env set), cargo doc --no-deps.
+#   --full    Adds site check/build (if installed) and live SQL Server suite when
+#             MSSQL_TEST_URL / MSSQL_TEST_CONNECTION_STRING is configured (else skipped).
+#
+# Options & environment:
+#   --changed [BASE]       Classify changed files via bin/ci-changes (0 Cargo runs for docs/site-only).
+#   --changed-stdin        Read changed file paths from stdin for --changed classification.
+#   --list                 Print the gates that would run and exit 0.
+#   --keep-going           Run all selected gates even after a failure.
+#   --fail-fast            Stop on the first failing gate.
+#   CARGO_NEXTEST=0        Force cargo test instead of cargo nextest.
+#   CI_KEEP_CACHE=1        Keep kache / RUSTC_WRAPPER compiler wrappers.
+set -u
+
+# Clear git hook local variables so nested temp-repo tests work cleanly.
+unset $(git rev-parse --local-env-vars 2>/dev/null || true) 2>/dev/null || true
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+# Clean-room compiler wrapper sanitization unless CI_KEEP_CACHE=1.
+if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
+  PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'kache' | paste -sd: - || true)
+  export PATH
+  unset RUSTC_WRAPPER \
+    CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER \
+    CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER \
+    CC_KNOWN_WRAPPER_CUSTOM
+  case "${CC:-}" in *kache*) unset CC ;; esac
+  case "${CXX:-}" in *kache*) unset CXX ;; esac
+  case "${HOST_CC:-}" in *kache*) unset HOST_CC ;; esac
+  case "${HOST_CXX:-}" in *kache*) unset HOST_CXX ;; esac
+fi
+
+mode=""
+list_only=0
+changed=0
+changed_base=""
+changed_stdin=0
+fail_fast=""
+
+usage() {
+  cat >&2 <<'EOF'
+usage: bin/ci-local [--smoke | --fast | --full] [--changed [BASE]] [--changed-stdin] [--list] [--keep-going | --fail-fast]
+EOF
+  exit 64
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --smoke)
+      [ -z "$mode" ] || usage
+      mode="smoke"
+      ;;
+    --fast)
+      [ -z "$mode" ] || usage
+      mode="fast"
+      ;;
+    --full)
+      [ -z "$mode" ] || usage
+      mode="full"
+      ;;
+    --changed)
+      changed=1
+      if [ $# -ge 2 ]; then
+        case "$2" in
+          -*) ;;
+          *) shift; changed_base="$1" ;;
+        esac
+      fi
+      ;;
+    --changed-stdin)
+      changed=1
+      changed_stdin=1
+      ;;
+    --list)
+      list_only=1
+      ;;
+    --keep-going)
+      fail_fast=0
+      ;;
+    --fail-fast)
+      fail_fast=1
+      ;;
+    -h | --help)
+      usage
+      ;;
+    *)
+      usage
+      ;;
+  esac
+  shift
+done
+
+[ -n "$mode" ] || mode="smoke"
+if [ -z "$fail_fast" ]; then
+  if [ "$mode" = "smoke" ]; then
+    fail_fast=1
+  else
+    fail_fast=0
+  fi
+fi
+
+# Classify changes if --changed was requested.
+rust=true
+crates="mssql runtimes-macro rustls-provider"
+docs=true
+site=true
+scripts=true
+ci=true
+changed_count=1
+
+if [ "$changed" = 1 ]; then
+  if [ "$changed_stdin" = 1 ]; then
+    changes_env=$("$ROOT/bin/ci-changes" --stdin --format=env) || exit $?
+  elif [ -n "$changed_base" ]; then
+    changes_env=$("$ROOT/bin/ci-changes" --base "$changed_base" --format=env) || exit $?
+  else
+    changes_env=$("$ROOT/bin/ci-changes" --format=env) || exit $?
+  fi
+  eval "$changes_env"
+fi
+
+if [ -d "$ROOT/mssql" ]; then
+  LOG_DIR="$ROOT/mssql/target/ci-local"
+else
+  LOG_DIR="${TMPDIR:-/tmp}/mssql-ci-local-$$"
+fi
+
+has_nextest() {
+  [ "${CARGO_NEXTEST:-1}" != "0" ] && command -v cargo-nextest >/dev/null 2>&1
+}
+
+run_cargo_lib_tests() {
+  profile="$1"
+  shift
+  if has_nextest; then
+    cargo nextest run --profile "$profile" --lib "$@"
+  else
+    cargo test --lib "$@"
+  fi
+}
+
+live_conn_str() {
+  if [ -n "${MSSQL_TEST_CONNECTION_STRING:-}" ]; then
+    printf '%s' "$MSSQL_TEST_CONNECTION_STRING"
+  elif [ -n "${MSSQL_TEST_URL:-}" ]; then
+    printf '%s' "$MSSQL_TEST_URL"
+  fi
+}
+
+gate_doc_checks() {
+  cd "$ROOT" || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$ROOT" <<'PY' || return 1
+import os, re, subprocess, sys
+
+root = sys.argv[1]
+os.chdir(root)
+
+files = []
+if os.path.isdir(os.path.join(root, ".git")):
+    tracked = subprocess.check_output(["git", "ls-files", "*.md"], text=True).splitlines()
+    untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "*.md"], text=True).splitlines()
+    seen = set()
+    for f in tracked + untracked:
+        if f == "tasks.md" and f not in tracked:
+            continue
+        if f not in seen and os.path.exists(f):
+            seen.add(f)
+            files.append(f)
+else:
+    for dirpath, dirnames, filenames in os.walk("."):
+        dirnames[:] = [d for d in dirnames if d not in (".git", "target", "node_modules")]
+        for fn in filenames:
+            if fn.endswith(".md"):
+                files.append(os.path.relpath(os.path.join(dirpath, fn), "."))
+
+link_re = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
+local_host_re = re.compile(r'\b[A-Za-z0-9_-]+\.local\b')
+errors = []
+
+for f in sorted(files):
+    if f in ("mssql/llms.json", "mssql/llms.txt", "mssql-rust.github.io/static/llms.json", "mssql-rust.github.io/static/llms.txt") or f.startswith("spec/tests/"):
+        if os.path.getsize(f) >= 40960:
+            errors.append(f"{f}: exceeds 40 KB ({os.path.getsize(f)} bytes)")
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    in_fence = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        s = line.lstrip()
+        if s.startswith("```") or s.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for m in link_re.finditer(line):
+            target = m.group(1).strip().split()[0].strip("<>")
+            if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            path_part = target.split("#", 1)[0]
+            if not path_part:
+                continue
+            resolved = os.path.normpath(os.path.join(os.path.dirname(f), path_part))
+            if not os.path.exists(resolved):
+                errors.append(f"{f}:{lineno}: broken relative link '{target}' -> '{resolved}'")
+        if local_host_re.search(line):
+            errors.append(f"{f}:{lineno}: literal .local hostname found")
+
+if errors:
+    for e in errors:
+        print(f"doc-checks: {e}", file=sys.stderr)
+    sys.exit(1)
+print(f"doc-checks: verified {len(files)} markdown files (0 broken links, 0 .local hostnames)")
+PY
+  fi
+
+  for s in "$ROOT"/bin/* "$ROOT"/.githooks/*; do
+    [ -f "$s" ] || continue
+    case "$s" in
+      *.py | *.mjs) continue ;;
+    esac
+    first_line=""
+    IFS= read -r first_line <"$s" || true
+    case "$first_line" in
+      *bash*)
+        bash -n "$s" || return 1
+        ;;
+      */sh* | "#!/bin/sh"*)
+        sh -n "$s" || return 1
+        ;;
+    esac
+  done
+  echo "doc-checks: shell syntax OK"
+}
+
+gate_ci_local_tests() {
+  if [ "${CI_LOCAL_SKIP_SELF_TEST:-0}" = "1" ]; then
+    return 0
+  fi
+  CI_LOCAL_SKIP_SELF_TEST=1 sh "$ROOT/bin/test-ci-local"
+}
+
+gate_rust_fmt() {
+  (cd "$ROOT/mssql" && cargo fmt --check)
+}
+
+gate_rust_clippy_smoke() {
+  (
+    cd "$ROOT/mssql"
+    case " $crates " in
+      *" mssql "* | *" runtimes-macro "*)
+        cargo clippy --workspace --all-targets --features=all -- -D warnings
+        ;;
+      *" rustls-provider "*)
+        cargo clippy --manifest-path tests/rustls-provider/Cargo.toml --all-targets -- -D warnings
+        ;;
+      *" fuzz "*)
+        cargo check --manifest-path fuzz/Cargo.toml
+        ;;
+    esac
+  )
+}
+
+gate_rust_unit_smoke() {
+  (
+    cd "$ROOT/mssql"
+    case " $crates " in
+      *" mssql "* | *" runtimes-macro "*)
+        run_cargo_lib_tests smoke
+        ;;
+      *" rustls-provider "*)
+        cargo test --manifest-path tests/rustls-provider/Cargo.toml
+        ;;
+      *" fuzz "*)
+        cargo check --manifest-path fuzz/Cargo.toml
+        ;;
+    esac
+  )
+}
+
+gate_rust_clippy_matrix() {
+  (
+    cd "$ROOT/mssql"
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets --no-default-features --features=rustls-no-provider,tds73 -- -D warnings
+    cargo check --lib --no-default-features --features=rustls-no-provider,tds73
+    cargo clippy --workspace --all-targets --features=all -- -D warnings
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+  )
+}
+
+gate_rust_unit_matrix() {
+  (
+    cd "$ROOT/mssql"
+    run_cargo_lib_tests ci
+    run_cargo_lib_tests ci --features=all
+    run_cargo_lib_tests ci --no-default-features
+  )
+}
+
+gate_rust_integration_db_free() {
+  (
+    cd "$ROOT/mssql"
+    cargo test --test main -- tls_trust_native:: test_server_script::
+    cargo test --test main --no-default-features --features=rustls,serde,tds73 -- serde_tests:: tls_local:: test_server_script::
+    cargo test --test tls_trust_native_system_roots
+    cargo test --manifest-path tests/rustls-provider/Cargo.toml
+    cargo test --manifest-path tests/rustls-provider/Cargo.toml --features aws-lc
+    cargo test --manifest-path tests/rustls-provider/Cargo.toml --features ring
+    cargo test --manifest-path tests/rustls-provider/Cargo.toml --features legacy-rustls
+  )
+}
+
+gate_rust_doctests() {
+  (
+    cd "$ROOT/mssql"
+    conn=$(live_conn_str)
+    if [ -n "$conn" ]; then
+      export MSSQL_TEST_CONNECTION_STRING="$conn"
+      cargo test --doc --features=all
+    else
+      echo "Note: running DB-free doctests only (live-DB doctests deferred; set MSSQL_TEST_CONNECTION_STRING or MSSQL_TEST_URL for all)"
+      for f in \
+        "client::config::" \
+        "result::" \
+        "tds::vector::" \
+        "RowBuilder" \
+        "Row::new" \
+        "MAX_PARAMETERS" \
+        "bind_iter" \
+        "placeholders" \
+        "copy_raw_into" \
+        "copy_utf8_into" \
+        "simple_batch" \
+        "Client<S>::execute" \
+        "Query<'a>::execute" \
+        "src/lib.rs"
+      do
+        cargo test --doc -- "$f"
+      done
+    fi
+  )
+}
+
+gate_rust_doc() {
+  (
+    cd "$ROOT/mssql"
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --all-features
+  )
+}
+
+gate_site_build() {
+  if [ ! -d "$ROOT/mssql-rust.github.io" ]; then
+    echo "SKIP: mssql-rust.github.io/ directory not present"
+    return 200
+  fi
+  if [ ! -d "$ROOT/mssql-rust.github.io/node_modules" ]; then
+    echo "SKIP: mssql-rust.github.io/node_modules not installed (run npm ci in mssql-rust.github.io/)"
+    return 200
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "SKIP: npm not found in PATH"
+    return 200
+  fi
+  (cd "$ROOT/mssql-rust.github.io" && npm run check && npm run build)
+}
+
+gate_rust_live_db() {
+  conn=$(live_conn_str)
+  if [ -z "$conn" ]; then
+    echo "SKIP: live SQL Server suite deferred (no MSSQL_TEST_URL or MSSQL_TEST_CONNECTION_STRING configured; CI runs full SQL Server matrix)"
+    return 200
+  fi
+  (
+    cd "$ROOT/mssql"
+    export MSSQL_TEST_CONNECTION_STRING="$conn"
+    cargo test --features=all
+    cargo test --doc --features=all
+  )
+}
+
+# Build the ordered gate list.
+gates=""
+add_gate() {
+  case " $gates " in
+    *" $1 "*) ;;
+    *) gates="$gates $1" ;;
+  esac
+}
+
+if [ "$changed" = 1 ] && [ "$changed_count" -eq 0 ]; then
+  if [ "$list_only" = 1 ]; then
+    echo "ci-local ($mode, --changed): no relevant changes (0 gates)"
+  else
+    echo "ci-local: no relevant changes detected (excluding untracked tasks.md); 0 gates to run."
+  fi
+  exit 0
+fi
+
+# Select gates based on mode + changed flags.
+if [ "$changed" = 0 ] || [ "$docs" = true ] || [ "$scripts" = true ] || [ "$ci" = true ] || [ "$site" = true ] || [ "$rust" = true ]; then
+  if [ "$changed" = 0 ] || [ "$docs" = true ] || [ "$scripts" = true ] || [ "$ci" = true ]; then
+    add_gate "doc-checks"
+  fi
+fi
+
+if [ "$changed" = 0 ] || [ "$scripts" = true ] || [ "$ci" = true ]; then
+  if [ "${CI_LOCAL_SKIP_SELF_TEST:-0}" != "1" ] && [ -x "$ROOT/bin/test-ci-local" ]; then
+    add_gate "ci-local-tests"
+  fi
+fi
+
+if [ "$rust" = true ]; then
+  case "$mode" in
+    smoke)
+      add_gate "rust-fmt"
+      add_gate "rust-clippy-smoke"
+      add_gate "rust-unit-smoke"
+      ;;
+    fast)
+      add_gate "rust-fmt"
+      add_gate "rust-clippy-matrix"
+      add_gate "rust-unit-matrix"
+      add_gate "rust-integration-db-free"
+      add_gate "rust-doctests"
+      add_gate "rust-doc"
+      ;;
+    full)
+      add_gate "rust-fmt"
+      add_gate "rust-clippy-matrix"
+      add_gate "rust-unit-matrix"
+      add_gate "rust-integration-db-free"
+      add_gate "rust-doctests"
+      add_gate "rust-doc"
+      add_gate "rust-live-db"
+      ;;
+  esac
+fi
+
+if [ "$mode" = "full" ] && { [ "$changed" = 0 ] || [ "$site" = true ]; }; then
+  add_gate "site-build"
+fi
+
+gates="${gates# }"
+
+if [ "$list_only" = 1 ]; then
+  printf 'mode=%s changed=%s rust=%s crates=%s docs=%s site=%s scripts=%s ci=%s\n' \
+    "$mode" "$changed" "$rust" "${crates:-none}" "$docs" "$site" "$scripts" "$ci"
+  for g in $gates; do
+    printf '%s\n' "$g"
+  done
+  exit 0
+fi
+
+if [ -z "$gates" ]; then
+  echo "ci-local ($mode): 0 gates selected."
+  exit 0
+fi
+
+mkdir -p "$LOG_DIR"
+summary_file=$(mktemp "${TMPDIR:-/tmp}/ci-local-summary.XXXXXX")
+trap 'rm -f "$summary_file"' EXIT INT TERM
+
+overall_rc=0
+for g in $gates; do
+  log="$LOG_DIR/$g.log"
+  fn="gate_$(printf '%s' "$g" | tr '-' '_')"
+  t0=$(date +%s)
+  printf '==> [%s] running...\n' "$g"
+  "$fn" >"$log" 2>&1
+  rc=$?
+  t1=$(date +%s)
+  elapsed=$((t1 - t0))
+
+  if [ "$rc" -eq 0 ]; then
+    status="PASS"
+  elif [ "$rc" -eq 200 ]; then
+    status="SKIP"
+  else
+    status="FAIL"
+    overall_rc=1
+  fi
+
+  printf '%-26s  %-4s  %4ds\n' "$g" "$status" "$elapsed" >>"$summary_file"
+  printf '==> [%s] %s (%ds)\n' "$g" "$status" "$elapsed"
+
+  if [ "$status" = "SKIP" ]; then
+    cat "$log"
+  elif [ "$status" = "FAIL" ]; then
+    echo "--- $g failed (log: $log) ---" >&2
+    tail -n 60 "$log" >&2 || true
+    if [ "$fail_fast" = 1 ]; then
+      break
+    fi
+  fi
+done
+
+echo ""
+echo "Gate summary (mode=$mode):"
+cat "$summary_file"
+exit "$overall_rc"

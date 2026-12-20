@@ -23,3 +23,23 @@ test-benchmarks:
 .PHONY: test-coverage
 test-coverage:
 	bin/test-coverage
+
+.PHONY: smoke
+smoke:
+	bin/ci-local --smoke
+
+.PHONY: test-changed
+test-changed:
+	bin/ci-local --changed
+
+.PHONY: ci-fast
+ci-fast:
+	bin/ci-local --fast
+
+.PHONY: test-ci-local
+test-ci-local:
+	bin/test-ci-local
+
+.PHONY: install-hooks
+install-hooks:
+	bin/install-hooks

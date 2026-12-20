@@ -1,0 +1,182 @@
+#!/bin/sh
+# Pre-push verification hook with 4-mirror stamp deduplication.
+#
+# Modes (CI_PRE_PUSH_MODE):
+#   smoke   (default) Run bin/ci-local --smoke
+#   changed Classify pushed files and run bin/ci-local --changed-stdin
+#   fast    Run bin/ci-local --fast
+#   full    Run bin/ci-local --full
+#   off     Skip hook (or use git push --no-verify)
+#
+# Other environment variables:
+#   CI_PRE_PUSH_NO_CACHE=1   Ignore existing stamp and re-run checks
+#   CI_PRE_PUSH_DRY_RUN=1    Print planned mode/scope and exit 0
+#   CI_PRE_PUSH_RUNNER=...   Override runner command (used by bin/test-ci-local)
+#   CI_PRE_PUSH_STAMP=...    Override stamp path (default: $(git rev-parse --git-dir)/ci-local-pre-push.stamp)
+set -eu
+
+remote_name="${1:-origin}"
+remote_url="${2:-}"
+
+root=$(git rev-parse --show-toplevel)
+git_dir=$(git rev-parse --git-dir)
+case "$git_dir" in
+  /*) ;;
+  *) git_dir="$root/$git_dir" ;;
+esac
+cd "$root"
+
+all_zero() {
+  case "$1" in
+    *[!0]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+changed=""
+pushed_refs=""
+everything=no
+has_push=no
+
+while read -r local_ref local_sha _remote_ref remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  all_zero "$local_sha" && continue
+  has_push=yes
+  pushed_refs="$pushed_refs
+$local_ref $local_sha"
+
+  if all_zero "$remote_sha"; then
+    base=$(git merge-base "$local_sha" origin/main 2>/dev/null || git merge-base "$local_sha" main 2>/dev/null || true)
+  else
+    base="$remote_sha"
+  fi
+
+  if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+    ref_diff=$(git diff --name-only "$base" "$local_sha")
+    if [ -n "$ref_diff" ]; then
+      changed="$changed
+$ref_diff"
+    fi
+  else
+    everything=yes
+  fi
+done
+
+if [ "$has_push" = no ]; then
+  exit 0
+fi
+
+mode="${CI_PRE_PUSH_MODE:-smoke}"
+case "$mode" in
+  off)
+    echo "pre-push: skipped (CI_PRE_PUSH_MODE=off)" >&2
+    exit 0
+    ;;
+  smoke | changed | fast | full) ;;
+  *)
+    echo "pre-push: unknown CI_PRE_PUSH_MODE '$mode' (use smoke, changed, fast, full, or off)" >&2
+    exit 64
+    ;;
+esac
+
+hash_stream() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | awk '{print $NF}'
+  else
+    cksum | awk '{print $1 "-" $2}'
+  fi
+}
+
+tasks_tracked=0
+if git ls-files --error-unmatch tasks.md >/dev/null 2>&1; then
+  tasks_tracked=1
+fi
+
+compute_fingerprint() {
+  {
+    printf 'mode=%s\n' "$mode"
+    printf 'everything=%s\n' "$everything"
+    printf 'refs:\n%s\n' "$pushed_refs" | sort
+    if git rev-parse --verify HEAD >/dev/null 2>&1; then
+      printf 'head=%s\n' "$(git rev-parse HEAD)"
+      git diff --binary --no-ext-diff --no-textconv HEAD -- || true
+    else
+      printf 'head=none\n'
+      git diff --cached --binary --no-ext-diff --no-textconv -- || true
+    fi
+    printf 'untracked:\n'
+    git ls-files --others --exclude-standard | sort | while IFS= read -r u; do
+      [ -n "$u" ] || continue
+      if [ "$u" = "tasks.md" ] && [ "$tasks_tracked" != "1" ]; then
+        continue
+      fi
+      printf 'file=%s\n' "$u"
+      if [ -f "$u" ]; then
+        hash_stream <"$u"
+      fi
+    done
+  } | hash_stream
+}
+
+fingerprint=$(compute_fingerprint)
+stamp="${CI_PRE_PUSH_STAMP:-$git_dir/ci-local-pre-push.stamp}"
+
+if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
+  printf 'mode=%s\n' "$mode"
+  printf 'everything=%s\n' "$everything"
+  printf 'remote=%s\n' "${remote_url:-$remote_name}"
+  printf 'stamp=%s\n' "$stamp"
+  printf 'fingerprint=%s\n' "$fingerprint"
+  if [ "$everything" = no ] && [ -n "$(printf '%s' "$changed" | tr -d '[:space:]')" ]; then
+    printf '%s\n' "$changed" | "$root/bin/ci-changes" --stdin --format=env
+  fi
+  exit 0
+fi
+
+if [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp" ]; then
+  stamped_fp=""
+  IFS= read -r stamped_fp <"$stamp" || true
+  if [ -n "$stamped_fp" ] && [ "$stamped_fp" = "$fingerprint" ]; then
+    echo "pre-push: already verified ($mode) for ${remote_url:-$remote_name}; skipping duplicate mirror run." >&2
+    exit 0
+  fi
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: note: tracked uncommitted changes exist in working tree; local gates inspect the working tree." >&2
+fi
+
+runner="${CI_PRE_PUSH_RUNNER:-$root/bin/ci-local}"
+run_rc=0
+case "$mode" in
+  smoke)
+    "$runner" --smoke || run_rc=$?
+    ;;
+  fast)
+    "$runner" --fast || run_rc=$?
+    ;;
+  full)
+    "$runner" --full || run_rc=$?
+    ;;
+  changed)
+    if [ "$everything" = yes ]; then
+      "$runner" --smoke || run_rc=$?
+    else
+      printf '%s\n' "$changed" | "$runner" --changed-stdin || run_rc=$?
+    fi
+    ;;
+esac
+
+if [ "$run_rc" -ne 0 ]; then
+  rm -f "$stamp"
+  echo "pre-push: checks failed (mode=$mode). Fix or skip once with git push --no-verify." >&2
+  exit "$run_rc"
+fi
+
+mkdir -p "$(dirname "$stamp")"
+printf '%s\n' "$fingerprint" >"$stamp.tmp.$$"
+mv "$stamp.tmp.$$" "$stamp"

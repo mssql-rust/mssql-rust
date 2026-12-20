@@ -1,0 +1,233 @@
+#!/bin/sh
+# Classify changed files into monorepo gates and affected Cargo crates.
+#
+# Usage:
+#   bin/ci-changes [--stdin | --base REF] [--format=env|human] [--include-tasks-md]
+#
+# Defaults to inspecting the current working tree (staged + unstaged + untracked),
+# excluding root untracked `tasks.md` unless --include-tasks-md is given or named on --stdin.
+set -eu
+
+source_mode="worktree"
+base_ref=""
+format="human"
+include_tasks_md=0
+
+usage() {
+  cat >&2 <<'EOF'
+usage: bin/ci-changes [--stdin | --base REF] [--format=env|human] [--include-tasks-md]
+EOF
+  exit 64
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stdin)
+      source_mode="stdin"
+      ;;
+    --base)
+      [ $# -ge 2 ] || usage
+      shift
+      source_mode="base"
+      base_ref="$1"
+      ;;
+    --base=*)
+      source_mode="base"
+      base_ref="${1#--base=}"
+      ;;
+    --format=env)
+      format="env"
+      ;;
+    --format=human)
+      format="human"
+      ;;
+    --format)
+      [ $# -ge 2 ] || usage
+      shift
+      case "$1" in
+        env | human) format="$1" ;;
+        *) usage ;;
+      esac
+      ;;
+    --include-tasks-md)
+      include_tasks_md=1
+      ;;
+    -h | --help)
+      usage
+      ;;
+    *)
+      usage
+      ;;
+  esac
+  shift
+done
+
+rust=false
+docs=false
+site=false
+scripts=false
+ci=false
+
+crate_mssql=0
+crate_runtimes_macro=0
+crate_rustls_provider=0
+crate_fuzz=0
+changed_count=0
+
+collect_paths() {
+  if [ "$source_mode" = "stdin" ]; then
+    cat
+    return 0
+  fi
+
+  script_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+  if git -C "$script_root" rev-parse --show-toplevel >/dev/null 2>&1; then
+    toplevel=$(git -C "$script_root" rev-parse --show-toplevel)
+  else
+    toplevel=$(git rev-parse --show-toplevel 2>/dev/null) || {
+      echo "error: not inside a git repository" >&2
+      exit 1
+    }
+  fi
+  cd "$toplevel"
+
+  tasks_tracked=0
+  if git ls-files --error-unmatch tasks.md >/dev/null 2>&1; then
+    tasks_tracked=1
+  fi
+
+  if [ "$source_mode" = "base" ]; then
+    git diff --name-only "$base_ref"
+    git ls-files --others --exclude-standard | while IFS= read -r u; do
+      if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
+        continue
+      fi
+      printf '%s\n' "$u"
+    done
+  else
+    if git rev-parse --verify HEAD >/dev/null 2>&1; then
+      git diff --name-only HEAD
+    else
+      git ls-files --cached
+    fi
+    git ls-files --others --exclude-standard | while IFS= read -r u; do
+      if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
+        continue
+      fi
+      printf '%s\n' "$u"
+    done
+  fi
+}
+
+tmp_paths=$(mktemp "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
+trap 'rm -f "$tmp_paths"' EXIT INT TERM
+
+collect_paths | awk '
+  NF {
+    sub(/^\.\//, "", $0)
+    if ($0 != "" && !seen[$0]++) print $0
+  }
+' >"$tmp_paths"
+
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  case "$p" in
+    mssql/target/* | mssql/*/target/* | mssql/tests/*/target/* | mssql-rust.github.io/node_modules/*)
+      continue
+      ;;
+  esac
+  changed_count=$((changed_count + 1))
+  case "$p" in
+    mssql-rust.github.io/*)
+      site=true
+      case "$p" in
+        *.md) docs=true ;;
+      esac
+      ;;
+    .github/scripts/*)
+      ci=true
+      scripts=true
+      ;;
+    .github/* | .gitleaks.toml)
+      ci=true
+      ;;
+    bin/* | Makefile | .githooks/*)
+      scripts=true
+      ;;
+    spec/* | agents/* | docs/* | mssql-skill/* | mssql-rust-maintainer-skill/* | \
+    README.md | AGENTS.md | CLAUDE.md | AI_STATEMENT.md | CODE_OF_CONDUCT.md | \
+    CONTRIBUTING.md | SECURITY.md | tasks.md)
+      docs=true
+      ;;
+    mssql/scripts/* | mssql/docker/*)
+      scripts=true
+      rust=true
+      crate_mssql=1
+      ;;
+    mssql/spec/* | mssql/llms.txt | mssql/llms.json | mssql/CITATION.cff | \
+    mssql/LICENSE-*.txt | mssql/*.md)
+      docs=true
+      ;;
+    rust-toolchain.toml | mssql/rust-toolchain.toml | mssql/Cargo.toml | mssql/Cargo.lock)
+      rust=true
+      crate_mssql=1
+      crate_runtimes_macro=1
+      crate_rustls_provider=1
+      ;;
+    mssql/runtimes-macro/*)
+      rust=true
+      crate_runtimes_macro=1
+      crate_mssql=1
+      ;;
+    mssql/tests/rustls-provider/*)
+      rust=true
+      crate_rustls_provider=1
+      ;;
+    mssql/fuzz/*)
+      rust=true
+      crate_fuzz=1
+      ;;
+    mssql/*)
+      case "$p" in
+        *.md)
+          docs=true
+          ;;
+        *)
+          rust=true
+          crate_mssql=1
+          ;;
+      esac
+      ;;
+    *.md)
+      docs=true
+      ;;
+    *)
+      scripts=true
+      ;;
+  esac
+done <"$tmp_paths"
+
+crates=""
+[ "$crate_mssql" = 1 ] && crates="$crates mssql"
+[ "$crate_runtimes_macro" = 1 ] && crates="$crates runtimes-macro"
+[ "$crate_rustls_provider" = 1 ] && crates="$crates rustls-provider"
+[ "$crate_fuzz" = 1 ] && crates="$crates fuzz"
+crates="${crates# }"
+
+if [ "$format" = "env" ]; then
+  printf "rust=%s\n" "$rust"
+  printf "crates='%s'\n" "$crates"
+  printf "docs=%s\n" "$docs"
+  printf "site=%s\n" "$site"
+  printf "scripts=%s\n" "$scripts"
+  printf "ci=%s\n" "$ci"
+  printf "changed_count=%d\n" "$changed_count"
+else
+  printf "rust: %s\n" "$rust"
+  printf "crates: %s\n" "${crates:-none}"
+  printf "docs: %s\n" "$docs"
+  printf "site: %s\n" "$site"
+  printf "scripts: %s\n" "$scripts"
+  printf "ci: %s\n" "$ci"
+  printf "files: %d\n" "$changed_count"
+fi

@@ -19,6 +19,7 @@ topic between them; link to wherever it actually lives.
 | SQL Server 2025 testing | The `mssql` crate's live tests, local test servers and CI | [`../mssql/spec/sql-server-2025-testing/index.md`](../mssql/spec/sql-server-2025-testing/index.md) |
 | Node current version | `mssql-rust.github.io/` toolchain | [`node-current-version/index.md`](node-current-version/index.md) |
 | Post-quantum cryptography | Both `mssql/` and `mssql-rust.github.io/` | [`post-quantum-cryptography/index.md`](post-quantum-cryptography/index.md) |
+| Testing & local CI optimizations | Monorepo local gates, nextest, pre-push hooks | [`tests/optimizations/index.md`](tests/optimizations/index.md) |
 
 ## Why a topic lives where it does
 
