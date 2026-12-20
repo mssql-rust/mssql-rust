@@ -839,6 +839,12 @@ mod component_tests {
         let client = client_config(&config).unwrap();
         let first = client.crypto_provider().kx_groups[0].name();
         assert_eq!(first, tokio_rustls::rustls::NamedGroup::X25519MLKEM768);
+
+        let server = handshake(&config).unwrap();
+        assert_eq!(
+            server.negotiated_key_exchange_group().map(|g| g.name()),
+            Some(tokio_rustls::rustls::NamedGroup::X25519MLKEM768)
+        );
     }
 
     #[test]
