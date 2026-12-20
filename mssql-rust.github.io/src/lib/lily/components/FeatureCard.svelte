@@ -30,6 +30,7 @@
     //   - Headless: no styles
     //   - heading is REQUIRED — TypeScript reflects this
 
+    import type { SvelteHTMLElements } from "svelte/elements";
     import type { Snippet } from "svelte";
 
     let {
@@ -59,19 +60,32 @@
         label?: string;
         /** Additional content e.g. CTAs */
         children?: Snippet;
-        [key: string]: unknown;
-    } = $props();
+    } & Omit<
+        SvelteHTMLElements["article"],
+        | "class"
+        | "heading"
+        | "imagePosition"
+        | "imageUrl"
+        | "imageAlt"
+        | "description"
+        | "label"
+        | "children"
+    > = $props();
 </script>
 
 <!-- FeatureCard.svelte -->
 <article
-    class={`feature-card ${className}`}
+    class={["feature-card", className]}
     data-image-position={imagePosition}
     aria-label={label || heading}
     {...restProps}
 >
     {#if imageUrl}
-        <img class="feature-card-image" src={imageUrl} alt={imageAlt ?? ""} />
+        <img
+            class="feature-card-image"
+            src={imageUrl}
+            alt={imageAlt ?? ""}
+        />
     {/if}
     <header class="feature-card-header">
         <h3 class="feature-card-heading">{heading}</h3>
@@ -79,5 +93,5 @@
     {#if description}
         <p class="feature-card-description">{description}</p>
     {/if}
-    {#if children}{@render children?.()}{/if}
+    {#if children}{@render children()}{/if}
 </article>

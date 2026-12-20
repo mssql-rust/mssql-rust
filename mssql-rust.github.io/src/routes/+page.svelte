@@ -26,7 +26,7 @@
 		{
 			heading: 'Three TLS backends',
 			description:
-				'rustls, native-tls, or vendored OpenSSL — pick the one that fits your platform and deployment, including TDS 8.0 "Strict" encryption.'
+				'rustls (with aws-lc-rs, or provider-neutral via rustls-no-provider), native-tls, or vendored OpenSSL — pick the one that fits your platform and deployment, including TDS 8.0 "Strict" encryption.'
 		},
 		{
 			heading: 'Flexible authentication',
@@ -64,13 +64,94 @@
 				'Regular dependency upgrades, cargo-audit review, and fixes for real protocol bugs found via live-server testing.'
 		}
 	];
+
+	const siteDescription =
+		'mssql is a native, async Rust client for Microsoft SQL Server (TDS), forked from Tiberius to prioritize ongoing maintenance and security updates.';
+
+	const schemaOrg = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'WebSite',
+				'@id': `${SITE_URL}/#website`,
+				url: `${SITE_URL}/`,
+				name: SITE_NAME,
+				description: siteDescription
+			},
+			{
+				'@type': 'SoftwareSourceCode',
+				'@id': `${SITE_URL}/#software`,
+				name: SITE_NAME,
+				description: siteDescription,
+				url: `${SITE_URL}/`,
+				codeRepository: REPOSITORY,
+				programmingLanguage: 'Rust',
+				runtimePlatform: ['Tokio', 'smol'],
+				license: [
+					'https://spdx.org/licenses/MIT.html',
+					'https://spdx.org/licenses/Apache-2.0.html',
+					'https://spdx.org/licenses/CECILL-B.html'
+				],
+				isBasedOn: TIBERIUS,
+				sameAs: [CRATES_IO, DOCS_RS, REPOSITORY, 'https://gitlab.com/mssql-rust/mssql-rust']
+			},
+			{
+				'@type': 'FAQPage',
+				'@id': `${SITE_URL}/#faq`,
+				mainEntity: [
+					{
+						'@type': 'Question',
+						name: 'What is mssql and how does it relate to Tiberius?',
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: 'mssql is a native, asynchronous Rust Tabular Data Stream (TDS) client for Microsoft SQL Server. It is a community fork of Tiberius (forked at v0.12.3) that preserves the full commit history and focuses on ongoing maintenance, security updates, and current SQL Server and TDS protocol support via small, focused changes.'
+						}
+					},
+					{
+						'@type': 'Question',
+						name: 'Which SQL Server and Azure SQL versions are supported?',
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: 'SQL Server 2017, 2019, 2022, and 2025 (plus Azure SQL Edge) are tested in CI over TLS. SQL Server 2022+ and Azure SQL Database / Managed Instance support TDS 8.0 Strict encryption, and SQL Server 2025 adds support for the json and vector types. SQL Server 2005 through 2016 should work (disable the tds73 feature for SQL Server 2005).'
+						}
+					},
+					{
+						'@type': 'Question',
+						name: 'Which async runtimes and TLS backends does mssql support?',
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: 'mssql is runtime-independent over futures-rs traits and works with Tokio (via tokio_util::compat) or smol. It supports three TLS backends: native-tls (default), rustls (with aws-lc-rs preferring the X25519MLKEM768 hybrid group on TLS 1.3 Strict connections, or provider-neutral via rustls-no-provider), and vendored-openssl.'
+						}
+					},
+					{
+						'@type': 'Question',
+						name: "What is mssql's Minimum Supported Rust Version (MSRV) policy?",
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: 'mssql tracks the current stable Rust release minus two minor versions (N-2), declared in Cargo.toml under rust-version and verified by a dedicated CI job.'
+						}
+					},
+					{
+						'@type': 'Question',
+						name: 'Under what licenses is mssql distributed?',
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: 'mssql is distributed under MIT OR Apache-2.0 OR CECILL-B, preserving the upstream MIT and Apache-2.0 license options from Tiberius and adding CeCILL-B as a third option.'
+						}
+					}
+				]
+			}
+		]
+	};
+
+	const schemaOrgJson = JSON.stringify(schemaOrg).replace(/</g, '\\u003c');
 </script>
 
 <svelte:head>
 	<title>{data.title}</title>
 	<meta
 		name="description"
-		content="mssql is a native, async Rust client for Microsoft SQL Server (TDS), forked from Tiberius to prioritize ongoing maintenance and security updates."
+		content={siteDescription}
 	/>
 	<link rel="canonical" href={`${SITE_URL}/`} />
 	<meta property="og:title" content={data.title} />
@@ -80,6 +161,7 @@
 	/>
 	<meta property="og:type" content="website" />
 	<meta property="og:url" content={`${SITE_URL}/`} />
+	{@html `<script type="application/ld+json">${schemaOrgJson}</` + 'script>'}
 </svelte:head>
 
 <Hero label="Introduction">

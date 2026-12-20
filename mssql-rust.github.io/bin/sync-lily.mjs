@@ -20,7 +20,6 @@ const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const lily = resolve(process.env.LILY ?? join(homedir(), 'git', 'lilydesignsystem', 'lily-design-system'));
 
 const headless = join(lily, 'lily-design-system-svelte-headless', 'components');
-const helpers = join(lily, 'lily-design-system-svelte-helpers');
 const themes = join(lily, 'themes');
 
 if (!existsSync(headless)) {
@@ -28,8 +27,9 @@ if (!existsSync(headless)) {
 	process.exit(1);
 }
 
-// Only the components the site actually renders. Add to this list rather than
-// copying all 492 — every vendored file is code this repo now carries.
+// Only the components the site actually renders (plus IconButton/Listbox used
+// internally by the vendored picker helpers). Add to this list rather than
+// copying all 500+ — every vendored file is code this repo now carries.
 // HeroHeadline, CodeBlock, Code and Grid are deliberately not vendored: each
 // is just a plain <div> carrying an aria-label and a class name, so this site
 // applies the same Lily class name (.hero-headline, .code-block, .code) to
@@ -47,17 +47,40 @@ const components = [
 	'ClipboardCopyButton',
 	'ActionLink',
 	'ButtonGroup',
-	'InformationCallout'
+	'InformationCallout',
+	'IconButton',
+	'Listbox'
 ];
 
-// Helper packages: directory name -> component file.
-const helperComponents = [
-	['lily-design-system-svelte-theme-picker', 'ThemePicker.svelte'],
-	['lily-design-system-svelte-text-size-picker', 'TextSizePicker.svelte'],
-	['lily-design-system-svelte-share-picker', 'SharePicker.svelte']
+// Shared TypeScript helper modules imported by the vendored components above.
+const sharedHeadlessModules = [
+	['dev-warning.ts', 'dev-warning.ts'],
+	['select-text.ts', 'select-text.ts'],
+	['Listbox/listbox-machine.ts', join('components', 'listbox-machine.ts')],
+	['Listbox/typeahead.ts', join('components', 'typeahead.ts')],
+	['Listbox/search-text.ts', join('components', 'search-text.ts')]
 ];
 
-const HEADLESS_PACKAGE = 'lily-design-system-svelte-headless';
+// Helper packages: [directory name, npm package name, files to copy].
+const helperPackages = [
+	[
+		'lily-design-system-svelte-theme-picker',
+		'@lilydesignsystem/svelte-theme-picker',
+		['ThemePicker.svelte', 'theme-choice.ts', 'theme-color.ts', 'view-transition.ts']
+	],
+	[
+		'lily-design-system-svelte-text-size-picker',
+		'@lilydesignsystem/svelte-text-size-picker',
+		['TextSizePicker.svelte']
+	],
+	[
+		'lily-design-system-svelte-share-picker',
+		'@lilydesignsystem/svelte-share-picker',
+		['SharePicker.svelte']
+	]
+];
+
+const HEADLESS_PACKAGE = '@lilydesignsystem/svelte-headless';
 const npmUrl = (pkg) => `https://www.npmjs.com/package/${pkg}`;
 
 const lilyDir = join(siteRoot, 'src', 'lib', 'lily');
@@ -74,13 +97,32 @@ for (const name of components) {
 	await cp(from, join(lilyDir, 'components', `${name}.svelte`));
 }
 
-for (const [pkg, file] of helperComponents) {
-	const from = join(helpers, pkg, file);
+for (const [srcRel, dstRel] of sharedHeadlessModules) {
+	const from = join(headless, srcRel);
 	if (!existsSync(from)) {
-		console.error(`missing helper: ${pkg}/${file}`);
+		console.error(`missing headless module: ${srcRel}`);
 		process.exit(1);
 	}
-	await cp(from, join(lilyDir, 'helpers', file));
+	await cp(from, join(lilyDir, dstRel));
+}
+
+await writeFile(
+	join(lilyDir, 'components', 'index.js'),
+	`${components.map((name) => `export { default as ${name} } from './${name}.svelte';`).join('\n')}\n`
+);
+
+for (const [dir, , files] of helperPackages) {
+	const topLevel = join(lily, dir);
+	const nested = join(lily, 'lily-design-system-svelte-helpers', dir);
+	const pkgDir = existsSync(topLevel) ? topLevel : nested;
+	for (const file of files) {
+		const from = join(pkgDir, file);
+		if (!existsSync(from)) {
+			console.error(`missing helper file: ${dir}/${file}`);
+			process.exit(1);
+		}
+		await cp(from, join(lilyDir, 'helpers', file));
+	}
 }
 
 // Themes: light and dark, plus a couple of popular developer-tool themes.
@@ -111,13 +153,13 @@ These files are copied verbatim from the Lily Design System (MIT licence) by
 - Source: <https://github.com/LilyDesignSystem>
 - Commit: \`${commit}\`
 - Components: ${components.join(', ')}, from [\`${HEADLESS_PACKAGE}\`](${npmUrl(HEADLESS_PACKAGE)}) on npm
-- Helpers: ${helperComponents
-		.map(([pkg, file]) => `[${file.replace('.svelte', '')}](${npmUrl(pkg)})`)
+- Helpers: ${helperPackages
+		.map(([, pkg, files]) => `[${files[0].replace('.svelte', '')}](${npmUrl(pkg)})`)
 		.join(', ')}
 - Themes: \`static/themes/\` (${themeFiles.join(', ')})
 `
 );
 
 console.log(
-	`Vendored ${components.length} components, ${helperComponents.length} helpers, ${themeFiles.length} themes from ${lily} (${commit.slice(0, 9)}).`
+	`Vendored ${components.length} components, ${helperPackages.length} helpers, ${themeFiles.length} themes from ${lily} (${commit.slice(0, 9)}).`
 );

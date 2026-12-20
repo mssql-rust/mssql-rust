@@ -1,15 +1,27 @@
-<script lang="ts" module>
+<script
+    lang="ts"
+    module
+>
     import type { Snippet } from "svelte";
+    import { IconButton } from "@lilydesignsystem/svelte-headless";
+    // Only the trigger button composes a headless primitive. The list
+    // below is real `<a>`/`<button>` navigation with a roving-focus
+    // pattern of its own — not an ARIA listbox (no role="listbox"), so
+    // headless `Listbox` (which always renders role="listbox" over
+    // role="option" children) is the wrong widget for it, not merely an
+    // unmigrated one. See spec/index.md §3 / AGENTS/helpers.md: a
+    // disclosure of real links is deliberately not a listbox.
 
     /**
-     * Default button glyph: U+27A4 BLACK RIGHTWARDS ARROWHEAD.
-     *
-     * An in-font arrow rather than a pictograph, matching the other helpers'
-     * rule: it renders in the page's own font on every platform and stays
-     * monochrome alongside theme-picker's ◑, locale-picker's 🌐 and
-     * text-size-picker's "A".
+     * Default button icon: a bundled SVG (outline right arrow), not a
+     * Unicode character. Reversed 2026-09-16 from the font-dependent-glyph
+     * convention (was U+27A4 BLACK RIGHTWARDS ARROWHEAD, exported as
+     * `BLACK_RIGHTWARDS_ARROWHEAD` — removed, not renamed). Maintainer-
+     * directed, following the outline-arrow icon already used at
+     * https://testingexamples.github.io/. A bundled SVG renders identically
+     * across every font stack; the other four picker icons moved to the
+     * same bundled-SVG convention the same day.
      */
-    export const BLACK_RIGHTWARDS_ARROWHEAD = "\u27A4";
 
     /**
      * One destination in the share list.
@@ -68,7 +80,7 @@
          * the sheet; `"list"` always shows the list.
          */
         strategy?: ShareStrategy;
-        /** Replaces the default ➤ glyph inside the button. */
+        /** Replaces the default arrow icon inside the button. */
         children?: Snippet<[ChildArgs]>;
         /** Fires after a destination is chosen, with its `id`. */
         onShare?: (targetId: string, url: string) => void;
@@ -76,6 +88,12 @@
         onCopy?: (url: string) => void;
         /** Fires when the native share sheet is used, instead of the list. */
         onNativeShare?: (url: string) => void;
+        /** Is the popup open? Bindable. */
+        open?: boolean;
+        /** Fires whenever the open state changes, by the user or from outside. */
+        onOpenChange?: (open: boolean) => void;
+        /** Disables the button; an open popup closes. */
+        disabled?: boolean;
         /** Extra CSS class on the root. */
         class?: string;
         /** Spread props onto the root element. */
@@ -90,20 +108,13 @@
     /** Is an async clipboard available? SSR-safe. */
     export function canCopy(): boolean {
         return (
-            typeof navigator !== "undefined" &&
-            typeof navigator.clipboard?.writeText === "function"
+            typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function"
         );
-    }
-
-    let uid = 0;
-    /** Stable per-instance id prefix; SSR-safe (no Math.random / Date.now). */
-    export function nextSharePickerId(): string {
-        uid += 1;
-        return `share-picker-${uid}`;
     }
 </script>
 
 <script lang="ts">
+    import { untrack } from "svelte";
     let {
         class: className = "",
         label,
@@ -119,13 +130,52 @@
         onShare,
         onCopy,
         onNativeShare,
+        open = $bindable(false),
+        onOpenChange,
+        disabled = false,
         ...restProps
     }: Props = $props();
 
-    const baseId = nextSharePickerId();
+    // $props.id() is the same on the server and in the browser, so the ids hydrate; a module-level counter ran on
+    // across server requests while the browser started again at 1 (P86-T1).
+    const instanceId = $props.id();
+    const baseId = `share-picker-${instanceId}`;
     const listId = `${baseId}-list`;
+    const tooltipId = `${baseId}-tooltip`;
 
-    let open = $state(false);
+    // Every change reaches `onOpenChange` once, whether the user or the parent made it;
+    // a disabled picker cannot stay open. `lastOpen` starts at the initial value, so mounting
+    // open is not a change.
+    let lastOpen = untrack(() => open);
+    $effect(() => {
+        if (disabled && open) open = false;
+        if (open !== lastOpen) {
+            lastOpen = open;
+            onOpenChange?.(open);
+        }
+    });
+
+    // Tooltip: shown while the pointer is over the button or the tooltip
+    // itself (hoverable, WCAG 1.4.13) or while the button has keyboard
+    // focus; Escape dismisses it without moving focus; never shown while
+    // the popup is open, since the popup then explains the control.
+    let hoverButton = $state(false);
+    let hoverTooltip = $state(false);
+    let focusButton = $state(false);
+    let dismissed = $state(false);
+    const tooltipVisible = $derived(
+        !open && !dismissed && (hoverButton || hoverTooltip || focusButton),
+    );
+
+    function onButtonFocus(): void {
+        // Keyboard focus only: a mouse click also focuses the button in
+        // Chromium, and the tooltip should not stick after a click.
+        try {
+            focusButton = buttonEl?.matches(":focus-visible") ?? false;
+        } catch {
+            focusButton = true; // engine without :focus-visible — err towards showing
+        }
+    }
     let status = $state("");
     let buttonEl: HTMLButtonElement | undefined = $state();
     let listEl: HTMLUListElement | undefined = $state();
@@ -152,16 +202,22 @@
     function openList(focusLast = false): void {
         open = true;
         status = "";
+        // preventScroll stops the browser's default scroll-into-view: the
+        // list is positioned by CSS (see AGENTS/theme.md), and without a
+        // consumer override for a right-edge header it can render partly
+        // off-screen, and focusing an item then auto-scrolled the whole
+        // page -- which reads as the page jumping sideways the instant the
+        // picker opens.
         queueMicrotask(() => {
             const all = items();
-            (focusLast ? all[all.length - 1] : all[0])?.focus();
+            (focusLast ? all[all.length - 1] : all[0])?.focus({ preventScroll: true });
         });
     }
 
     function closeList(refocus = true): void {
         if (!open) return;
         open = false;
-        if (refocus) queueMicrotask(() => buttonEl?.focus());
+        if (refocus) queueMicrotask(() => buttonEl?.focus({ preventScroll: true }));
     }
 
     async function shareNatively(): Promise<boolean> {
@@ -180,6 +236,7 @@
     }
 
     async function onButtonClick(): Promise<void> {
+        hoverButton = false;
         if (open) {
             closeList();
             return;
@@ -190,17 +247,32 @@
         openList();
     }
 
+    // WCAG 1.4.13 "dismissable": a tooltip shown by pointer hover alone has
+    // no focus on the button, so Escape must work wherever focus is. The
+    // document listener exists only while the tooltip is visible and is
+    // removed on hide/destroy ($effect cleanup). $effect never runs during
+    // SSR. It neither prevents default, stops propagation, nor moves focus.
+    $effect(() => {
+        if (!tooltipVisible) return;
+        const onDocumentKeydown = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") dismissed = true;
+        };
+        document.addEventListener("keydown", onDocumentKeydown);
+        return () => document.removeEventListener("keydown", onDocumentKeydown);
+    });
+
     function onButtonKeydown(event: KeyboardEvent): void {
+        if (event.key === "Escape" && tooltipVisible) dismissed = true;
         // Enter and Space are the button's own activation keys and already
         // produce a click; only the arrows need handling here.
         if (event.key === "ArrowDown") {
             event.preventDefault();
             if (!open) openList();
-            else items()[0]?.focus();
+            else items()[0]?.focus({ preventScroll: true });
         } else if (event.key === "ArrowUp") {
             event.preventDefault();
             if (!open) openList(true);
-            else items()[items().length - 1]?.focus();
+            else items()[items().length - 1]?.focus({ preventScroll: true });
         }
     }
 
@@ -209,7 +281,7 @@
         if (all.length === 0) return;
         const i = all.indexOf(document.activeElement as HTMLElement);
         const next = Math.min(Math.max((i < 0 ? 0 : i) + delta, 0), all.length - 1);
-        all[next]?.focus();
+        all[next]?.focus({ preventScroll: true });
     }
 
     function onListKeydown(event: KeyboardEvent): void {
@@ -224,12 +296,12 @@
                 break;
             case "Home":
                 event.preventDefault();
-                items()[0]?.focus();
+                items()[0]?.focus({ preventScroll: true });
                 break;
             case "End": {
                 event.preventDefault();
                 const all = items();
-                all[all.length - 1]?.focus();
+                all[all.length - 1]?.focus({ preventScroll: true });
                 break;
             }
             case "Escape":
@@ -245,7 +317,7 @@
                 // teleported the user to the page's first tab stop. From
                 // the button, the default Tab lands exactly where leaving
                 // the picker should.
-                buttonEl?.focus?.();
+                buttonEl?.focus?.({ preventScroll: true });
                 closeList(false);
                 break;
         }
@@ -290,24 +362,66 @@
     onfocusout={onRootFocusOut}
     {...restProps}
 >
-    <button
-        bind:this={buttonEl}
-        type="button"
-        class="share-picker-button"
-        aria-label={label}
+    <IconButton
+        {disabled}
+        bind:ref={buttonEl}
+        baseClass="share-picker-button"
+        {label}
         aria-expanded={open}
         aria-controls={listId}
         onclick={onButtonClick}
         onkeydown={onButtonKeydown}
+        onmouseenter={() => {
+            hoverButton = true;
+            dismissed = false;
+        }}
+        onmouseleave={() => {
+            hoverButton = false;
+        }}
+        onfocus={onButtonFocus}
+        onblur={() => {
+            focusButton = false;
+            dismissed = false;
+        }}
     >
         {#if children}
             {@render children({ open, url: currentUrl() })}
         {:else}
-            <span class="share-picker-icon" aria-hidden="true"
-                >{BLACK_RIGHTWARDS_ARROWHEAD}</span
+            <svg
+                class="share-picker-icon"
+                viewBox="0 0 16 16"
+                width="1.05rem"
+                height="1.05rem"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
             >
+                <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" />
+            </svg>
         {/if}
-    </button>
+    </IconButton>
+
+    <!-- Purely visual: the same text is already the button's aria-label,
+         so it is not wired with aria-describedby (that would announce the
+         name twice). -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+        class="share-picker-tooltip"
+        role="tooltip"
+        id={tooltipId}
+        hidden={!tooltipVisible}
+        onmouseenter={() => {
+            hoverTooltip = true;
+        }}
+        onmouseleave={() => {
+            hoverTooltip = false;
+        }}
+    >
+        {label}
+    </div>
 
     <!-- Named like the sibling pickers' listboxes: a screen reader
          entering the list hears what the list is for, not just "list,
@@ -344,7 +458,11 @@
 
         {#if copyLabel}
             <li class="share-picker-list-item">
-                <button type="button" class="share-picker-copy" onclick={copyUrl}>
+                <button
+                    type="button"
+                    class="share-picker-copy"
+                    onclick={copyUrl}
+                >
                     {copyLabel}
                 </button>
             </li>
@@ -354,5 +472,10 @@
     <!-- Copying gives no visual feedback of its own, so the outcome is
          announced. Empty until something happens, so it stays silent on
          load; aria-live announces mutations only. -->
-    <p class="share-picker-status" aria-live="polite">{status}</p>
+    <p
+        class="share-picker-status"
+        aria-live="polite"
+    >
+        {status}
+    </p>
 </div>

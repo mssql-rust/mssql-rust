@@ -1,9 +1,17 @@
 import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+	resolve: {
+		alias: {
+			'@lilydesignsystem/svelte-headless': fileURLToPath(
+				new URL('./src/lib/lily/components/index.js', import.meta.url)
+			)
+		}
+	},
 	plugins: [
 		sveltekit({
 			// The vendored Lily components are written in TypeScript.
