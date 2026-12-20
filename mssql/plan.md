@@ -144,8 +144,9 @@ Group these so users take one migration, not several.
    #456, #457)". Verified via `cargo tree` (zero crypto backends),
    `tests/rustls-provider` contracts (`default`, `aws-lc`, `ring`,
    `legacy-rustls`), MSRV 1.98, `cargo deny check`, and live SQL Server
-   2022 CU27 (`16.0.4315.2`); SQL Server 2025 CU11 on port 11433 could not
-   be re-run because another local container bound 11433.
+   2022 CU27 (`16.0.4315.2`) and SQL Server 2025 CU11 (`17.0.5065.9`,
+   2026-12-20: `default` 2/2, `aws-lc` 3/3, `ring` 3/3, `legacy-rustls`
+   1/1).
    - [x] Verify provider precedence through the driver. Done: `2b866f5`.
 
 ## Next breaking window

@@ -10,13 +10,13 @@ description: Maintain the mssql-rust monorepo (the `mssql` crate, a maintenance 
 Paths below are relative to the repo root. This skill is the task-oriented layer (checklists and commands); judgment calls are best learned from how `mssql/tasks.md` and `mssql/issues.md` already made them.
 
 1. `AGENTS.md` (root). Spec-driven: read `spec/` before work; spec wins over other files. Then the one matching `agents/` guide: `pr-triage.md`, `release.md`, `rust.md`, `site.md`. `CLAUDE.md` points back to AGENTS.md.
-2. Crate specs in `mssql/spec/`: `ai-release-authorization`, `dependabot`, `public-enum-evolution`, `rust-msrv-n-minus-2`, `sensitive-data-in-logs`, `sql-server-2025-testing`, `tls-trust-configuration`. Root `spec/`: `index.md`, `llms-json-and-llms-txt`, `monorepo-github-pages`, `node-current-version`, `post-quantum-cryptography`, `rust-checked-arithmetic`.
+2. Crate specs in `mssql/spec/`: `ai-release-authorization`, `dependabot`, `public-enum-evolution`, `rust-msrv-n-minus-2`, `sensitive-data-in-logs`, `sql-server-2025-testing`, `tls-trust-configuration`. Root `spec/`: `index.md`, `llms-json-and-llms-txt`, `monorepo-github-pages`, `node-current-version`, `post-quantum-cryptography`, `rust-checked-arithmetic`, `tests/optimizations`.
 3. `mssql/plan.md` (ordered releases), `mssql/tasks.md` (upstream PR triage), `mssql/issues.md` (upstream issue triage), `mssql/CHANGELOG.md` "Unreleased". Read whole entries; they show the expected reasoning.
 4. `AI_STATEMENT.md`, `CONTRIBUTING.md`, `mssql/CONTRIBUTING.md`.
 
 ## Layout
 
-Two independent subprojects in one repo: `mssql/` (the crate; its own Cargo workspace with `runtimes-macro`, edition 2021, `rust-version` 1.98, benches, `docker/`, `scripts/`, `tests/`, `examples/`) and `mssql-rust.github.io/` (SvelteKit site, npm; has its own version unrelated to the crate). Root `Makefile` + `bin/`: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`. CI in `.github/workflows/`: `test.yml`, `pr-code-security.yml` (Gitleaks, CodeQL), `publish.yml`. Work often happens on a release branch (e.g. `release/4.0`) and triage branches (`upstream/*`); do not switch branches you did not start.
+Two independent subprojects in one repo: `mssql/` (the crate; its own Cargo workspace with `runtimes-macro`, edition 2021, `rust-version` 1.98, benches, `docker/`, `scripts/`, `tests/`, `examples/`) and `mssql-rust.github.io/` (SvelteKit site, npm; has its own version unrelated to the crate). Root `Makefile` + `bin/`: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`, `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks` (`bin/ci-local`). CI in `.github/workflows/`: `test.yml`, `pr-code-security.yml` (Gitleaks, CodeQL), `publish.yml`. Work often happens on a release branch (e.g. `release/4.0`) and triage branches (`upstream/*`); do not switch branches you did not start.
 
 ## Commands (run from `mssql/`)
 
@@ -68,7 +68,7 @@ Version lives in `mssql/Cargo.toml` (single source of truth; releases tagged `vX
 | Triaging the next upstream Tiberius PR or issue | [`references/pr-triage-checklist.md`](references/pr-triage-checklist.md) |
 | Verifying a claim before writing it down ("this works", "fixes #NNN") | [`references/verification-commands.md`](references/verification-commands.md) |
 | Preparing a release (version bump, CHANGELOG, tag) | [`references/release-checklist.md`](references/release-checklist.md) |
-| Security reports | [`mssql/CONTRIBUTING.md`](../mssql/CONTRIBUTING.md) "Before you start" and [`mssql/README.md`](../mssql/README.md#security) |
+| Security reports | [`SECURITY.md`](../SECURITY.md), [`mssql/CONTRIBUTING.md`](../mssql/CONTRIBUTING.md) "Before you start", and [`mssql/README.md`](../mssql/README.md#security) |
 
 ## Scope discipline
 

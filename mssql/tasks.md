@@ -843,8 +843,9 @@ proposals against 4.0.2.
     `aws-lc`, `ring`, `legacy-rustls`), MSRV `1.98`, `clippy`, `cargo deny
     check`, `cargo audit`, and live SQL Server 2022 CU27 (`16.0.4315.2`,
     both `aws-lc` and `ring` via `rustls-no-provider` plus `native-tls`,
-    `rustls`, `vendored-openssl` suites). SQL Server 2025 CU11 on port
-    11433 could not be re-run because an unrelated container bound 11433.
+    `rustls`, `vendored-openssl` suites), and live SQL Server 2025 CU11
+    (`17.0.5065.9`, 2026-12-20: `tests/rustls-provider` `default` 2/2,
+    `aws-lc` 3/3, `ring` 3/3, `legacy-rustls` 1/1).
 
 ### Defer
 

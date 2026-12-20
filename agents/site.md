@@ -52,9 +52,9 @@ non-breaking upstream fix yet — check the resolved version
 dependency still pulls the vulnerable range before reaching for
 `npm audit fix --force`, which often suggests a large downgrade instead of a
 real fix. An `overrides` entry pinning just the transitive package to a
-fixed, semver-adjacent version (see the existing `cookie` override in
-`package.json`, needed because `@sveltejs/kit@2.70.x` itself still declares
-`"cookie": "^0.6.0"`) is usually the safer move — verify the build and, if
+fixed, semver-adjacent version (as was previously done for `cookie` under
+`@sveltejs/kit@2.x` before SvelteKit 3 upgraded its dependency) is usually
+the safer move — verify the build and, if
 the site actually uses the overridden package's behavior, the relevant
 functionality still works after overriding.
 

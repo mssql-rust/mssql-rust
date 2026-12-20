@@ -22,10 +22,10 @@ protocol versions, bug fixes, and small, well-scoped improvements.
 
 You'll need:
 
-- A recent stable Rust toolchain (this repo pins `stable` via
-  `rust-toolchain`; see [MSRV](#msrv) below for the minimum it must compile
-  on).
-- Docker, to run a local SQL Server for integration tests.
+- A recent stable Rust toolchain (this repo pins the current stable release via
+  `rust-toolchain.toml`; see [MSRV](#msrv) below for the minimum it must
+  compile on).
+- Podman or Docker, to run a local SQL Server for integration tests.
 - On Linux, the OpenSSL and Kerberos headers if you're touching
   `vendored-openssl` or `integrated-auth-gssapi`: `sudo apt install -y
   openssl libkrb5-dev` (see the [feature flags table](README.md#feature-flags)
@@ -35,7 +35,7 @@ Clone the repo and build:
 
 ```sh
 git clone https://github.com/mssql-rust/mssql-rust.git
-cd mssql-rust
+cd mssql-rust/mssql
 cargo build
 ```
 
@@ -90,6 +90,8 @@ cargo test --no-default-features
 cargo test --no-default-features --features=jiff
 cargo test --no-default-features --features=time
 cargo test --no-default-features --features=rustls
+cargo test --no-default-features --features=rustls-webpki-roots
+cargo check --lib --no-default-features --features=rustls-no-provider,tds73
 cargo test --no-default-features --features=vendored-openssl
 ```
 

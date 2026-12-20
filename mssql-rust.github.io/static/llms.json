@@ -39,7 +39,7 @@
     "ColumnOrderHint": "Bulk-insert column ordering hint.",
     "SortOrder": "Ascending/descending, used with ColumnOrderHint.",
     "SqlBrowser": "Trait to resolve a SQL Server named instance's port via the UDP SQL Browser service.",
-    "EncryptionLevel": "TLS requirement level negotiated during login (off / on / required).",
+    "EncryptionLevel": "TLS encryption level for the connection (not supported / off / on / required / strict TDS 8.0).",
     "numeric": "TDS DECIMAL/NUMERIC support (arbitrary-precision; optional `rust_decimal`/`bigdecimal` conversions).",
     "time": "TDS date/time types, with optional `jiff` and `time`-crate conversions.",
     "xml": "TDS XML column support.",

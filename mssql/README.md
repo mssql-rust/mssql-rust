@@ -327,5 +327,7 @@ With certain Azure firewall settings, a login might return `Error::Routing { hos
 
 ## Security
 
-If you have a security issue to report, please contact
+Please report security issues privately through GitHub's
+[private vulnerability reporting](https://github.com/mssql-rust/mssql-rust/security/advisories/new)
+(see [`SECURITY.md`](../SECURITY.md)), or contact
 [joel@joelparkerhenderson.com](mailto:joel@joelparkerhenderson.com?subject=%5BGitHub%5D%20mssql%20Security%20Report).
