@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.1.0
+
+Released 2026-12-20.
+
 ### Added
 
 - Added the `rustls-no-provider` feature flag, enabling the `rustls` TLS
