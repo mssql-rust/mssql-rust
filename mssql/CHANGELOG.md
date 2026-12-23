@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.2.0
+
+Released 2026-12-23.
+
 ### Security
 
 - Cancelling two or more requests in a row no longer makes later queries
