@@ -1612,6 +1612,8 @@ mod timeout_tests {
                 let response = connection.try_next().await.unwrap().unwrap();
                 assert_eq!(response.payload.as_ref(), next, "polls {first}, {second}");
 
+                // Without a TLS backend, `Raw` is the only variant.
+                #[allow(irrefutable_let_patterns)]
                 let MaybeTlsStream::Raw(io) = std::ops::Deref::deref(&connection.transport) else {
                     unreachable!("the test transport has no TLS");
                 };
