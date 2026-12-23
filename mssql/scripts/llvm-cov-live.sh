@@ -11,6 +11,7 @@
 # Gate afterwards with: sh scripts/check-coverage.sh target/llvm-cov-live/lcov.info
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/llvm-cov-prepare.sh
 
 # This profile deliberately selects rustls and direct TCP. Source for the two
 # mutually-exclusive TLS backends and SQL Browser transports is verified in

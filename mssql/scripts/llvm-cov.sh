@@ -12,6 +12,7 @@
 # Reports land in target/llvm-cov/ (html/index.html, lcov.info).
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/llvm-cov-prepare.sh
 
 # This profile deliberately selects rustls and direct TCP. Source for the two
 # mutually-exclusive TLS backends, SQL Browser transports, and SSPI tokens is

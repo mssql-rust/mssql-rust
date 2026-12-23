@@ -9,19 +9,55 @@ report="${1:-target/llvm-cov-live/lcov.info}"
 # reports instantiations the build never needed as uncovered functions
 # (60% instead of 97%). A function is covered when any of its
 # instantiations ran.
+#
+# Only production code counts: test modules inside src/ are nearly always
+# covered and would raise both figures. An item under a `#[cfg(test)]` at the
+# start of a line ends, as rustfmt lays it out, at the next line that is just
+# `}` (or on its own line, for `mod tests;`).
 awk -F '[:,]' '
-  /^SF:/ { file = substr($0, 4) }
+  function mark_tests(path,    line, number, inside) {
+    if (path in marked) return
+    marked[path] = 1
+    number = 0
+    inside = 0
+    while ((getline line < path) > 0) {
+      number += 1
+      if (line ~ /^#\[cfg\((all\()?test[,)]/) inside = 1
+      if (inside) {
+        test[path SUBSEP number] = 1
+        if (line == "}" || line ~ /^(pub(\([a-z]+\))? )?(mod|use) .*;$/) inside = 0
+      }
+    }
+    if (number == 0) {
+      print "coverage: cannot read " path " (run this from mssql/)" > "/dev/stderr"
+      failed = 1
+      exit 1
+    }
+    close(path)
+  }
+  # Relative to mssql/, and each line and function once: a compiler cache can
+  # build the library and its tests under different prefixes, which lists
+  # every file twice.
+  /^SF:/ {
+    file = substr($0, 4)
+    sub(/^.*\/src\//, "src/", file)
+    mark_tests(file)
+  }
   /^DA:/ {
-    line_total += 1
-    if (($3 + 0) > 0) line_covered += 1
+    if ((file SUBSEP $2) in test) next
+    line_key = file SUBSEP $2
+    if (!(line_key in line_seen)) { line_seen[line_key] = 1; line_total += 1 }
+    if (($3 + 0) > 0 && !(line_key in line_hit)) { line_hit[line_key] = 1; line_covered += 1 }
   }
   /^FN:/ { start[file SUBSEP $3] = $2 }
   /^FNDA:/ {
     key = file SUBSEP start[file SUBSEP $3]
+    if (key in test) next
     if (!(key in seen)) { seen[key] = 1; function_total += 1 }
     if (($2 + 0) > 0 && !(key in hit)) { hit[key] = 1; function_covered += 1 }
   }
   END {
+    if (failed) exit 1
     if (line_total == 0 || function_total == 0) {
       print "coverage: no DA or FNDA records found" > "/dev/stderr"
       exit 1
