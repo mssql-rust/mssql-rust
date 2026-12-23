@@ -80,6 +80,16 @@ where
     /// `TokenStream`'s `RoundTripTimeout`, which can't reach `self`.
     /// (Upstream Tiberius 2c63330.)
     command_desync: Arc<AtomicBool>,
+    /// `Some` from just before an Attention is sent until the server's
+    /// acknowledgement of it is read. The server sends exactly one per
+    /// Attention, so losing track of one shifts every later response by one
+    /// request. It lives here, not in the future that waits for it, because a
+    /// caller can drop that future at any await point
+    /// (spec/request-cancellation CANCEL-2).
+    ///
+    /// The bytes are the end of the response message being drained: a DONE
+    /// token split over two packets must survive the drop too.
+    attention_due: Option<Vec<u8>>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Debug for Connection<S> {
@@ -88,7 +98,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Debug for Connection<S> {
             .field("transport", &"Framed<..>")
             .field("flushed", &self.flushed)
             .field("context", &self.context)
-            .field("buf", &self.buf.as_ref().hex_dump())
+            // The length only: the buffer holds row data, and applications
+            // log this type (spec/sensitive-data-in-logs LOG-7).
+            .field("buf_len", &self.buf.len())
             .finish()
     }
 }
@@ -178,6 +190,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             buf: BytesMut::new(),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         };
 
         let fed_auth_required = matches!(config.auth, AuthMethod::AADToken(_));
@@ -250,9 +263,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     pub(crate) fn ensure_not_poisoned(&self) -> crate::Result<()> {
         if self.command_desync.load(Ordering::Acquire) {
             return Err(crate::Error::Protocol(
-                "connection was left out of sync with the server by a command timeout (the \
-                 rest of that response is still unread) and can no longer be used; open a \
-                 new connection"
+                "connection was left out of sync with the server (a command timeout fired, or \
+                 the server never acknowledged a cancel, so part of an old response is still \
+                 unread) and can no longer be used; open a new connection"
                     .into(),
             ));
         }
@@ -281,6 +294,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// Marks a request as partly on the wire. See the `poisoned` field.
     pub(crate) fn poison(&mut self) {
         self.poisoned = true;
+    }
+
+    /// Marks a response as outstanding, so the next request cancels it first.
+    /// For a bulk load: once `INSERT BULK` is accepted the server waits for
+    /// rows, and fails whatever else it is sent (error 4022).
+    pub(crate) fn expect_response(&mut self) {
+        self.flushed = false;
     }
 
     /// Clears the mark once the request is completely written and flushed.
@@ -481,27 +501,37 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// this sends Attention [MS-TDS 2.2.1.6] first so the server stops and
     /// answers now, rather than leaving this call to wait out however long
     /// the original request would otherwise still have taken.
+    ///
+    /// Dropping this future is safe at any point. Either the Attention was
+    /// left half-written and the connection is poisoned, or the next call
+    /// resumes waiting for the same acknowledgement.
     pub async fn flush_stream(&mut self) -> crate::Result<()> {
         // A half-written previous request can't be resynchronized (not even
         // with Attention), so fail fast.
         self.ensure_not_poisoned()?;
 
-        if self.flushed {
+        // An acknowledgement still due comes first, even when `flushed` is
+        // set: that only says the last message read was complete, and the
+        // acknowledgement may be the message after it.
+        if self.attention_due.is_none() {
+            if self.flushed {
+                self.buf.truncate(0);
+                return Ok(());
+            }
+
+            // The abandoned reader may already hold the start of the
+            // in-flight message's closing DONE token in `buf`. If that DONE
+            // is the Attention acknowledgement and the final packet carries
+            // only its last few bytes, the tail must start from these
+            // buffered bytes or the acknowledgement is missed and the drain
+            // waits forever (upstream Tiberius #469's `keep_tail`).
+            let mut tail = Vec::with_capacity(DONE_TOKEN_MAX_LEN);
+            keep_done_tail(&mut tail, &self.buf);
             self.buf.truncate(0);
-            return Ok(());
+
+            self.attention_due = Some(tail);
+            self.send_attention().await?;
         }
-
-        // The abandoned reader may already hold the start of the in-flight
-        // message's closing DONE token in `buf`. If that DONE is the
-        // Attention acknowledgement and the final packet carries only its
-        // last few bytes, the tail must start from these buffered bytes or
-        // the acknowledgement is missed and the drain waits forever
-        // (upstream Tiberius #469's `keep_tail`).
-        let mut seed = Vec::with_capacity(DONE_TOKEN_MAX_LEN);
-        keep_done_tail(&mut seed, &self.buf);
-        self.buf.truncate(0);
-
-        self.send_attention().await?;
 
         // A server that never answers would otherwise hold this call, and
         // the caller's next request, forever. Bound the drain by the command
@@ -509,24 +539,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // so the connection is marked unusable, as a timed-out command is.
         let timeout = self.context.command_timeout();
         let desync = self.command_desync_flag();
-        let drain = std::pin::pin!(self.drain_until_attention_ack(seed));
-        let Some(timeout) = timeout else {
-            return drain.await;
-        };
-        match futures_util::future::select(drain, futures_timer::Delay::new(timeout)).await {
-            futures_util::future::Either::Left((res, _)) => res,
-            futures_util::future::Either::Right(((), _)) => {
-                desync.store(true, Ordering::Release);
-                Err(crate::Error::Io {
-                    kind: io::ErrorKind::TimedOut,
-                    message: format!(
-                        "the server did not acknowledge the cancel (Attention) of an \
-                         unfinished request within {timeout:?}; the connection can no longer \
-                         be used. Change the bound with `Config::command_timeout`."
-                    ),
-                })
+        let drain = std::pin::pin!(self.drain_until_attention_ack());
+        let result = match timeout {
+            None => drain.await,
+            Some(timeout) => {
+                match futures_util::future::select(drain, futures_timer::Delay::new(timeout)).await
+                {
+                    futures_util::future::Either::Left((res, _)) => res,
+                    futures_util::future::Either::Right(((), _)) => Err(crate::Error::Io {
+                        kind: io::ErrorKind::TimedOut,
+                        message: format!(
+                            "the server did not acknowledge the cancel (Attention) of an \
+                             unfinished request within {timeout:?}; the connection can no longer \
+                             be used. Change the bound with `Config::command_timeout`."
+                        ),
+                    }),
+                }
             }
+        };
+
+        // Without the acknowledgement there is no telling whose response
+        // comes next, so tell pools the connection is finished.
+        if result.is_err() {
+            desync.store(true, Ordering::Release);
         }
+        result
     }
 
     /// Drains whole response messages until one ends in the DONE token that
@@ -537,37 +574,40 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// the Attention, that unrelated response drains first (its DONE doesn't
     /// carry the Attention bit) and the acknowledgement is a distinct, later
     /// message. MS-TDS guarantees exactly one acknowledgement per Attention.
-    async fn drain_until_attention_ack(&mut self, seed: Vec<u8>) -> crate::Result<()> {
-        // Only the in-flight message can have buffered bytes; every later
-        // message starts empty.
-        let mut done_tail = seed;
-        loop {
-            loop {
-                let Some(packet) = self.try_next().await? else {
-                    return Err(crate::Error::Io {
-                        kind: io::ErrorKind::UnexpectedEof,
-                        message: "the connection closed before the server acknowledged the \
-                                  cancel (Attention) of an unfinished request"
-                            .into(),
-                    });
-                };
+    ///
+    /// All progress is kept in `attention_due`, updated between awaits, so a
+    /// dropped wait resumes where it stopped.
+    async fn drain_until_attention_ack(&mut self) -> crate::Result<()> {
+        while self.attention_due.is_some() {
+            let Some(packet) = self.try_next().await? else {
+                return Err(crate::Error::Io {
+                    kind: io::ErrorKind::UnexpectedEof,
+                    message: "the connection closed before the server acknowledged the \
+                              cancel (Attention) of an unfinished request"
+                        .into(),
+                });
+            };
 
-                event!(
-                    Level::WARN,
-                    "Flushing unhandled packet from the wire. Please consume your streams!",
-                );
+            event!(
+                Level::WARN,
+                "Flushing unhandled packet from the wire. Please consume your streams!",
+            );
 
-                keep_done_tail(&mut done_tail, &packet.payload);
+            let version = self.context.version();
+            if let Some(tail) = &mut self.attention_due {
+                keep_done_tail(tail, &packet.payload);
                 if packet.is_last() {
-                    break;
+                    if ends_in_attention_ack(tail, version) {
+                        self.attention_due = None;
+                    } else {
+                        // Every later message starts empty.
+                        tail.clear();
+                    }
                 }
             }
-
-            if ends_in_attention_ack(&done_tail, self.context.version()) {
-                return Ok(());
-            }
-            done_tail.clear();
         }
+
+        Ok(())
     }
 
     /// True if the underlying stream has no more data and is consumed
@@ -596,10 +636,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let id = self.context.next_packet_id();
         self.send(PacketHeader::pre_login(id), msg).await?;
 
-        let response: PreloginMessage = codec::collect_from(self).await?;
-        // threadid (should be empty when sent from server to client)
-        debug_assert_eq!(response.thread_id, 0);
-        Ok(response)
+        // The server's THREADID should be empty, but nothing here uses it, so
+        // a server that fills it in is not an error.
+        codec::collect_from(self).await
     }
 
     /// Defines the login record rules with SQL Server. Authentication with
@@ -910,6 +949,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     transport,
                     context,
                     command_desync,
+                    attention_due,
                     ..
                 } = self;
                 let mut stream = match transport.into_inner() {
@@ -931,6 +971,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     buf: BytesMut::new(),
                     poisoned: false,
                     command_desync,
+                    attention_due,
                 })
             }
         }
@@ -1131,6 +1172,7 @@ impl Connection<futures_util::io::Cursor<Vec<u8>>> {
             buf: BytesMut::new(),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 }
@@ -1151,6 +1193,7 @@ impl Connection<futures_util::io::Cursor<Vec<u8>>> {
             buf: BytesMut::new(),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 
@@ -1189,6 +1232,7 @@ mod timeout_tests {
             buf: BytesMut::new(),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 
@@ -1215,6 +1259,7 @@ mod timeout_tests {
             buf: BytesMut::new(),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 
@@ -1252,8 +1297,15 @@ mod timeout_tests {
     #[test]
     fn poison_desync_context_and_debug_helpers_are_observable() {
         let mut connection = memory_connection();
+        connection.buf.extend_from_slice(b"secret row");
         let shown = format!("{connection:?}");
         assert!(shown.contains("Connection"));
+        assert!(shown.contains("buf_len: 10"), "{shown}");
+        assert!(
+            !shown.contains("73 65 63") && !shown.contains("secret"),
+            "{shown}"
+        );
+        connection.buf.clear();
 
         assert!(!connection.is_broken());
         connection.poison();
@@ -1356,6 +1408,7 @@ mod timeout_tests {
             buf: BytesMut::from(buffered),
             poisoned: false,
             command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 
@@ -1426,6 +1479,149 @@ mod timeout_tests {
             "{err:?}"
         );
         assert!(connection.ensure_not_poisoned().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_before_the_ack_is_broken() {
+        let mut connection = unfinished(&[], packet(true, &done(0)), false);
+        connection.flush_stream().await.unwrap_err();
+        assert!(connection.is_broken());
+        assert!(connection.flush_stream().await.is_err());
+    }
+
+    /// Serves its script one byte per read and records what is written. Every
+    /// other read, write and flush is `Pending` first, so a future polled `n`
+    /// times and dropped stops at the `n`th await point.
+    struct StutteringIo {
+        script: std::collections::VecDeque<u8>,
+        written: Vec<u8>,
+        ready: bool,
+    }
+
+    impl StutteringIo {
+        fn stutter(&mut self, cx: &mut task::Context<'_>) -> Poll<()> {
+            self.ready = !self.ready;
+            if self.ready {
+                return Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+
+    impl futures_util::io::AsyncRead for StutteringIo {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut task::Context<'_>,
+            buf: &mut [u8],
+        ) -> Poll<io::Result<usize>> {
+            ready!(self.stutter(cx));
+            match self.script.pop_front() {
+                Some(byte) => {
+                    buf[0] = byte;
+                    Poll::Ready(Ok(1))
+                }
+                None => Poll::Ready(Ok(0)),
+            }
+        }
+    }
+
+    impl futures_util::io::AsyncWrite for StutteringIo {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut task::Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            ready!(self.stutter(cx));
+            self.written.push(buf[0]);
+            Poll::Ready(Ok(1))
+        }
+        fn poll_flush(
+            mut self: Pin<&mut Self>,
+            cx: &mut task::Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            self.stutter(cx).map(Ok)
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    // CANCEL-7: drop the drain at every await point, then once more at every
+    // later one. The connection must end up either broken or exactly at the
+    // next request's response, having sent one Attention.
+    #[tokio::test]
+    async fn a_drain_dropped_at_any_await_point_resumes_or_is_broken() {
+        // The abandoned response in two packets, the acknowledgement as its
+        // own message with its DONE split over two packets, then a response
+        // that belongs to the next request.
+        let ack = done(DONE_STATUS_ATTENTION);
+        let next = done(0x0010);
+        let mut wire = packet(false, &[0xaa; 20]);
+        wire.extend(packet(true, &done(0)));
+        wire.extend(packet(false, &ack[..6]));
+        wire.extend(packet(true, &ack[6..]));
+        wire.extend(packet(true, &next));
+
+        let connection = || Connection {
+            transport: Framed::new(
+                MaybeTlsStream::Raw(StutteringIo {
+                    script: wire.iter().copied().collect(),
+                    written: Vec::new(),
+                    ready: true,
+                }),
+                PacketCodec,
+            ),
+            flushed: false,
+            context: Context::new(),
+            buf: BytesMut::new(),
+            poisoned: false,
+            command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
+        };
+
+        /// Polls the drain up to `polls` times, then drops it.
+        fn interrupt(connection: &mut Connection<StutteringIo>, polls: usize) -> bool {
+            use std::future::Future;
+            let mut cx = task::Context::from_waker(task::Waker::noop());
+            let mut drain = std::pin::pin!(connection.flush_stream());
+            (0..polls).any(|_| drain.as_mut().poll(&mut cx).is_ready())
+        }
+
+        let (mut resumed, mut broken, mut finished) = (0, 0, false);
+        for first in 1.. {
+            if finished {
+                break;
+            }
+            for second in [0, 1, 2, 7, 40] {
+                let mut connection = connection();
+                finished = interrupt(&mut connection, first);
+                if !finished && !connection.is_broken() {
+                    interrupt(&mut connection, second);
+                }
+                if connection.is_broken() {
+                    assert!(connection.flush_stream().await.is_err());
+                    broken += 1;
+                    continue;
+                }
+
+                connection.flush_stream().await.unwrap();
+                assert!(!connection.is_broken());
+                assert!(connection.attention_due.is_none());
+
+                let response = connection.try_next().await.unwrap().unwrap();
+                assert_eq!(response.payload.as_ref(), next, "polls {first}, {second}");
+
+                let MaybeTlsStream::Raw(io) = std::ops::Deref::deref(&connection.transport) else {
+                    unreachable!("the test transport has no TLS");
+                };
+                assert_eq!(io.written.len(), HEADER_BYTES, "one Attention");
+                assert_eq!(io.written[0], PacketType::AttentionSignal as u8);
+                resumed += 1;
+            }
+        }
+        assert!(resumed > 100, "{resumed}");
+        assert!(broken > 0, "{broken}");
     }
 
     #[test]

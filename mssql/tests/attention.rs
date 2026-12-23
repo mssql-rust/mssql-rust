@@ -65,6 +65,89 @@ async fn cancelling_a_still_executing_query_does_not_hang_the_connection() -> ms
     Ok(())
 }
 
+// Two or more requests cancelled in a row. Each request first resynchronizes
+// the connection; dropping it while it waits for the server's acknowledgement
+// must not lose track of that acknowledgement. When it did, every later query
+// received the result of the query before it, and `is_broken()` said nothing.
+#[tokio::test]
+async fn results_stay_matched_after_several_cancelled_requests() -> mssql::Result<()> {
+    for cancelled_waits in 1..=4 {
+        let mut conn = connect().await?;
+
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(300),
+            conn.simple_query("WAITFOR DELAY '00:00:10'"),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the WAITFOR finished early");
+        drop(cancelled);
+
+        // A zero timeout polls once: enough to send the cancel, not enough to
+        // receive its acknowledgement.
+        for _ in 0..cancelled_waits {
+            let _ = tokio::time::timeout(Duration::ZERO, conn.simple_query("SELECT 0")).await;
+        }
+        assert!(!conn.is_broken());
+
+        for expected in 50..55i32 {
+            let row = conn
+                .simple_query(format!("SELECT {expected} AS col"))
+                .await?
+                .into_row()
+                .await?;
+            let got = row.and_then(|row| row.get::<i32, _>("col"));
+            assert_eq!(
+                Some(expected),
+                got,
+                "after {cancelled_waits} cancelled waits"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+// A bulk load dropped before `finalize` must not fail the next request
+// (SQL Server error 4022), whether or not any row reached the wire.
+#[tokio::test]
+async fn an_abandoned_bulk_load_does_not_fail_the_next_query() -> mssql::Result<()> {
+    for rows in [0, 1, 5_000i32] {
+        let mut conn = connect().await?;
+        conn.simple_query("CREATE TABLE #abandoned (id INT NOT NULL)")
+            .await?
+            .into_results()
+            .await?;
+
+        let mut req = conn.bulk_insert("#abandoned").await?;
+        for id in 0..rows {
+            let mut row = mssql::TokenRow::new();
+            row.push(mssql::ColumnData::I32(Some(id)));
+            req.send(row).await?;
+        }
+        drop(req);
+
+        for expected in 60..63i32 {
+            let row = conn
+                .simple_query(format!("SELECT {expected} AS col"))
+                .await?
+                .into_row()
+                .await?
+                .unwrap();
+            assert_eq!(Some(expected), row.get("col"), "after {rows} rows");
+        }
+
+        let row = conn
+            .simple_query("SELECT COUNT(*) AS n FROM #abandoned")
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        assert_eq!(Some(0i32), row.get("n"), "after {rows} rows");
+    }
+
+    Ok(())
+}
+
 // A caller that just doesn't read every row of a query that *did* fully
 // complete (no cancellation involved) must keep working exactly as before
 // - `flush_stream` now unconditionally sends Attention when the stream is

@@ -854,19 +854,22 @@ impl Config {
     ///
     /// |Parameter|Allowed values|Description|
     /// |--------|--------|--------|
-    /// |`server`, `data source`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`|
+    /// |`server`, `data source`, `address`, `addr`, `network address`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`|
     /// |`IntegratedSecurity`, `Integrated Security`|`true`,`false`,`yes`,`no`|Toggle between Windows/Kerberos authentication and SQL authentication.|
     /// |`uid`,`username`,`user`,`user id`|`<string>`|The SQL Server login account.|
     /// |`password`,`pwd`|`<string>`|The password for the SQL Server account logging on. See *Special characters in values* below.|
     /// |`database`, `initial catalog`, `databasename`|`<string>`|The name of the database.|
-    /// |`TrustServerCertificate`|`true`,`false`,`yes`,`no`|Specifies whether the driver trusts the server certificate when connecting using TLS. Cannot be used together with `TrustServerCertificateCA`.|
+    /// |`TrustServerCertificate`, `Trust Server Certificate`|`true`,`false`,`yes`,`no`|Specifies whether the driver trusts the server certificate when connecting using TLS. Cannot be used together with `TrustServerCertificateCA`.|
     /// |`TrustServerCertificateCA`|`<path>`|Path to a `pem`, `crt` or `der` certificate file. Cannot be used together with `TrustServerCertificate`.|
-    /// |`HostNameInCertificate`, `HostName In Certificate`|`<string>`|The host name to validate the server certificate against, when it differs from `server`.|
-    /// |`encrypt`|`true`,`false`,`yes`,`no`,`strict`,`DANGER_PLAINTEXT`|Specifies whether the driver uses TLS to encrypt communication; `strict` is TDS 8.0. If omitted: `true` (Required) with a TLS backend, as in modern ADO.NET; `false` only encrypts the login. Without a TLS backend compiled in, any value requesting encryption is an error.|
+    /// |`HostNameInCertificate`, `HostName In Certificate`, `Host Name In Certificate`|`<string>`|The host name to validate the server certificate against, when it differs from `server`.|
+    /// |`encrypt`|`true`,`false`,`yes`,`no`,`mandatory`,`optional`,`strict`,`DANGER_PLAINTEXT`|Specifies whether the driver uses TLS to encrypt communication; `strict` is TDS 8.0. If omitted: `true` (Required) with a TLS backend, as in modern ADO.NET; `false` only encrypts the login. Without a TLS backend compiled in, any value requesting encryption is an error.|
     /// |`Application Name`, `ApplicationName`|`<string>`|Sets the application name for the connection.|
-    /// |`ApplicationIntent`|`ReadOnly`,`ReadWrite`|`ReadOnly` (any letter case) requests read-only intent, e.g. for Always On read-only routing.|
+    /// |`ApplicationIntent`, `Application Intent`|`ReadOnly`,`ReadWrite`|`ReadOnly` (any letter case) requests read-only intent, e.g. for Always On read-only routing.|
     /// |`WorkstationID`, `Workstation ID`|`<string>`|The client/workstation name reported to the server.|
-    /// |`MultiSubnetFailover`|`true`,`false`,`yes`,`no`|Try every address the server name resolves to in parallel (named-instance connects only).|
+    /// |`MultiSubnetFailover`, `Multi Subnet Failover`|`true`,`false`,`yes`,`no`|Try every address the server name resolves to in parallel (named-instance connects only).|
+    ///
+    /// Any other keyword has no effect, and logs a warning that says how many
+    /// there were.
     ///
     /// # Special characters in values
     ///
@@ -898,6 +901,14 @@ impl Config {
     /// [ADO.NET connection string]: https://docs.microsoft.com/en-us/dotnet/framework/data/adonet/connection-strings
     pub fn from_ado_string(s: &str) -> crate::Result<Self> {
         let ado: AdoNetConfig = s.parse()?;
+        let ignored = ado.ignored_keywords();
+        if ignored > 0 {
+            tracing::event!(
+                tracing::Level::WARN,
+                ignored,
+                "The connection string has keywords this crate doesn't support; they have no effect"
+            );
+        }
         Self::from_config_string(ado)
     }
 
@@ -1365,6 +1376,7 @@ pub(crate) trait ConfigString {
     fn trust_cert(&self) -> crate::Result<bool> {
         self.dict()
             .get("trustservercertificate")
+            .or_else(|| self.dict().get("trust server certificate"))
             .map(Self::parse_bool)
             .unwrap_or(Ok(false))
     }
@@ -1379,6 +1391,7 @@ pub(crate) trait ConfigString {
         self.dict()
             .get("hostnameincertificate")
             .or_else(|| self.dict().get("hostname in certificate"))
+            .or_else(|| self.dict().get("host name in certificate"))
             .map(|name| name.to_string())
     }
 
@@ -1397,7 +1410,7 @@ pub(crate) trait ConfigString {
     fn encrypt(&self) -> crate::Result<EncryptionLevel> {
         self.dict()
             .get("encrypt")
-            .map(|val| match Self::parse_bool(val) {
+            .map(|val| match Self::parse_encrypt(val) {
                 Ok(true) => Ok(EncryptionLevel::Required),
                 Ok(false) => Ok(EncryptionLevel::Off),
                 Err(_) if val == "DANGER_PLAINTEXT" => Ok(EncryptionLevel::NotSupported),
@@ -1429,7 +1442,7 @@ pub(crate) trait ConfigString {
             return Ok(EncryptionLevel::NotSupported);
         };
 
-        match Self::parse_bool(val) {
+        match Self::parse_encrypt(val) {
             Ok(false) => Ok(EncryptionLevel::NotSupported),
             Err(_) if val == "DANGER_PLAINTEXT" => Ok(EncryptionLevel::NotSupported),
             Ok(true) => Err(Self::tls_backend_missing()),
@@ -1452,6 +1465,16 @@ pub(crate) trait ConfigString {
         )
     }
 
+    /// `encrypt` as a boolean, including `Microsoft.Data.SqlClient`'s names
+    /// for the two values.
+    fn parse_encrypt(val: &str) -> crate::Result<bool> {
+        match val.trim() {
+            val if val.eq_ignore_ascii_case("mandatory") => Ok(true),
+            val if val.eq_ignore_ascii_case("optional") => Ok(false),
+            val => Self::parse_bool(val),
+        }
+    }
+
     fn parse_bool<T: AsRef<str>>(v: T) -> crate::Result<bool> {
         match v.as_ref().trim().to_lowercase().as_str() {
             "true" | "yes" => Ok(true),
@@ -1465,6 +1488,7 @@ pub(crate) trait ConfigString {
     fn readonly(&self) -> bool {
         self.dict()
             .get("applicationintent")
+            .or_else(|| self.dict().get("application intent"))
             // ADO.NET treats the value case-insensitively (upstream Tiberius
             // 97bbbfd); `applicationintent=readonly` used to be ignored.
             .filter(|val| val.trim().eq_ignore_ascii_case("ReadOnly"))
@@ -1474,6 +1498,7 @@ pub(crate) trait ConfigString {
     fn multi_subnet_failover(&self) -> crate::Result<bool> {
         self.dict()
             .get("multisubnetfailover")
+            .or_else(|| self.dict().get("multi subnet failover"))
             .map(Self::parse_bool)
             .unwrap_or(Ok(false))
     }
@@ -2102,5 +2127,43 @@ mod tests {
 
         assert!(matches!(built.trust, TrustConfig::WebPkiRoots));
         assert_eq!(Some("master".to_string()), built.database);
+    }
+
+    #[test]
+    fn builder_forwards_the_feature_extensions() {
+        for enabled in [true, false] {
+            let config = Config::builder()
+                .utf8_support(enabled)
+                .json_support(enabled)
+                .vector_support(enabled)
+                .build();
+            assert_eq!(config.get_utf8_support(), enabled);
+            assert_eq!(config.get_json_support(), enabled);
+            assert_eq!(config.get_vector_support(), enabled);
+        }
+    }
+
+    #[test]
+    fn builder_forwards_a_pinned_ca_bundle() {
+        let mut direct = Config::new();
+        direct.trust_cert_ca_bundle_only(b"pem".to_vec());
+        let built = Config::builder()
+            .trust_cert_ca_bundle_only(b"pem".to_vec())
+            .build();
+        assert_eq!(format!("{:?}", direct.trust), format!("{:?}", built.trust));
+    }
+
+    #[cfg(feature = "rustls")]
+    #[test]
+    fn builder_forwards_the_crypto_provider() {
+        let provider =
+            std::sync::Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+        let config = Config::builder()
+            .rustls_crypto_provider(provider.clone())
+            .build();
+        assert!(std::sync::Arc::ptr_eq(
+            config.rustls_crypto_provider.as_ref().unwrap(),
+            &provider
+        ));
     }
 }

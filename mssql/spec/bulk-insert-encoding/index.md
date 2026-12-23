@@ -1,0 +1,45 @@
+# Bulk insert encoding
+
+How a Rust value becomes a column value in a bulk insert. SQL Server doesn't
+reliably reject a badly encoded value: it can store a wrong one and report
+success. The crate has to get this right on its own.
+
+The key words MUST, MUST NOT, SHOULD and MAY follow RFC 2119 and RFC 8174.
+Requirements are cited by ID (for example `BULK-1`).
+
+## Requirements
+
+- **BULK-1. Use the column's width.** An integer or float MUST be written in
+  the width the column declares, never in the width of the Rust type.
+- **BULK-2. Widen exactly or fail.** A narrower value MUST be converted with a
+  checked, exact conversion that keeps its sign. A wider value MAY be accepted
+  when it fits exactly. Any other value MUST return `Error::BulkInput` before
+  its row is sent.
+- **BULK-3. Nullability doesn't change conversion.** `NULL` and `NOT NULL`
+  columns of the same type MUST accept the same values and store the same
+  result.
+- **BULK-4. Round time fractions.** This declares the rounding that
+  [`RCA-P-2`](../../../spec/rust-checked-arithmetic/index.md) requires. A
+  fraction finer than the column's scale MUST be rounded to nearest, as SQL
+  Server's own conversion does, and carry into the next second or day. A carry
+  past the type's range MUST be an error.
+- **BULK-5. Declare the real type.** The `INSERT BULK` column list MUST name
+  the column's actual type, including `smalldatetime` as distinct from
+  `datetime`.
+- **BULK-6. Table-valued parameters.** BULK-1 to BULK-4 also apply to the
+  columns of a table-valued parameter.
+- **BULK-7. Tests.** Live tests MUST cover each supported pair of value type
+  and column type, for both `NULL` and `NOT NULL`, with negative, boundary and
+  out-of-range values, and MUST read the stored value back.
+
+## Conformance on 2026-12-22
+
+- BULK-1 to BULK-6: conform. The conversions are in
+  `src/tds/codec/column_data/column_type.rs`.
+- BULK-7: **partly.** `tests/bulk_conversion.rs` covers integers, floats,
+  `datetime`, `smalldatetime`, `datetime2`, `datetimeoffset` and `time` on SQL
+  Server 2022, and compares rounding with the server's own conversion. Other
+  type pairs are tested without boundary values for each.
+
+Evidence: [audit of 2026-12-22](../../../docs/audits/2026-12-22.md), A-2 to
+A-4.

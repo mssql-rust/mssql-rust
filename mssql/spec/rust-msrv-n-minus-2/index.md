@@ -16,9 +16,10 @@ toolchain the code in this workspace may assume.
 - Only the minor version is pinned. Patch releases of the MSRV minor version
   (`1.(N-2).x`) are all acceptable; the recorded value uses `.0`.
 - Pre-release channels (beta, nightly) are never the MSRV and MUST NOT be
-  required by any workspace target. (This workspace has no nightly-only
-  target — e.g. no fuzz crate — that would need carving out of this rule; if
-  one is ever added, it must not raise the MSRV for everything else.)
+  required by any workspace target. The
+  `cargo-fuzz` crate in `fuzz/` needs nightly to run, so it is a separate
+  workspace, excluded from the package. It MUST NOT raise the MSRV for
+  everything else.
 
 ## Where the MSRV is recorded
 

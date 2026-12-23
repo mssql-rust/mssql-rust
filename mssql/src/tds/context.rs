@@ -215,4 +215,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn feature_acks_are_remembered_one_by_one() {
+        let mut context = Context::new();
+        let negotiated = |context: &Context| {
+            (
+                context.utf8_negotiated(),
+                context.json_negotiated(),
+                context.vector_negotiated(),
+            )
+        };
+        assert_eq!(negotiated(&context), (false, false, false));
+
+        context.note_feature_ack(&FeatureAck::Utf8Support(true));
+        assert_eq!(negotiated(&context), (true, false, false));
+        context.note_feature_ack(&FeatureAck::JsonSupport(1));
+        assert_eq!(negotiated(&context), (true, true, false));
+        context.note_feature_ack(&FeatureAck::VectorSupport(1));
+        assert_eq!(negotiated(&context), (true, true, true));
+
+        // Version 0 is a refusal.
+        context.note_feature_ack(&FeatureAck::VectorSupport(0));
+        assert_eq!(negotiated(&context), (true, true, false));
+    }
 }

@@ -78,3 +78,28 @@ impl TokenInfo {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accessors_return_their_own_field() {
+        let info = TokenInfo {
+            number: 50_000,
+            state: 2,
+            class: 10,
+            message: "message".into(),
+            server: "server".into(),
+            procedure: "procedure".into(),
+            line: 7,
+        };
+        assert_eq!(info.number(), 50_000);
+        assert_eq!(info.state(), 2);
+        assert_eq!(info.class(), 10);
+        assert_eq!(info.message(), "message");
+        assert_eq!(info.server(), "server");
+        assert_eq!(info.procedure(), "procedure");
+        assert_eq!(info.line(), 7);
+    }
+}

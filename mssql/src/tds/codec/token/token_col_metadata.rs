@@ -65,7 +65,13 @@ impl<'a> Display for MetaDataColumn<'a> {
                 VarLenType::Timen => write!(f, "time({})", ctx.len())?,
                 #[cfg(feature = "tds73")]
                 VarLenType::Datetime2 => write!(f, "datetime2({})", ctx.len())?,
-                VarLenType::Datetimen => write!(f, "datetime")?,
+                // Both legacy types share DATETIMN; only the length tells
+                // them apart.
+                VarLenType::Datetimen => match ctx.len() {
+                    4 => write!(f, "smalldatetime")?,
+                    8 => write!(f, "datetime")?,
+                    _ => return Err(std::fmt::Error),
+                },
                 #[cfg(feature = "tds73")]
                 VarLenType::DatetimeOffsetn => write!(f, "datetimeoffset({})", ctx.len())?,
                 VarLenType::BigVarBin => {

@@ -1,13 +1,16 @@
-use mssql::{Client, Config};
+use mssql::{AuthMethod, Client, Config};
+use std::env;
 use tokio::net::TcpStream;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 #[tokio::test]
 async fn login_errors_are_propagated_on_init() -> anyhow::Result<()> {
-    let conn_str =
-        "server=tcp:localhost,1433;user=SA;password=ObviouslyWrong;TrustServerCertificate=true";
-
-    let config = Config::from_ado_string(conn_str)?;
+    // The configured server, with a password that can't be right.
+    let conn_str = env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| {
+        "server=tcp:localhost,1433;user=SA;password=x;TrustServerCertificate=true".to_owned()
+    });
+    let mut config = Config::from_ado_string(&conn_str)?;
+    config.authentication(AuthMethod::sql_server("SA", "ObviouslyWrong"));
     let tcp = TcpStream::connect(config.get_addr()).await?;
 
     tcp.set_nodelay(true)?;

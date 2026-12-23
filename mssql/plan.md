@@ -149,6 +149,22 @@ Group these so users take one migration, not several.
    1/1).
    - [x] Verify provider precedence through the driver. Done: `2b866f5`.
 
+## After 4.1.0: audit of 2026-12-22
+
+From [`docs/audits/2026-12-22.md`](../docs/audits/2026-12-22.md). Fixed and
+listed under "Unreleased" in the CHANGELOG: A-1 to A-6 and A-8 to A-10, except
+as noted here.
+
+- [ ] **A-7, coverage to 99%.** The gate now measures production code only.
+  Still to do: a measured SQL Server 2025 run, and the remaining lines.
+- [ ] **A-8, scheduled `Strict` and fuzz runs.** Still by hand.
+- [ ] **A-11, `IntegratedSecurity=true` on Unix without a backend.** It uses
+  SQL authentication silently. An error would break connection strings that
+  work today, so decide it for the next breaking window, with A-6's unknown
+  keywords.
+- [ ] **A-11, empty SSPI reply.** The Unix Kerberos path never sends one.
+  Changing it needs a KDC to verify.
+
 ## Next breaking window
 
 - [ ] **#464 — update sspi.** The public error conversion ties callers

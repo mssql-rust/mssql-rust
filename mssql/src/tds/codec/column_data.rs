@@ -1,6 +1,7 @@
 mod binary;
 mod bit;
 mod bytes_mut_with_type_info;
+mod column_type;
 #[cfg(feature = "tds73")]
 mod date;
 #[cfg(feature = "tds73")]
@@ -148,12 +149,21 @@ impl<'a> ColumnData<'a> {
         })
     }
 
-    /// The single pre-send check for [`ColumnData::Invalid`]: every site that
+    /// The single pre-send check for values that can't be sent
+    /// ([`ColumnData::Invalid`] and non-finite floats): every site that
     /// turns parameter or row values into wire bytes calls this (or
     /// [`reject_invalid_values`]) before anything is sent.
     pub(crate) fn reject_invalid(&self) -> crate::Result<()> {
         match self {
             ColumnData::Invalid(message) => Err(crate::Error::Conversion(message.clone())),
+            // SQL Server has no documented wire encoding for a NaN or infinite
+            // float: sending one comes back as a cryptic server error (#221).
+            ColumnData::F32(Some(f)) if !f.is_finite() => Err(crate::Error::Conversion(
+                format!("cannot send non-finite f32 value {f}").into(),
+            )),
+            ColumnData::F64(Some(f)) if !f.is_finite() => Err(crate::Error::Conversion(
+                format!("cannot send non-finite f64 value {f}").into(),
+            )),
             _ => Ok(()),
         }
     }
@@ -328,33 +338,6 @@ impl<'a> ColumnData<'a> {
     }
 }
 
-/// Re-expresses `increments` (10^-`from`-second units) in 10^-`to`-second
-/// units: exact integer scaling up, truncation toward zero scaling down.
-#[cfg(feature = "tds73")]
-fn rescale_increments(increments: u64, from: u8, to: u8) -> crate::Result<u64> {
-    let factor = |digits: u8| 10u64.checked_pow(u32::from(digits));
-    match to.checked_sub(from) {
-        Some(up) => factor(up).and_then(|factor| increments.checked_mul(factor)),
-        None => from
-            .checked_sub(to)
-            .and_then(factor)
-            .and_then(|factor| increments.checked_div(factor)),
-    }
-    .ok_or_else(|| overflow("time_increments"))
-}
-
-#[cfg(feature = "tds73")]
-fn time_at_column_scale(time: Time, column_scale: usize) -> crate::Result<Time> {
-    let scale = convert(column_scale, "time_scale")?;
-    if scale == time.scale() {
-        return Ok(time);
-    }
-    // Validate the source scale before replacing it with the column scale.
-    time.len()?;
-    let increments = rescale_increments(time.increments(), time.scale(), scale)?;
-    Ok(Time::new(increments, scale))
-}
-
 /// Fails with the first [`ColumnData::Invalid`] message among `values`.
 pub(crate) fn reject_invalid_values<'v, 'a: 'v>(
     values: impl IntoIterator<Item = &'v ColumnData<'a>>,
@@ -364,7 +347,12 @@ pub(crate) fn reject_invalid_values<'v, 'a: 'v>(
 
 impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
     fn encode(self, dst: &mut BytesMutWithTypeInfo<'a>) -> crate::Result<()> {
-        match (self, dst.type_info()) {
+        let value = match dst.type_info() {
+            Some(ty) => self.into_column_type(ty)?,
+            None => self,
+        };
+
+        match (value, dst.type_info()) {
             // Defensive: every send path rejects this before encoding (see
             // `reject_invalid`), and it must never reach the wire.
             (ColumnData::Invalid(message), _) => return Err(crate::Error::Conversion(message)),
@@ -608,11 +596,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         // unknown size
                         dst.put_u64_le(0xfffffffffffffffe);
 
-                        assert!(
-                            str.len() < 0xffffffff,
-                            "if str longer than this, need to implement multiple blobs"
-                        );
-
+                        // One chunk holds the whole value.
                         dst.put_u32_le(convert(bytes.len(), "column_length")?);
                         dst.extend_from_slice(bytes.as_slice());
 
@@ -664,11 +648,6 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         // unknown size
                         dst.put_u64_le(0xfffffffffffffffe);
 
-                        assert!(
-                            str.len() < 0xffffffff,
-                            "if str longer than this, need to implement multiple blobs"
-                        );
-
                         let len_pos = dst.len();
                         dst.put_u32_le(0u32);
 
@@ -688,10 +667,9 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         // comparing against it rejected any bulk-inserted
                         // NVARCHAR(MAX) value whose UTF-16 encoding exceeded
                         // 65535 bytes (32767 characters) with a nonsensical
-                        // "exceed column limit 65535" (#322). The `assert!`
-                        // above already guards the real limit (this
-                        // single-chunk encoding needs the byte length to fit
-                        // in a u32).
+                        // "exceed column limit 65535" (#322). The real limit
+                        // is that the single chunk's byte length fits in a
+                        // u32, which the conversion below checks.
                         if length > 0 {
                             // no next blob
                             dst.put_u32_le(0u32);
@@ -944,7 +922,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 if vlc.r#type() == VarLenType::Timen =>
             {
                 if let Some(time) = opt {
-                    let time = time_at_column_scale(time, vlc.len())?;
+                    let time = column_type::time_at_column_scale(time, vlc.len())?;
                     dst.put_u8(time.len()?);
                     time.encode(dst)?;
                 } else {
@@ -958,66 +936,17 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             }
             #[cfg(feature = "tds73")]
             (ColumnData::DateTime2(opt), Some(TypeInfo::VarLenSized(vlc)))
-                if vlc.r#type() == VarLenType::Datetimen =>
-            {
-                if let Some(dt2) = opt {
-                    // `datetime`/`Datetimen`'s epoch is 1900-01-01, which is
-                    // this many days after `DateTime2`'s epoch of 0001-01-01.
-                    const DAYS_FROM_YEAR_ONE_TO_1900: i64 = 693_595;
-                    // SQL Server's documented minimum for `datetime` is
-                    // 1753-01-01 (the earliest date the Gregorian calendar
-                    // algorithm it uses can represent unambiguously).
-                    const DAYS_FROM_YEAR_ONE_TO_1753: i64 = 639_905;
-
-                    let days_since_year_one = i64::from(dt2.date().days());
-
-                    if days_since_year_one < DAYS_FROM_YEAR_ONE_TO_1753 {
-                        return Err(crate::Error::Conversion(
-                            format!(
-                                "invalid datetime, expecting a date not earlier than \
-                                 1753-01-01, but got a DateTime2 {} days from 0001-01-01",
-                                days_since_year_one
-                            )
-                            .into(),
-                        ));
-                    }
-
-                    let days: i32 = days_since_year_one
-                        .checked_sub(DAYS_FROM_YEAR_ONE_TO_1900)
-                        .ok_or_else(|| overflow("datetime_days"))
-                        .and_then(|days| convert(days, "datetime_days"))?;
-
-                    // Convert this DateTime2's 10^-scale-second increments to
-                    // the legacy `datetime` type's 1/300-of-a-second ones.
-                    let time = dt2.time();
-                    let seconds_fragments: u32 = 10u128
-                        .checked_pow(u32::from(time.scale()))
-                        .and_then(|divisor| {
-                            u128::from(time.increments())
-                                .checked_mul(300)
-                                .and_then(|scaled| scaled.checked_div(divisor))
-                        })
-                        .ok_or_else(|| overflow("datetime_seconds_fragments"))
-                        .and_then(|fragments| convert(fragments, "datetime_seconds_fragments"))?;
-
-                    dst.put_u8(8);
-                    DateTime::new(days, seconds_fragments).encode(dst)?;
-                } else {
-                    dst.put_u8(0);
-                }
-            }
-            #[cfg(feature = "tds73")]
-            (ColumnData::DateTime2(opt), Some(TypeInfo::VarLenSized(vlc)))
                 if vlc.r#type() == VarLenType::Datetime2 =>
             {
                 if let Some(dt2) = opt {
-                    let time = time_at_column_scale(dt2.time(), vlc.len())?;
-                    let len = time
+                    let dt2 = column_type::datetime2_at_column_scale(dt2, vlc.len())?;
+                    let len = dt2
+                        .time()
                         .len()?
                         .checked_add(3)
                         .ok_or_else(|| overflow("datetime2_length"))?;
                     dst.put_u8(len);
-                    DateTime2::new(dt2.date(), time).encode(dst)?;
+                    dt2.encode(dst)?;
                 } else {
                     dst.put_u8(0);
                 }
@@ -1033,15 +962,15 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 if vlc.r#type() == VarLenType::DatetimeOffsetn =>
             {
                 if let Some(dto) = opt {
-                    let dt2 = dto.datetime2();
-                    let time = time_at_column_scale(dt2.time(), vlc.len())?;
-                    let len = time
+                    let dto = column_type::datetimeoffset_at_column_scale(dto, vlc.len())?;
+                    let len = dto
+                        .datetime2()
+                        .time()
                         .len()?
                         .checked_add(5)
                         .ok_or_else(|| overflow("datetimeoffset_length"))?;
                     dst.put_u8(len);
-                    DateTimeOffset::new(DateTime2::new(dt2.date(), time), dto.offset())
-                        .encode(dst)?;
+                    dto.encode(dst)?;
                 } else {
                     dst.put_u8(0);
                 }
@@ -1222,25 +1151,6 @@ impl<'a> IntoSql<'a> for ColumnData<'a> {
 
 #[cfg(test)]
 mod tests {
-
-    #[cfg(feature = "tds73")]
-    #[test]
-    fn rescale_increments_scales_up_exactly_and_down_by_truncation() {
-        assert_eq!(rescale_increments(15, 1, 3).unwrap(), 1500);
-        assert_eq!(rescale_increments(15, 3, 3).unwrap(), 15);
-        assert_eq!(rescale_increments(1599, 3, 1).unwrap(), 15);
-        assert_eq!(rescale_increments(0, 0, 7).unwrap(), 0);
-    }
-
-    #[cfg(feature = "tds73")]
-    #[test]
-    fn rescale_increments_overflow_is_an_error() {
-        let overflow = crate::Error::Conversion("time_increments: arithmetic overflow".into());
-        assert_eq!(rescale_increments(u64::MAX, 0, 7).unwrap_err(), overflow);
-        assert_eq!(rescale_increments(1, 0, 20).unwrap_err(), overflow);
-        assert_eq!(rescale_increments(1, 20, 0).unwrap_err(), overflow);
-    }
-
     use super::*;
 
     #[test]

@@ -44,10 +44,40 @@ use futures_util::io::AsyncReadExt;
 /// It isn't recommended to use this type directly. For dealing with `datetime`,
 /// use the `time` feature of this crate and its `PrimitiveDateTime` type.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedDateTime")
+)]
 pub struct DateTime {
     days: i32,
     seconds_fragments: u32,
+}
+
+/// [`DateTime`] as deserialized, before its range is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "DateTime")]
+struct UncheckedDateTime {
+    days: i32,
+    seconds_fragments: u32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UncheckedDateTime> for DateTime {
+    type Error = crate::Error;
+
+    fn try_from(unchecked: UncheckedDateTime) -> crate::Result<Self> {
+        let UncheckedDateTime {
+            days,
+            seconds_fragments,
+        } = unchecked;
+        // 1753-01-01..=9999-12-31, and less than a day of 1/300 seconds.
+        if !(-53_690..=2_958_463).contains(&days) || seconds_fragments >= 86_400 * 300 {
+            return Err(crate::Error::Conversion("datetime out of range".into()));
+        }
+        Ok(Self::new(days, seconds_fragments))
+    }
 }
 
 impl DateTime {
@@ -101,10 +131,42 @@ impl Encode<BytesMut> for DateTime {
 /// `smalldatetime`, use the `time` feature of this crate and its
 /// `PrimitiveDateTime` type.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedSmallDateTime")
+)]
 pub struct SmallDateTime {
     days: u16,
     seconds_fragments: u16,
+}
+
+/// [`SmallDateTime`] as deserialized, before its range is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "SmallDateTime")]
+struct UncheckedSmallDateTime {
+    days: u16,
+    seconds_fragments: u16,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UncheckedSmallDateTime> for SmallDateTime {
+    type Error = crate::Error;
+
+    fn try_from(unchecked: UncheckedSmallDateTime) -> crate::Result<Self> {
+        let UncheckedSmallDateTime {
+            days,
+            seconds_fragments,
+        } = unchecked;
+        // Minutes since midnight, whatever the field's name says.
+        if seconds_fragments >= 1_440 {
+            return Err(crate::Error::Conversion(
+                "smalldatetime out of range".into(),
+            ));
+        }
+        Ok(Self::new(days, seconds_fragments))
+    }
 }
 
 impl SmallDateTime {
@@ -155,10 +217,33 @@ impl Encode<BytesMut> for SmallDateTime {
 /// It isn't recommended to use this type directly. If you want to deal with
 /// `date`, use the `time` feature of this crate and its `Date` type.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedDate")
+)]
 #[cfg(feature = "tds73")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 pub struct Date(u32);
+
+/// [`Date`] as deserialized, before its range is checked.
+#[cfg(all(feature = "serde", feature = "tds73"))]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Date")]
+struct UncheckedDate(u32);
+
+#[cfg(all(feature = "serde", feature = "tds73"))]
+impl TryFrom<UncheckedDate> for Date {
+    type Error = crate::Error;
+
+    fn try_from(unchecked: UncheckedDate) -> crate::Result<Self> {
+        // Up to 9999-12-31, counted from 0001-01-01.
+        if unchecked.0 > 3_652_058 {
+            return Err(crate::Error::Conversion("date out of range".into()));
+        }
+        Ok(Self(unchecked.0))
+    }
+}
 
 #[cfg(feature = "tds73")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
@@ -211,12 +296,43 @@ impl Encode<BytesMut> for Date {
 /// It isn't recommended to use this type directly. If you want to deal with
 /// `time`, use the `time` feature of this crate and its `Time` type.
 #[derive(Copy, Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedTime")
+)]
 #[cfg(feature = "tds73")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 pub struct Time {
     increments: u64,
     scale: u8,
+}
+
+/// [`Time`] as deserialized, before its range is checked.
+#[cfg(all(feature = "serde", feature = "tds73"))]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Time")]
+struct UncheckedTime {
+    increments: u64,
+    scale: u8,
+}
+
+#[cfg(all(feature = "serde", feature = "tds73"))]
+impl TryFrom<UncheckedTime> for Time {
+    type Error = crate::Error;
+
+    fn try_from(unchecked: UncheckedTime) -> crate::Result<Self> {
+        let UncheckedTime { increments, scale } = unchecked;
+        // At most 7 decimals of a second, and before midnight.
+        let per_day = Some(scale)
+            .filter(|scale| *scale <= 7)
+            .and_then(|scale| 10u64.checked_pow(u32::from(scale)))
+            .and_then(|per_second| per_second.checked_mul(86_400));
+        if per_day.is_none_or(|per_day| increments >= per_day) {
+            return Err(crate::Error::Conversion("time out of range".into()));
+        }
+        Ok(Self::new(increments, scale))
+    }
 }
 
 #[cfg(feature = "tds73")]
@@ -548,7 +664,11 @@ impl Encode<BytesMut> for DateTime2 {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedDateTimeOffset")
+)]
 #[cfg(feature = "tds73")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 /// A presentation of `datetimeoffset` type in the server.
@@ -561,6 +681,31 @@ impl Encode<BytesMut> for DateTime2 {
 pub struct DateTimeOffset {
     datetime2: DateTime2,
     offset: i16,
+}
+
+/// [`DateTimeOffset`] as deserialized, before its range is checked.
+#[cfg(all(feature = "serde", feature = "tds73"))]
+#[derive(serde::Deserialize)]
+#[serde(rename = "DateTimeOffset")]
+struct UncheckedDateTimeOffset {
+    datetime2: DateTime2,
+    offset: i16,
+}
+
+#[cfg(all(feature = "serde", feature = "tds73"))]
+impl TryFrom<UncheckedDateTimeOffset> for DateTimeOffset {
+    type Error = crate::Error;
+
+    fn try_from(unchecked: UncheckedDateTimeOffset) -> crate::Result<Self> {
+        let UncheckedDateTimeOffset { datetime2, offset } = unchecked;
+        // -14:00..=+14:00, in minutes.
+        if !(-840..=840).contains(&offset) {
+            return Err(crate::Error::Conversion(
+                "datetimeoffset offset out of range".into(),
+            ));
+        }
+        Ok(Self::new(datetime2, offset))
+    }
 }
 
 #[cfg(feature = "tds73")]

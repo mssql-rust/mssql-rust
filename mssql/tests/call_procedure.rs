@@ -274,6 +274,62 @@ async fn typed_null_output_placeholders_work() -> mssql::Result<()> {
     Ok(())
 }
 
+// A value narrower than its table type's column must arrive unchanged, and a
+// float SQL Server can't represent must be refused before anything is sent.
+#[tokio::test]
+async fn table_valued_parameter_converts_to_the_column_width() -> mssql::Result<()> {
+    use mssql::{ColumnData, TokenRow};
+
+    let mut conn = connect().await?;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let ty = format!("dbo.tvp_type_{suffix}");
+    let proc = format!("dbo.tvp_proc_{suffix}");
+    for sql in [
+        format!("CREATE TYPE {ty} AS TABLE (a BIGINT NULL, b INT NOT NULL, c FLOAT NULL)"),
+        format!("CREATE PROCEDURE {proc} (@rows {ty} READONLY) AS SELECT a, b, c FROM @rows"),
+    ] {
+        conn.simple_query(sql).await?.into_results().await?;
+    }
+
+    let rows = |c: f32| {
+        let mut row = TokenRow::new();
+        row.push(ColumnData::I32(Some(-7)));
+        row.push(ColumnData::I64(Some(-8)));
+        row.push(ColumnData::F32(Some(c)));
+        [ProcParam::table("@rows", ty.as_str(), vec![row])]
+    };
+    let result = async {
+        let row = conn
+            .call_procedure(proc.as_str(), &rows(-1.5))
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        assert_eq!(Some(-7i64), row.get(0));
+        assert_eq!(Some(-8i32), row.get(1));
+        assert_eq!(Some(-1.5f64), row.get(2));
+
+        let err = conn
+            .call_procedure(proc.as_str(), &rows(f32::NAN))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, mssql::error::Error::Conversion(_)), "{err:?}");
+        let err = conn
+            .call_procedure(proc.as_str(), &[ProcParam::input("@rows", &f64::NAN)])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, mssql::error::Error::Conversion(_)), "{err:?}");
+        Ok(())
+    }
+    .await;
+
+    conn.simple_query(format!("DROP PROCEDURE {proc}; DROP TYPE {ty}"))
+        .await?
+        .into_results()
+        .await?;
+    result
+}
+
 // Table-valued parameters (ported and reworked from upstream Tiberius
 // 73e79d4, without its derive macro or unquoted type-name interpolation).
 #[tokio::test]

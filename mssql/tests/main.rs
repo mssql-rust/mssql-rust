@@ -19,6 +19,7 @@ mod tls_trust_support;
 mod attention;
 mod batch;
 mod bulk;
+mod bulk_conversion;
 mod call_procedure;
 #[path = "custom-cert.rs"]
 mod custom_cert;

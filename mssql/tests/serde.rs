@@ -192,3 +192,67 @@ fn row_shape_round_trip() {
     assert_eq!(data_back.len(), 2);
     assert_eq!(data_back.get(0), Some(&ColumnData::I32(Some(7))));
 }
+
+/// Deserializing must refuse what the type can't hold. Accepting it moved the
+/// failure to a panic when the value was displayed, converted or sent.
+#[test]
+fn out_of_range_values_are_refused() {
+    fn refused<T: serde::de::DeserializeOwned>(json: &[&str]) {
+        for json in json {
+            assert!(serde_json::from_str::<T>(json).is_err(), "{json}");
+        }
+    }
+
+    refused::<Numeric>(&[
+        r#"{"value":1,"scale":39}"#,
+        r#"{"value":1,"scale":200}"#,
+        r#"{"value":100000000000000000000000000000000000000,"scale":0}"#,
+        r#"{"value":-100000000000000000000000000000000000000,"scale":0}"#,
+    ]);
+    refused::<DateTime>(&[
+        r#"{"days":-53691,"seconds_fragments":0}"#,
+        r#"{"days":2958464,"seconds_fragments":0}"#,
+        r#"{"days":0,"seconds_fragments":25920000}"#,
+    ]);
+    refused::<mssql::time::SmallDateTime>(&[r#"{"days":0,"seconds_fragments":1440}"#]);
+    refused::<ColumnData<'static>>(&[r#"{"Numeric":{"value":1,"scale":200}}"#]);
+
+    #[cfg(feature = "tds73")]
+    {
+        refused::<Date>(&["3652059", "4294967295"]);
+        refused::<Time>(&[
+            r#"{"increments":86400,"scale":0}"#,
+            r#"{"increments":0,"scale":8}"#,
+            r#"{"increments":18446744073709551615,"scale":255}"#,
+        ]);
+        refused::<DateTime2>(&[r#"{"date":4294967295,"time":{"increments":0,"scale":0}}"#]);
+        refused::<DateTimeOffset>(&[
+            r#"{"datetime2":{"date":1,"time":{"increments":0,"scale":0}},"offset":841}"#,
+            r#"{"datetime2":{"date":1,"time":{"increments":0,"scale":0}},"offset":-841}"#,
+        ]);
+    }
+}
+
+#[test]
+fn values_at_their_limits_round_trip() {
+    let nines = 10i128.pow(38) - 1;
+    for value in [
+        Numeric::new_with_scale(nines, 0),
+        Numeric::new_with_scale(-nines, 38),
+    ] {
+        assert_eq!(value, json_round_trip(&value));
+    }
+    for value in [
+        DateTime::new(-53_690, 0),
+        DateTime::new(2_958_463, 86_400 * 300 - 1),
+    ] {
+        assert_eq!(value, json_round_trip(&value));
+    }
+
+    #[cfg(feature = "tds73")]
+    {
+        let time = Time::new(863_999_999_999, 7);
+        let value = DateTimeOffset::new(DateTime2::new(Date::new(3_652_058), time), 840);
+        assert_eq!(value, json_round_trip(&value));
+    }
+}

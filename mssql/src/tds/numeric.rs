@@ -19,10 +19,40 @@ use std::fmt::{self, Debug, Display, Formatter};
 /// A recommended way of dealing with numeric values is by enabling the
 /// `rust_decimal` feature and using its `Decimal` type instead.
 #[derive(Copy, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "UncheckedNumeric")
+)]
 pub struct Numeric {
     value: i128,
     scale: u8,
+}
+
+/// [`Numeric`] as deserialized, before its range is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Numeric")]
+struct UncheckedNumeric {
+    value: i128,
+    scale: u8,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UncheckedNumeric> for Numeric {
+    type Error = Error;
+
+    fn try_from(unchecked: UncheckedNumeric) -> crate::Result<Self> {
+        let UncheckedNumeric { value, scale } = unchecked;
+        // SQL Server's limits: 38 digits, of which up to 38 are decimals.
+        const LIMIT: u128 = 10u128.pow(38);
+        if scale > 38 || value.unsigned_abs() >= LIMIT {
+            return Err(Error::Conversion(
+                "numeric out of range: at most 38 digits, with a scale of 0 to 38".into(),
+            ));
+        }
+        Ok(Numeric { value, scale })
+    }
 }
 
 impl Numeric {

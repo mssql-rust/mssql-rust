@@ -25,6 +25,60 @@ impl FromStr for AdoNetConfig {
     }
 }
 
+/// The keywords that name the server, in order of precedence. All are
+/// synonyms in ADO.NET.
+const SERVER_KEYWORDS: [&str; 5] = [
+    "server",
+    "data source",
+    "address",
+    "addr",
+    "network address",
+];
+
+/// Every other keyword `Config` reads.
+const OTHER_KEYWORDS: [&str; 26] = [
+    "uid",
+    "username",
+    "user",
+    "user id",
+    "password",
+    "pwd",
+    "integratedsecurity",
+    "integrated security",
+    "database",
+    "initial catalog",
+    "databasename",
+    "application name",
+    "applicationname",
+    "trustservercertificate",
+    "trust server certificate",
+    "trustservercertificateca",
+    "hostnameincertificate",
+    "hostname in certificate",
+    "host name in certificate",
+    "workstationid",
+    "workstation id",
+    "encrypt",
+    "applicationintent",
+    "application intent",
+    "multisubnetfailover",
+    "multi subnet failover",
+];
+
+impl AdoNetConfig {
+    /// How many keywords in the string have no effect. A count, not the
+    /// names: an unquoted `;` in a password makes the rest of the password
+    /// look like a keyword, so the names can't be logged.
+    pub(crate) fn ignored_keywords(&self) -> usize {
+        self.dict()
+            .keys()
+            .filter(|key| {
+                !SERVER_KEYWORDS.contains(&key.as_str()) && !OTHER_KEYWORDS.contains(&key.as_str())
+            })
+            .count()
+    }
+}
+
 impl ConfigString for AdoNetConfig {
     fn dict(&self) -> &std::collections::HashMap<String, String> {
         self.dict.pairs()
@@ -64,15 +118,15 @@ impl ConfigString for AdoNetConfig {
             Ok(definition)
         }
 
-        match self
-            .dict()
-            .get("server")
-            .or_else(|| self.dict().get("data source"))
-        {
-            Some(value) if value.starts_with("tcp:") => {
-                parse_server(value[4..].split(',').collect())
+        match SERVER_KEYWORDS.iter().find_map(|key| self.dict().get(*key)) {
+            Some(value) => {
+                let value = value.trim();
+                let address = match value.split_at_checked(4) {
+                    Some((prefix, rest)) if prefix.eq_ignore_ascii_case("tcp:") => rest,
+                    _ => value,
+                };
+                parse_server(address.split(',').map(str::trim).collect())
             }
-            Some(value) => parse_server(value.split(',').collect()),
             None => Ok(ServerDefinition {
                 host: None,
                 port: None,
@@ -701,5 +755,68 @@ mod tests {
         assert_eq!(None, server.host);
         assert_eq!(None, server.port);
         assert_eq!(None, server.instance);
+    }
+
+    #[test]
+    fn every_server_synonym_names_the_server() {
+        for key in [
+            "Server",
+            "Data Source",
+            "Address",
+            "Addr",
+            "Network Address",
+        ] {
+            for (value, port) in [
+                ("db", None),
+                ("tcp:db,1444", Some(1444)),
+                ("TCP:db,1444", Some(1444)),
+                (" tcp: db , 1444 ", Some(1444)),
+            ] {
+                let ado: AdoNetConfig = format!("{key}={value}").parse().unwrap();
+                let server = ado.server().unwrap();
+                assert_eq!(Some("db".into()), server.host, "{key}={value}");
+                assert_eq!(port, server.port, "{key}={value}");
+                assert_eq!(0, ado.ignored_keywords(), "{key}={value}");
+            }
+        }
+    }
+
+    #[test]
+    fn spaced_keywords_are_read() -> crate::Result<()> {
+        let ado: AdoNetConfig = "Trust Server Certificate=true;Application Intent=ReadOnly;\
+                                 Multi Subnet Failover=true;Host Name In Certificate=cn"
+            .parse()?;
+        assert!(ado.trust_cert()?);
+        assert!(ado.readonly());
+        assert!(ado.multi_subnet_failover()?);
+        assert_eq!(Some("cn".into()), ado.host_name_in_certificate());
+        assert_eq!(0, ado.ignored_keywords());
+        Ok(())
+    }
+
+    #[test]
+    fn encrypt_accepts_the_sqlclient_names() -> crate::Result<()> {
+        for (value, expected) in [("Mandatory", "true"), ("optional", "false")] {
+            let named: AdoNetConfig = format!("encrypt={value}").parse()?;
+            let boolean: AdoNetConfig = format!("encrypt={expected}").parse()?;
+            match (named.encrypt(), boolean.encrypt()) {
+                (Ok(named), Ok(boolean)) => assert_eq!(named, boolean, "{value}"),
+                // Without a TLS backend both ask for what it can't do.
+                (named, boolean) => assert!(named.is_err() && boolean.is_err(), "{value}"),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_keywords_are_counted() {
+        for (s, expected) in [
+            ("server=db;user=sa;password=p", 0),
+            ("server=db;Connect Timeout=5;Pooling=true", 2),
+            ("server=db;pasword=p", 1),
+        ] {
+            let ado: AdoNetConfig = s.parse().unwrap();
+            assert_eq!(expected, ado.ignored_keywords(), "{s}");
+        }
     }
 }

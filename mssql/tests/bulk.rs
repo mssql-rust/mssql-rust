@@ -500,7 +500,8 @@ where
         .into_first_result()
         .await?;
     assert_eq!(rows.len(), 2);
-    for (row, expected) in rows.into_iter().zip([12_345, 12_300]) {
+    // 12.3456 rounds up to 12.346; 12.3 scales up exactly.
+    for (row, expected) in rows.into_iter().zip([12_346, 12_300]) {
         assert_eq!(
             row.into_iter().collect::<Vec<_>>(),
             cells(Time::new(expected, 3))

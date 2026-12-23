@@ -67,4 +67,31 @@ mod tests {
         assert!(decode_text(bytes.clone(), false, false).is_err());
         assert_eq!(decode_text(bytes, false, true).unwrap(), "[\"\u{FFFD}\"]");
     }
+
+    #[tokio::test]
+    async fn values_arrive_in_plp_chunks_and_null_is_none() {
+        use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
+
+        // Unknown total length, two chunks, terminator.
+        let bytes = utf16(TEXT);
+        let (first, second) = bytes.split_at(6);
+        let mut wire = bytes::BytesMut::new();
+        wire.extend_from_slice(&0xffff_ffff_ffff_fffe_u64.to_le_bytes());
+        for chunk in [first, second] {
+            wire.extend_from_slice(&u32::try_from(chunk.len()).unwrap().to_le_bytes());
+            wire.extend_from_slice(chunk);
+        }
+        wire.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode(&mut wire.into_sql_read_bytes()).await.unwrap(),
+            ColumnData::String(Some(TEXT.into()))
+        );
+
+        let mut wire = bytes::BytesMut::new();
+        wire.extend_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(
+            decode(&mut wire.into_sql_read_bytes()).await.unwrap(),
+            ColumnData::String(None)
+        );
+    }
 }

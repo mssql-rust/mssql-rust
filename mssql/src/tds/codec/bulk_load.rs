@@ -34,6 +34,10 @@ where
         let packet_id = connection.context_mut().next_packet_id();
         let mut buf = BytesMut::new();
 
+        // The server now waits for rows. If this request is dropped instead of
+        // finalized, the next request must cancel the load before it starts.
+        connection.expect_response();
+
         super::token::encode_bulk_col_metadata(&columns, table_name, &mut buf)?;
 
         let this = Self {

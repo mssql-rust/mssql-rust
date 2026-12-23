@@ -303,4 +303,13 @@ mod tests {
         assert_eq!((&uuid).into_sql(), ColumnData::Guid(Some(uuid)));
         assert_eq!(Option::<&Uuid>::None.into_sql(), ColumnData::Guid(None));
     }
+
+    #[test]
+    fn borrowed_vectors_convert_without_a_copy() {
+        let vector = Vector::new(vec![1.0, 2.0]).unwrap();
+        let expected = ColumnData::Vector(Some(Cow::Borrowed(&vector)));
+        assert_eq!((&vector).into_sql(), expected);
+        assert_eq!(Some(&vector).into_sql(), expected);
+        assert_eq!(None::<&Vector>.into_sql(), ColumnData::Vector(None));
+    }
 }

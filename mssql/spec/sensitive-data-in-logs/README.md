@@ -36,6 +36,10 @@ Requirements are cited by ID (for example `LOG-2`).
   events (as in `9f3152d`'s reliable TRACE capture) and asserts the
   sensitive value is absent.
 
+- **LOG-7. Connection `Debug` output.** `Debug` for `Client` and
+  `Connection` MUST NOT print receive or send buffers, because applications
+  log these types. Print the buffer's length instead.
+
 ## Conformance on 2026-11-29
 
 - LOG-3: conforms. Server ERROR text was logged at `Level::ERROR` until
@@ -48,3 +52,6 @@ Requirements are cited by ID (for example `LOG-2`).
   opentls; only `Trusting the server certificate without validation` stays
   WARN. The test `trust_configuration_events_are_debug_except_trust_all`
   covers it.
+- LOG-7: conforms since 2026-12-22. `Debug` for `Connection` prints
+  `buf_len`; `poison_desync_context_and_debug_helpers_are_observable` covers
+  it.

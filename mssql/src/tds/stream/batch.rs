@@ -262,4 +262,10 @@ mod tests {
         assert!(done.is_error() && done.is_inexact());
         assert!(!done.has_more() && !done.is_server_error());
     }
+
+    #[test]
+    fn debug_shows_progress_only() {
+        let shown = format!("{:?}", batch(Vec::new()));
+        assert_eq!(shown, "BatchStream { finished: false, .. }");
+    }
 }

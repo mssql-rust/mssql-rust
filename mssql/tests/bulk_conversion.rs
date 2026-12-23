@@ -1,0 +1,306 @@
+//! Bulk insert must store the value it was given, whatever the widths of the
+//! value and the column (spec/bulk-insert-encoding). SQL Server doesn't reject
+//! a value sent in the wrong width: it stores a different number and reports
+//! success. So every test here reads the stored value back.
+
+use mssql::{Client, ColumnData, Config, TokenRow};
+use once_cell::sync::Lazy;
+use std::env;
+use tokio::net::TcpStream;
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+
+static CONN_STR: Lazy<String> = Lazy::new(|| {
+    env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| {
+        "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true".to_owned()
+    })
+});
+
+async fn connect() -> mssql::Result<Client<Compat<TcpStream>>> {
+    let config = Config::from_ado_string(&CONN_STR)?;
+    let tcp = TcpStream::connect(config.get_addr()).await?;
+    tcp.set_nodelay(true)?;
+    Client::connect(config, tcp.compat_write()).await
+}
+
+/// Bulk-inserts `value` into a one-column table and returns what was stored,
+/// converted to text by the server.
+async fn stored(
+    conn: &mut Client<Compat<TcpStream>>,
+    column: &str,
+    value: ColumnData<'static>,
+) -> mssql::Result<Option<String>> {
+    conn.simple_query(format!(
+        "DROP TABLE IF EXISTS #conversion; CREATE TABLE #conversion (v {column})"
+    ))
+    .await?
+    .into_results()
+    .await?;
+
+    let mut req = conn.bulk_insert("#conversion").await?;
+    let mut row = TokenRow::new();
+    row.push(value);
+    req.send(row).await?;
+    assert_eq!(1, req.finalize().await?.total()?);
+
+    let row = conn
+        .simple_query("SELECT CONVERT(varchar(60), v, 121) AS v FROM #conversion")
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    Ok(row.get::<&str, _>("v").map(str::to_owned))
+}
+
+/// Every integer variant that can hold `n`.
+fn integers(n: i64) -> Vec<ColumnData<'static>> {
+    let mut values = vec![ColumnData::I64(Some(n))];
+    values.extend(i32::try_from(n).map(|n| ColumnData::I32(Some(n))));
+    values.extend(i16::try_from(n).map(|n| ColumnData::I16(Some(n))));
+    values.extend(u8::try_from(n).map(|n| ColumnData::U8(Some(n))));
+    values
+}
+
+#[tokio::test]
+async fn integers_keep_their_value_at_every_width() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let columns = [
+        ("tinyint", 0, 255),
+        ("smallint", i64::from(i16::MIN), i64::from(i16::MAX)),
+        ("int", i64::from(i32::MIN), i64::from(i32::MAX)),
+        ("bigint", i64::MIN, i64::MAX),
+    ];
+
+    for (ty, min, max) in columns {
+        for null in ["NULL", "NOT NULL"] {
+            let column = format!("{ty} {null}");
+            let mut numbers = vec![min, max, 0, 1, 7];
+            numbers.extend((min < 0).then_some(-7));
+            for n in numbers {
+                for value in integers(n) {
+                    let shown = format!("{value:?} into {column}");
+                    let got = stored(&mut conn, &column, value).await;
+                    assert_eq!(got.expect(&shown), Some(n.to_string()), "{shown}");
+                }
+            }
+
+            // One past each end is refused, and the connection stays usable.
+            for n in [min.checked_sub(1), max.checked_add(1)]
+                .into_iter()
+                .flatten()
+            {
+                for value in integers(n) {
+                    let shown = format!("{value:?} into {column}");
+                    let err = stored(&mut conn, &column, value).await.expect_err(&shown);
+                    assert!(
+                        matches!(err, mssql::error::Error::BulkInput(_)),
+                        "{shown}: {err:?}"
+                    );
+                }
+            }
+        }
+
+        let got = stored(&mut conn, &format!("{ty} NULL"), ColumnData::I32(None)).await?;
+        assert_eq!(got, None, "NULL into {ty}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn floats_keep_their_value_at_every_width() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+
+    for null in ["NULL", "NOT NULL"] {
+        for ty in ["real", "float"] {
+            let column = format!("{ty} {null}");
+            for value in [ColumnData::F32(Some(-1.5)), ColumnData::F64(Some(-1.5))] {
+                let shown = format!("{value:?} into {column}");
+                let got = stored(&mut conn, &column, value).await.expect(&shown);
+                let got: f64 = got.unwrap().trim().parse().unwrap();
+                assert_eq!(got, -1.5, "{shown}");
+            }
+            for value in [
+                ColumnData::F32(Some(f32::NAN)),
+                ColumnData::F64(Some(f64::INFINITY)),
+            ] {
+                let shown = format!("{value:?} into {column}");
+                let err = stored(&mut conn, &column, value).await.expect_err(&shown);
+                assert!(
+                    matches!(err, mssql::error::Error::Conversion(_)),
+                    "{shown}: {err:?}"
+                );
+            }
+        }
+
+        // 0.1f64 has no exact f32, so a real column can't hold it.
+        let err = stored(
+            &mut conn,
+            &format!("real {null}"),
+            ColumnData::F64(Some(0.1)),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, mssql::error::Error::BulkInput(_)), "{err:?}");
+    }
+
+    Ok(())
+}
+
+#[cfg(feature = "tds73")]
+mod date_and_time {
+    use super::*;
+    use mssql::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
+
+    /// 2024-02-29, as days since 0001-01-01 and since 1900-01-01.
+    const LEAP_DAY: u32 = 738_944;
+    const LEAP_DAY_1900: u16 = 45_349;
+
+    fn at(hms: (u64, u64, u64), fraction: u64) -> Time {
+        let (h, m, s) = hms;
+        Time::new((h * 3600 + m * 60 + s) * 10_000_000 + fraction, 7)
+    }
+
+    /// The server's own conversion of the same instant, for comparison.
+    async fn converted(
+        conn: &mut Client<Compat<TcpStream>>,
+        literal: &str,
+        from: &str,
+        to: &str,
+    ) -> mssql::Result<Option<String>> {
+        let sql = format!(
+            "SELECT CONVERT(varchar(60), CAST(CAST('{literal}' AS {from}) AS {to}), 121) AS v"
+        );
+        let row = conn.simple_query(sql).await?.into_row().await?.unwrap();
+        Ok(row.get::<&str, _>("v").map(str::to_owned))
+    }
+
+    #[tokio::test]
+    async fn datetime2_rounds_as_the_server_does() -> mssql::Result<()> {
+        let mut conn = connect().await?;
+        let times = [
+            ((0, 0, 0), 0),
+            ((0, 0, 0), 30_000),
+            ((0, 0, 0), 9_999_999),
+            ((12, 34, 29), 9_979_999),
+            ((12, 34, 29), 9_990_000),
+            ((12, 34, 30), 0),
+            ((12, 34, 56), 7_654_321),
+            ((23, 59, 29), 9_999_999),
+            ((23, 59, 59), 9_999_999),
+        ];
+        let types = [
+            "datetime",
+            "smalldatetime",
+            "datetime2(0)",
+            "datetime2(3)",
+            "datetime2(7)",
+        ];
+
+        for ((h, m, s), fraction) in times {
+            let literal = format!("2024-02-29T{h:02}:{m:02}:{s:02}.{fraction:07}");
+            let value = DateTime2::new(Date::new(LEAP_DAY), at((h, m, s), fraction));
+            for ty in types {
+                let expected = converted(&mut conn, &literal, "datetime2(7)", ty).await?;
+                for null in ["NULL", "NOT NULL"] {
+                    let column = format!("{ty} {null}");
+                    let got = stored(&mut conn, &column, ColumnData::DateTime2(Some(value)))
+                        .await
+                        .unwrap_or_else(|e| panic!("{literal} into {column}: {e:?}"));
+                    assert_eq!(got, expected, "{literal} into {column}");
+                }
+            }
+
+            let value = DateTimeOffset::new(value, 0);
+            let expected = converted(
+                &mut conn,
+                &format!("{literal}+00:00"),
+                "datetimeoffset(7)",
+                "datetimeoffset(2)",
+            )
+            .await?;
+            let got = stored(
+                &mut conn,
+                "datetimeoffset(2) NULL",
+                ColumnData::DateTimeOffset(Some(value)),
+            )
+            .await?;
+            assert_eq!(got, expected, "{literal} into datetimeoffset(2)");
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn time_rounds_and_refuses_to_pass_midnight() -> mssql::Result<()> {
+        let mut conn = connect().await?;
+
+        let value = ColumnData::Time(Some(at((0, 0, 0), 9_999_999)));
+        let got = stored(&mut conn, "time(0) NULL", value).await?;
+        assert_eq!(got.as_deref(), Some("00:00:01"));
+
+        let value = ColumnData::Time(Some(at((23, 59, 59), 9_999_999)));
+        let err = stored(&mut conn, "time(0) NULL", value).await.unwrap_err();
+        assert!(matches!(err, mssql::error::Error::BulkInput(_)), "{err:?}");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_types_go_into_either_legacy_column() -> mssql::Result<()> {
+        let mut conn = connect().await?;
+        let small = SmallDateTime::new(LEAP_DAY_1900, 23 * 60 + 59);
+        let ticks = |h: u32, m: u32, s: u32| ((h * 60 + m) * 60 + s) * 300;
+
+        for null in ["NULL", "NOT NULL"] {
+            let cases = [
+                (
+                    "datetime",
+                    ColumnData::SmallDateTime(Some(small)),
+                    "2024-02-29 23:59:00.000",
+                ),
+                (
+                    "smalldatetime",
+                    ColumnData::SmallDateTime(Some(small)),
+                    "2024-02-29 23:59:00.000",
+                ),
+                (
+                    "datetime",
+                    ColumnData::DateTime(Some(DateTime::new(
+                        LEAP_DAY_1900.into(),
+                        ticks(12, 34, 29) + 299,
+                    ))),
+                    "2024-02-29 12:34:29.997",
+                ),
+                (
+                    "smalldatetime",
+                    ColumnData::DateTime(Some(DateTime::new(
+                        LEAP_DAY_1900.into(),
+                        ticks(12, 34, 29) + 299,
+                    ))),
+                    "2024-02-29 12:34:00.000",
+                ),
+                (
+                    "smalldatetime",
+                    ColumnData::DateTime(Some(DateTime::new(
+                        LEAP_DAY_1900.into(),
+                        ticks(23, 59, 30),
+                    ))),
+                    "2024-03-01 00:00:00.000",
+                ),
+            ];
+            for (ty, value, expected) in cases {
+                let column = format!("{ty} {null}");
+                let shown = format!("{value:?} into {column}");
+                let got = stored(&mut conn, &column, value).await;
+                // Style 121 omits the fraction for smalldatetime.
+                let got = got.expect(&shown).unwrap();
+                assert!(
+                    expected.starts_with(got.as_str()) && got.len() >= 16,
+                    "{shown}: {got}"
+                );
+            }
+        }
+
+        Ok(())
+    }
+}

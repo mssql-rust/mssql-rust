@@ -17,6 +17,9 @@ topic between them; link to wherever it actually lives.
 | Sensitive data in logs | Every `tracing` event the `mssql` crate emits | [`../mssql/spec/sensitive-data-in-logs/index.md`](../mssql/spec/sensitive-data-in-logs/index.md) |
 | Public enum evolution | The `mssql` crate's public enums and semver | [`../mssql/spec/public-enum-evolution/index.md`](../mssql/spec/public-enum-evolution/index.md) |
 | SQL Server 2025 testing | The `mssql` crate's live tests, local test servers and CI | [`../mssql/spec/sql-server-2025-testing/index.md`](../mssql/spec/sql-server-2025-testing/index.md) |
+| Request cancellation | The `mssql` crate's connection reuse after a dropped request | [`../mssql/spec/request-cancellation/index.md`](../mssql/spec/request-cancellation/index.md) |
+| Bulk insert encoding | The `mssql` crate's bulk insert and table-valued parameter values | [`../mssql/spec/bulk-insert-encoding/index.md`](../mssql/spec/bulk-insert-encoding/index.md) |
+| Test coverage | The `mssql` crate's coverage scripts and CI gate | [`../mssql/spec/test-coverage/index.md`](../mssql/spec/test-coverage/index.md) |
 | Node current version | `mssql-rust.github.io/` toolchain | [`node-current-version/index.md`](node-current-version/index.md) |
 | Post-quantum cryptography | Both `mssql/` and `mssql-rust.github.io/` | [`post-quantum-cryptography/index.md`](post-quantum-cryptography/index.md) |
 | Testing & local CI optimizations | Monorepo local gates, nextest, pre-push hooks | [`tests/optimizations/index.md`](tests/optimizations/index.md) |

@@ -67,7 +67,7 @@ Measured on macOS arm64 (`rustc 1.100.1`, `cargo-nextest 0.9.149`) inside `/User
 Local `--smoke` and `--fast` never require a live SQL Server. The following remain deferred to `--full` (when `MSSQL_TEST_URL` or `MSSQL_TEST_CONNECTION_STRING` is set) and GitHub Actions (`.github/workflows/test.yml`, `.github/workflows/pr-code-security.yml`):
 
 - **Live SQL Server integration matrix (`cargo-test-linux`, `cargo-test-windows`, `cargo-test-macos`):** SQL Server `2017`, `2019`, `2022`, `2025`, and `azure-sql-edge` across the TLS/date/auth feature matrix (and Windows SSPI / macOS Lima VZ legs).
-- **Live-DB doctests:** 15 of 39 doctests connect to SQL Server (`localhost,1433` or `MSSQL_TEST_CONNECTION_STRING`); `--fast` runs the 23 DB-free doctests when offline and `--full`/CI runs all doctests when a server is configured.
+- **Live-DB doctests:** 15 of 38 doctests connect to SQL Server (`localhost,1433` or `MSSQL_TEST_CONNECTION_STRING`); `--fast` runs the 23 DB-free doctests when offline and `--full`/CI runs all doctests when a server is configured.
 - **MSRV toolchain verification (`msrv`):** `cargo check --all-targets --workspace` on the pinned N-2 toolchain (`1.98`, or locally via `make ci-minimum-supported-rust-version`).
 - **Windows cross-target Clippy (`x86_64-pc-windows-msvc`):** Unix-only auth features checked on Windows target.
 - **Supply-chain, security, and coverage gates:** `cargo-deny`, `gitleaks`, CodeQL, and `cargo-llvm-cov` (>95% line and function coverage against SQL Server 2022).

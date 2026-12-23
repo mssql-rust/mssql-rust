@@ -14,6 +14,57 @@ forward.
 
 ## Unreleased
 
+### Security
+
+- Cancelling two or more requests in a row no longer makes later queries
+  return the results of earlier ones. A request that was dropped while it
+  waited for the server to acknowledge an earlier cancel lost track of that
+  acknowledgement, so every later response on the connection was read one
+  request late, while `Client::is_broken()` stayed `false`. With a
+  connection pool, one caller could receive another caller's rows. The wait
+  now resumes on the next request, and a connection that can't be
+  resynchronized reports itself as broken.
+- With the `serde` feature, `Numeric`, `DateTime`, `SmallDateTime`, `Date`,
+  `Time`, `DateTime2` and `DateTimeOffset` now refuse out-of-range values
+  when deserialized. They used to accept them and could panic later, when the
+  value was displayed, converted or sent. The serialized form is unchanged.
+- `Debug` for `Client` prints the length of the receive buffer instead of its
+  contents, which could include row data.
+
+### Fixed
+
+- Bulk insert converts integers and floats to the column's width. A narrower
+  negative integer, or an `f32` for a `float` column, was stored as a
+  different number in a nullable column, with no error: `-7i32` became
+  `4294967289` in a `bigint NULL` column. Any integer that fits the column is
+  now accepted, for `NULL` and `NOT NULL` columns and in table-valued
+  parameters; anything else is `Error::BulkInput`. An `f64` goes into a
+  `real` column only if `f32` holds it exactly.
+- Bulk insert rounds fractions of a second to nearest, as SQL Server does,
+  instead of truncating them. A `time` that would round up to midnight is an
+  error.
+- Bulk insert accepts `SmallDateTime`, `DateTime` and `DateTime2` for
+  `datetime` and `smalldatetime` columns, `NULL` or `NOT NULL`.
+- Dropping a bulk insert before `finalize` no longer fails the next request
+  with server error 4022.
+- A NaN or infinite float is refused before sending in `call_procedure`,
+  table-valued parameters and bulk insert too, not only in `query` and
+  `execute`.
+- A bulk-inserted string of 4 GiB or more returns an error instead of
+  panicking.
+
+### Added
+
+- Connection strings accept `Address`, `Addr` and `Network Address` for the
+  server, `Encrypt=Mandatory` and `Encrypt=Optional`, the spaced spellings
+  `Trust Server Certificate`, `Application Intent`, `Multi Subnet Failover`
+  and `Host Name In Certificate`, any letter case in the `tcp:` prefix, and
+  spaces around the host and port. `Address=db` used to connect to
+  `localhost`.
+- `Config::from_ado_string` logs a warning with the number of keywords that
+  have no effect. It doesn't name them, because part of an unquoted password
+  can look like a keyword.
+
 ## Version 4.1.0
 
 Released 2026-12-20.
