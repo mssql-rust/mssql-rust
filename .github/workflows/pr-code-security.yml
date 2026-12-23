@@ -1,10 +1,34 @@
-name: PR Code Security
+name: Code Security
 
+# Pushes too, not only pull requests: most work here lands on main directly.
+# Weekly as well, for advisories and CodeQL queries published since the last
+# commit.
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
 
 jobs:
+  # test.yml runs the full cargo-deny check, but only when the crate changes.
+  advisories:
+    name: Dependency Advisories
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: ./mssql/Cargo.toml
+          command: check advisories
+
   secret-detection:
     name: Secret Detection
     runs-on: ubuntu-latest

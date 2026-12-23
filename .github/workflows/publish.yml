@@ -20,10 +20,22 @@ jobs:
     defaults:
       run:
         working-directory: mssql
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
+      # Dispatch with `--ref vX.Y.Z`. Anything else would publish code that no
+      # release tag points at.
+      - name: Check that the ref is this version's tag
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ -z "$version" ] || [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::Dispatched from $GITHUB_REF, but Cargo.toml says version '$version'."
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable

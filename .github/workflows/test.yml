@@ -30,6 +30,9 @@ defaults:
   run:
     working-directory: mssql
 
+permissions:
+  contents: read
+
 jobs:
   # Advisories, licenses, bans and sources, per mssql/deny.toml (found next
   # to the manifest). Ported from upstream Tiberius f823a1b. Pinned to
