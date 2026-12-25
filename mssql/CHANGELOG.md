@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 4.3.0
+
+Released 2026-12-25.
+
 ### Fixed
 
 - Bulk insert and table-valued parameters preserve exact large `f64` money

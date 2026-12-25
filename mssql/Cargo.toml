@@ -19,7 +19,7 @@ readme = "README.md"
 exclude = ["fuzz/", "tests/rustls-provider/"]
 repository = "https://github.com/mssql-rust/mssql-rust"
 rust-version.workspace = true
-version = "4.2.0"
+version = "4.3.0"
 
 [workspace]
 members = ["runtimes-macro"]
