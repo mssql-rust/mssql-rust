@@ -2,7 +2,7 @@
 [![crates.io](https://img.shields.io/crates/v/mssql.svg)](https://crates.io/crates/mssql)
 [![docs.rs](https://docs.rs/mssql/badge.svg)](https://docs.rs/mssql)
 [![Cargo tests](https://github.com/mssql-rust/mssql-rust/actions/workflows/test.yml/badge.svg)](https://github.com/mssql-rust/mssql-rust/actions/workflows/test.yml)
-[![MSRV](https://img.shields.io/badge/rustc-1.98%2B-blue.svg)](#minimum-supported-rust-version-msrv)
+[![MSRV](https://img.shields.io/badge/rustc-1.99%2B-blue.svg)](#minimum-supported-rust-version-msrv)
 
 A native, asynchronous Microsoft SQL Server (TDS) client for Rust.
 

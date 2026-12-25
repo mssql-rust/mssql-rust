@@ -24,6 +24,33 @@ Requirements are cited by ID (for example `COV-1`).
 - **COV-7. Fail early on missing tools.** A coverage script MUST check that
   `llvm-profdata` and `llvm-cov` can run before it starts the tests.
 
+## Coverage profile and exclusions
+
+The `coverage` matrix measures the live rustls suite independently on SQL
+Server 2022 and 2025. The latter exercises native JSON and vector values.
+The offline script uses the same exclusions. Under `mssql/` they are:
+
+| Path | Where it runs |
+| --- | --- |
+| `src/client/tls_stream/native_tls_stream.rs` | `cargo-test-linux` with `--features=all` |
+| `src/client/tls_stream/opentls_tls_stream.rs` | `cargo-test-linux` with `vendored-openssl` |
+| `src/sql_browser/smol.rs` and `src/sql_browser/tokio.rs` | `cargo-test-linux` with `--features=all` and `cargo-test-macos` with both transports |
+| `src/tds/codec/token/token_sspi.rs` | `cargo-test-windows` with `winauth` |
+| `src/macros.rs` | Macro expansions run in the library and integration suites in `cargo-test-linux` |
+| `tests/` and `runtimes-macro/` | `cargo-test-linux` runs the integration tests with the runtime macros. `rustls-provider-contract` runs the standalone provider tests. |
+| `benches/` and `examples/` | Built by `clippy`, no execution required in CI |
+| `target/`, Cargo registry and compiler sources | Build products, dependency and toolchain code have no separate test job here |
+
+The gate also omits test-only items inside production files, including
+helper methods and modules guarded by multiline `cfg(all(test, ...))`.
+
+## Verification on 2026-12-25
+
+The clean SQL Server 2022 run reached the target. The gate now requires
+at least 99% of production lines and functions before rounding. The 2025
+job must exercise the native types even if a server image changes. Its
+first measured result is pending.
+
 ## Conformance on 2026-12-22
 
 Measured on SQL Server 2022 with rustls, from clean data, production code only:

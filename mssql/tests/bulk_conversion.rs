@@ -146,6 +146,116 @@ async fn floats_keep_their_value_at_every_width() -> mssql::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn money_preserves_large_exact_fractions() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    for null in ["NULL", "NOT NULL"] {
+        conn.simple_query(format!("CREATE TABLE #amount (v money {null})"))
+            .await?
+            .into_results()
+            .await?;
+        let mut load = conn.bulk_insert("#amount").await?;
+        for value in [
+            -1_099_511_627_776.062_5,
+            0.00001,
+            -549_755_813_888.062_5,
+            549_755_813_888.062_5,
+            1_099_511_627_776.062_5,
+        ] {
+            let mut row = TokenRow::new();
+            row.push(ColumnData::F64(Some(value)));
+            let result = load.send(row).await;
+            if value == 0.00001 {
+                assert!(
+                    matches!(result, Err(mssql::error::Error::BulkInput(m)) if m.contains("money"))
+                );
+            } else {
+                result?;
+            }
+        }
+        assert_eq!(load.finalize().await?.total()?, 4);
+        let rows = conn
+            .simple_query("SELECT CAST(v AS decimal(19,4)) FROM #amount ORDER BY v")
+            .await?
+            .into_first_result()
+            .await?;
+        let scaled: Vec<_> = rows
+            .iter()
+            .map(|row| row.get::<mssql::numeric::Numeric, _>(0).unwrap().value())
+            .collect();
+        assert_eq!(
+            scaled,
+            [
+                -10_995_116_277_760_625,
+                -5_497_558_138_880_625,
+                5_497_558_138_880_625,
+                10_995_116_277_760_625
+            ]
+        );
+        conn.simple_query("DROP TABLE #amount")
+            .await?
+            .into_results()
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn numeric_precision_is_checked_after_rescaling() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    for null in ["NULL", "NOT NULL"] {
+        for scale in [0, 2] {
+            let ty = if scale == 0 {
+                "decimal(3,0)"
+            } else {
+                "decimal(5,2)"
+            };
+            conn.simple_query(format!("CREATE TABLE #precision (v {ty} {null})"))
+                .await?
+                .into_results()
+                .await?;
+            let mut load = conn.bulk_insert("#precision").await?;
+            let limit: i128 = if scale == 0 { 999 } else { 99_999 };
+            for (n, input_scale, valid) in [
+                (-limit, scale, true),
+                (1000, 0, false),
+                (-1000, 0, false),
+                (limit + 1, scale, false),
+                (limit, scale, true),
+            ] {
+                let mut row = TokenRow::new();
+                row.push(ColumnData::Numeric(Some(
+                    mssql::numeric::Numeric::new_with_scale(n, input_scale),
+                )));
+                let result = load.send(row).await;
+                if valid {
+                    result?;
+                } else {
+                    assert!(
+                        matches!(result, Err(mssql::error::Error::BulkInput(m)) if m.contains("precision"))
+                    );
+                }
+            }
+            assert_eq!(load.finalize().await?.total()?, 2);
+            let rows = conn
+                .simple_query("SELECT v FROM #precision ORDER BY v")
+                .await?
+                .into_first_result()
+                .await?;
+            let scaled: Vec<_> = rows
+                .iter()
+                .map(|row| row.get::<mssql::numeric::Numeric, _>(0).unwrap().value())
+                .collect();
+            assert_eq!(scaled, [-limit, limit]);
+            conn.simple_query("DROP TABLE #precision")
+                .await?
+                .into_results()
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "tds73")]
 mod date_and_time {
     use super::*;
@@ -172,6 +282,57 @@ mod date_and_time {
         );
         let row = conn.simple_query(sql).await?.into_row().await?.unwrap();
         Ok(row.get::<&str, _>("v").map(str::to_owned))
+    }
+
+    #[tokio::test]
+    async fn datetimeoffset_checks_local_day_at_both_ends() -> mssql::Result<()> {
+        let mut conn = connect().await?;
+        for null in ["NULL", "NOT NULL"] {
+            conn.simple_query(format!("CREATE TABLE #limits (v datetimeoffset(0) {null})"))
+                .await?
+                .into_results()
+                .await?;
+            let mut load = conn.bulk_insert("#limits").await?;
+            for (day, ticks, offset, ok) in [
+                (0, 36000, -60, true),
+                (0, 35999, -60, false),
+                (3652058, 827995, 60, false),
+                (3652058, 827994, 60, true),
+            ] {
+                let dt = DateTime2::new(Date::new(day), Time::new(ticks, 1));
+                let mut row = TokenRow::new();
+                row.push(ColumnData::DateTimeOffset(Some(DateTimeOffset::new(
+                    dt, offset,
+                ))));
+                let result = load.send(row).await;
+                if ok {
+                    result?;
+                } else {
+                    assert!(
+                        matches!(result, Err(mssql::error::Error::BulkInput(m)) if m.contains("datetimeoffset"))
+                    );
+                }
+            }
+            assert_eq!(load.finalize().await?.total()?, 2);
+            let rows = conn
+                .simple_query("SELECT CONVERT(varchar(40),v,121) FROM #limits ORDER BY v")
+                .await?
+                .into_first_result()
+                .await?;
+            assert_eq!(
+                rows[0].get::<&str, _>(0),
+                Some("0001-01-01 00:00:00 -01:00")
+            );
+            assert_eq!(
+                rows[1].get::<&str, _>(0),
+                Some("9999-12-31 23:59:59 +01:00")
+            );
+            conn.simple_query("DROP TABLE #limits")
+                .await?
+                .into_results()
+                .await?;
+        }
+        Ok(())
     }
 
     #[tokio::test]

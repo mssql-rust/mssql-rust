@@ -292,6 +292,13 @@ impl<'a> Debug for QueryStream<'a> {
     }
 }
 
+fn copy_total(written: u64, next: usize, name: &str) -> crate::Result<u64> {
+    u64::try_from(next)
+        .ok()
+        .and_then(|len| written.checked_add(len))
+        .ok_or_else(|| Error::Conversion(format!("{name}: too many bytes").into()))
+}
+
 impl<'a> QueryStream<'a> {
     pub(crate) fn new(token_stream: BoxStream<'a, crate::Result<ReceivedToken>>) -> Self {
         Self {
@@ -476,13 +483,8 @@ impl<'a> QueryStream<'a> {
                         }
                         None => &bytes,
                     };
+                    written = copy_total(written, bytes.len(), name)?;
                     output.write_all(bytes).await?;
-                    written = u64::try_from(bytes.len())
-                        .ok()
-                        .and_then(|len| written.checked_add(len))
-                        .ok_or_else(|| {
-                            Error::Conversion(format!("{name}: too many bytes").into())
-                        })?;
                 }
                 ReceivedToken::RawRow(None) => {
                     return Err(Error::Conversion(
@@ -1030,6 +1032,44 @@ mod collect_results_tests {
 
     fn query_stream(tokens: Vec<crate::Result<ReceivedToken>>) -> QueryStream<'static> {
         QueryStream::new(Box::pin(stream::iter(tokens)))
+    }
+
+    #[test]
+    fn copy_checks_the_byte_count_before_writing() {
+        assert_eq!(
+            copy_total(u64::MAX - 1, 1, "copy_raw_into").unwrap(),
+            u64::MAX
+        );
+        assert!(
+            matches!(copy_total(u64::MAX, 1, "copy_utf8_into"), Err(Error::Conversion(m)) if m.contains("copy_utf8_into"))
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_requires_a_raw_stream_and_undecoded_rows() {
+        let mut output = Vec::new();
+        assert!(matches!(
+            query_stream(vec![]).copy_raw_into(&mut output).await,
+            Err(Error::Conversion(_))
+        ));
+        let mut metadata = wire_metadata();
+        Arc::get_mut(&mut metadata).unwrap().columns[0].base.ty = TypeInfo::VarLenSized(
+            crate::tds::codec::VarLenContext::new(VarLenType::BigVarBin, 16, None),
+        );
+        assert!(matches!(
+            ResultMetadata::from_token(&metadata, Some(usize::MAX)),
+            Err(Error::Protocol(_))
+        ));
+        let mut stream = query_stream(vec![
+            Ok(ReceivedToken::NewResultset(metadata)),
+            Ok(ReceivedToken::Row(TokenRow::new())),
+        ]);
+        stream.raw_rows = Some(Arc::new(AtomicBool::new(false)));
+        assert!(matches!(
+            stream.copy_raw_into(&mut output).await,
+            Err(Error::Protocol(_))
+        ));
+        assert!(output.is_empty());
     }
 
     #[tokio::test]

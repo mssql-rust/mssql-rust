@@ -29,7 +29,7 @@ mod vector;
 mod xml;
 
 use super::{Encode, FixedLenType, TypeInfo, VarLenContext, VarLenType};
-use crate::num::{convert, overflow};
+use crate::num::convert;
 #[cfg(feature = "tds73")]
 use crate::tds::time::{Date, DateTime2, DateTimeOffset, Time};
 use crate::{
@@ -129,10 +129,20 @@ pub enum ColumnData<'a> {
     Invalid(Cow<'static, str>),
 }
 
-fn string_type_name(byte_len: usize) -> &'static str {
-    if byte_len <= 4000 {
-        "nvarchar(4000)"
-    } else if byte_len <= MAX_NVARCHAR_SIZE {
+// Each UTF-16 unit accounts for one to three UTF-8 bytes. Count only
+// ambiguous lengths and stop as soon as the bounded type cannot fit.
+fn fits_nvarchar_4000(s: &str) -> bool {
+    s.len() <= 4000 || (s.len() <= 12_000 && !s.is_ascii() && s.encode_utf16().nth(4000).is_none())
+}
+
+fn lob_length(bytes: usize, ty: &'static str) -> crate::Result<u32> {
+    u32::try_from(bytes).map_err(|_| {
+        crate::Error::BulkInput(format!("{ty} value exceeds the 32-bit length field").into())
+    })
+}
+
+fn long_string_type_name(byte_len: usize) -> &'static str {
+    if byte_len <= MAX_NVARCHAR_SIZE {
         "nvarchar(max)"
     } else {
         "ntext(max)"
@@ -178,7 +188,8 @@ impl<'a> ColumnData<'a> {
             ColumnData::F64(_) => "float(53)".into(),
             ColumnData::Bit(_) => "bit".into(),
             ColumnData::String(None) => "nvarchar(4000)".into(),
-            ColumnData::String(Some(ref s)) => string_type_name(s.len()).into(),
+            ColumnData::String(Some(s)) if fits_nvarchar_4000(s) => "nvarchar(4000)".into(),
+            ColumnData::String(Some(s)) => long_string_type_name(s.len()).into(),
             ColumnData::Guid(_) => "uniqueidentifier".into(),
             ColumnData::Binary(Some(ref b)) if b.len() <= 8000 => "varbinary(8000)".into(),
             ColumnData::Binary(_) => "varbinary(max)".into(),
@@ -627,7 +638,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                             .len()
                             .checked_sub(len_pos)
                             .and_then(|written| written.checked_sub(2))
-                            .ok_or_else(|| overflow("column_length"))?;
+                            .ok_or_else(crate::num::overflow_for("column_length"))?;
 
                         if length > vlc.len() {
                             return Err(crate::Error::BulkInput(
@@ -659,7 +670,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                             .len()
                             .checked_sub(len_pos)
                             .and_then(|written| written.checked_sub(4))
-                            .ok_or_else(|| overflow("column_length"))?;
+                            .ok_or_else(crate::num::overflow_for("column_length"))?;
 
                         // No column-limit check here: this is the unknown
                         // size (MAX column) branch, where `vlc.len()` is the
@@ -712,10 +723,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         str.encode_utf16().flat_map(u16::to_le_bytes).collect()
                     };
 
-                    let len = u32::try_from(bytes.len()).map_err(|_| {
-                        crate::Error::BulkInput("text/ntext value exceeds 4 GiB".into())
-                    })?;
-                    dst.put_u32_le(len);
+                    dst.put_u32_le(lob_length(bytes.len(), "text/ntext")?);
                     dst.extend_from_slice(&bytes);
                 } else {
                     // NULL: zero-length text pointer.
@@ -731,15 +739,13 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                     dst.extend_from_slice(&[0u8; 16]); // text pointer
                     dst.extend_from_slice(&[0u8; 8]); // timestamp
 
-                    let len = u32::try_from(bytes.len())
-                        .map_err(|_| crate::Error::BulkInput("image value exceeds 4 GiB".into()))?;
-                    dst.put_u32_le(len);
+                    dst.put_u32_le(lob_length(bytes.len(), "image")?);
                     dst.extend_from_slice(&bytes);
                 } else {
                     dst.put_u8(0);
                 }
             }
-            (ColumnData::String(Some(ref s)), None) if s.len() <= 4000 => {
+            (ColumnData::String(Some(ref s)), None) if fits_nvarchar_4000(s) => {
                 dst.put_u8(u8::from(VarLenType::NVarchar));
                 dst.put_u16_le(8000);
                 dst.extend_from_slice(&[0u8; 5][..]);
@@ -752,13 +758,13 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 for chr in s.encode_utf16() {
                     length = length
                         .checked_add(1)
-                        .ok_or_else(|| overflow("column_length"))?;
+                        .ok_or_else(crate::num::overflow_for("column_length"))?;
                     dst.put_u16_le(chr);
                 }
 
                 let byte_length = length
                     .checked_mul(2)
-                    .ok_or_else(|| overflow("column_length"))?;
+                    .ok_or_else(crate::num::overflow_for("column_length"))?;
                 let dst: &mut [u8] = dst.borrow_mut();
                 let bytes = byte_length.to_le_bytes(); // u16, two bytes
 
@@ -785,7 +791,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 for chr in s.encode_utf16() {
                     length = length
                         .checked_add(1)
-                        .ok_or_else(|| overflow("column_length"))?;
+                        .ok_or_else(crate::num::overflow_for("column_length"))?;
                     dst.put_u16_le(chr);
                 }
 
@@ -796,7 +802,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
 
                 let byte_length = length
                     .checked_mul(2)
-                    .ok_or_else(|| overflow("column_length"))?;
+                    .ok_or_else(crate::num::overflow_for("column_length"))?;
                 let dst: &mut [u8] = dst.borrow_mut();
                 let bytes = byte_length.to_le_bytes(); // u32, four bytes
 
@@ -944,7 +950,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         .time()
                         .len()?
                         .checked_add(3)
-                        .ok_or_else(|| overflow("datetime2_length"))?;
+                        .ok_or_else(crate::num::overflow_for("datetime2_length"))?;
                     dst.put_u8(len);
                     dt2.encode(dst)?;
                 } else {
@@ -968,7 +974,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                         .time()
                         .len()?
                         .checked_add(5)
-                        .ok_or_else(|| overflow("datetimeoffset_length"))?;
+                        .ok_or_else(crate::num::overflow_for("datetimeoffset_length"))?;
                     dst.put_u8(len);
                     dto.encode(dst)?;
                 } else {
@@ -1016,8 +1022,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             (ColumnData::Vector(Some(v)), None) => {
                 // TYPE_INFO, then the value.
                 TypeInfo::Vector {
-                    dimensions: u16::try_from(v.dimensions())
-                        .map_err(|_| overflow("vector_dimensions"))?,
+                    dimensions: convert(v.dimensions(), "vector_dimensions")?,
                     element_type: v.element_type(),
                 }
                 .encode(&mut **dst)?;
@@ -1035,9 +1040,15 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                 dst.put_u8(0);
                 xml.into_owned().encode(&mut *dst)?;
             }
-            (ColumnData::Numeric(opt), Some(TypeInfo::VarLenSizedPrecision { ty, scale, .. }))
-                if ty == &VarLenType::Numericn || ty == &VarLenType::Decimaln =>
-            {
+            (
+                ColumnData::Numeric(opt),
+                Some(TypeInfo::VarLenSizedPrecision {
+                    ty,
+                    precision,
+                    scale,
+                    ..
+                }),
+            ) if ty == &VarLenType::Numericn || ty == &VarLenType::Decimaln => {
                 if let Some(num) = opt {
                     let num = if scale == &num.scale() {
                         num
@@ -1054,6 +1065,11 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                             )
                         })?
                     };
+                    if num.precision() > *precision {
+                        return Err(crate::Error::BulkInput(
+                            "numeric value exceeds column precision after rescaling".into(),
+                        ));
+                    }
                     num.encode(&mut *dst)?;
                 } else {
                     dst.put_u8(0);
@@ -1548,6 +1564,35 @@ mod tests {
     }
 
     #[test]
+    fn unicode_parameter_declaration_and_wire_width_agree() {
+        for (text, bounded) in [
+            ("東".repeat(4000), true),
+            ("東".repeat(4001), false),
+            ("🦀".repeat(2000), true),
+            ("🦀".repeat(2001), false),
+            ("é".repeat(4001), false),
+        ] {
+            let value = ColumnData::String(Some(text.into()));
+            assert_eq!(
+                value.type_name(),
+                if bounded {
+                    "nvarchar(4000)"
+                } else {
+                    "nvarchar(max)"
+                }
+            );
+            let mut bytes = BytesMut::new();
+            value
+                .encode(&mut BytesMutWithTypeInfo::new(&mut bytes))
+                .unwrap();
+            assert_eq!(
+                u16::from_le_bytes([bytes[1], bytes[2]]),
+                if bounded { 8000 } else { u16::MAX }
+            );
+        }
+    }
+
+    #[test]
     fn legacy_text_requires_a_collation_and_very_long_strings_use_ntext() {
         let ty = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Text, 100, None));
         let mut bytes = BytesMut::new();
@@ -1570,15 +1615,13 @@ mod tests {
             ColumnData::String(Some(Cow::Owned("x".repeat(4001)))).type_name()
         );
         for (len, expected) in [
-            (0, "nvarchar(4000)"),
-            (4000, "nvarchar(4000)"),
             (4001, "nvarchar(max)"),
             (MAX_NVARCHAR_SIZE - 1, "nvarchar(max)"),
             (MAX_NVARCHAR_SIZE, "nvarchar(max)"),
             (MAX_NVARCHAR_SIZE + 1, "ntext(max)"),
             (usize::MAX, "ntext(max)"),
         ] {
-            assert_eq!(expected, string_type_name(len), "byte_len={len}");
+            assert_eq!(expected, long_string_type_name(len), "byte_len={len}");
         }
     }
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
@@ -1928,6 +1971,66 @@ mod tests {
             .read_u8()
             .await
             .expect_err("decode must consume entire buffer");
+    }
+
+    #[tokio::test]
+    async fn native_types_and_their_text_fallbacks() {
+        let mut json = BytesMut::from(&u64::MAX.to_le_bytes()[..]).into_sql_read_bytes();
+        assert_eq!(
+            ColumnData::decode(&mut json, &TypeInfo::Json)
+                .await
+                .unwrap(),
+            ColumnData::String(None)
+        );
+        let text = TypeInfo::Json.for_sending();
+        assert!(
+            matches!(&text, TypeInfo::VarLenSized(ctx) if ctx.r#type() == VarLenType::NVarchar && ctx.is_max_length())
+        );
+        let vector = Vector::new(vec![1., 2.]).unwrap();
+        let ty = TypeInfo::Vector {
+            dimensions: 2,
+            element_type: vector.element_type(),
+        };
+        let value = ColumnData::Vector(Some(Cow::Borrowed(&vector)));
+        assert!(!value.is_null());
+        assert!(ColumnData::Vector(None).is_null());
+        assert_eq!(ColumnData::Vector(None).type_name(), "nvarchar(4000)");
+        test_round_trip(ty.clone(), value.clone()).await;
+        test_round_trip(ty, ColumnData::Vector(None)).await;
+        let mut buf = BytesMut::new();
+        value
+            .encode(&mut BytesMutWithTypeInfo::new(&mut buf).with_type_info(&text))
+            .unwrap();
+        let decoded = ColumnData::decode(&mut buf.into_sql_read_bytes(), &text)
+            .await
+            .unwrap();
+        assert_eq!(Vector::from_sql(&decoded).unwrap(), Some(vector));
+        assert!(matches!(
+            Vector::from_sql(&ColumnData::I32(Some(3))),
+            Err(Error::Conversion(_))
+        ));
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn lob_lengths_are_checked_without_allocating_the_payload() {
+        assert_eq!(lob_length(4_294_967_295, "image").unwrap(), u32::MAX);
+        assert!(matches!(
+            lob_length(4_294_967_296, "text/ntext"),
+            Err(Error::BulkInput(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn ntext_raw_handles_null_and_odd_byte_counts() {
+        let mut reader = BytesMut::from(&[0][..]).into_sql_read_bytes();
+        assert_eq!(text::decode_raw(&mut reader).await.unwrap(), None);
+        let mut reader =
+            BytesMut::from(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0][..]).into_sql_read_bytes();
+        assert!(matches!(
+            text::decode_raw(&mut reader).await,
+            Err(Error::Protocol(_))
+        ));
     }
 
     #[tokio::test]

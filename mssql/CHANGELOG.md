@@ -14,6 +14,22 @@ forward.
 
 ## Unreleased
 
+### Fixed
+
+- Bulk insert and table-valued parameters preserve exact large `f64` money
+  values. Bindings that lose precision now return `Error::BulkInput`.
+  Use `ColumnData::Money` or `Numeric` for exact fixed-point input.
+- Decimal values that exceed the column precision after rescaling and
+  `datetimeoffset` values whose local date falls outside years 1 through
+  9999 now fail before the row is sent.
+- ADO connection strings reject empty hosts, empty or repeated instance
+  names and invalid ports. Omitting the server still uses the default.
+- String parameters use the `nvarchar(4000)` limit in UTF-16 code units.
+
+### Changed
+
+- The minimum supported Rust version is now 1.99 under the N−2 policy.
+
 ## Version 4.2.0
 
 Released 2026-12-23.

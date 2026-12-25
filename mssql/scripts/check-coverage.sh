@@ -11,22 +11,32 @@ report="${1:-target/llvm-cov-live/lcov.info}"
 # instantiations ran.
 #
 # Only production code counts: test modules inside src/ are nearly always
-# covered and would raise both figures. An item under a `#[cfg(test)]` at the
-# start of a line ends, as rustfmt lays it out, at the next line that is just
-# `}` (or on its own line, for `mod tests;`).
+# covered and would raise both figures. Match rustfmt item boundaries at
+# the original indentation, including methods and multiline cfg(all(test, ...)).
 awk -F '[:,]' '
-  function mark_tests(path,    line, number, inside) {
+  function mark_tests(path,    line, number, inside, indent, pending, item) {
     if (path in marked) return
     marked[path] = 1
-    number = 0
-    inside = 0
     while ((getline line < path) > 0) {
       number += 1
-      if (line ~ /^#\[cfg\((all\()?test[,)]/) inside = 1
+      if (!inside) {
+        if (line ~ /^[ ]*#\[cfg\((all\()?test[,)]/ || (pending && line ~ /^ +test,/)) {
+          inside = 1
+          if (!pending) indent = substr(line, 1, index(line, "#") - 1)
+        }
+        pending = line ~ /^[ ]*#\[cfg\(all\($/
+        if (pending) indent = substr(line, 1, index(line, "#") - 1)
+      }
       if (inside) {
         test[path SUBSEP number] = 1
-        if (line == "}" || line ~ /^(pub(\([a-z]+\))? )?(mod|use) .*;$/) inside = 0
+        item = substr(line, length(indent) + 1)
+        if (line == indent "}" || item ~ /^(pub(\([a-z]+\))? )?(mod|use) .*;$/) inside = 0
       }
+    }
+    if (inside) {
+      print "coverage: unterminated test item in " path > "/dev/stderr"
+      failed = 1
+      exit 1
     }
     if (number == 0) {
       print "coverage: cannot read " path " (run this from mssql/)" > "/dev/stderr"
@@ -68,8 +78,8 @@ awk -F '[:,]' '
     printf "line coverage: %d/%d (%.2f%%)\n", line_covered, line_total, line_percentage
     printf "function coverage: %d/%d (%.2f%%)\n", function_covered, function_total, function_percentage
 
-    # Both gates are strictly greater than 95%, not greater-than-or-equal.
-    if (line_covered * 100 <= line_total * 95) exit 1
-    if (function_covered * 100 <= function_total * 95) exit 1
+    # Compare counts directly so display rounding cannot turn a miss into a pass.
+    if (line_covered * 100 < line_total * 99) exit 1
+    if (function_covered * 100 < function_total * 99) exit 1
   }
 ' "$report"

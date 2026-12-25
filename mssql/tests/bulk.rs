@@ -752,7 +752,7 @@ where
     conn.simple_query(format!("CREATE TABLE {} ([a]]b] INT NOT NULL)", table))
         .await?;
 
-    let order_hints = [("a]b", SortOrder::Ascending)];
+    let order_hints = [("a]b", SortOrder::Descending)];
     let mut req = conn
         .bulk_insert_with_options(
             &table,

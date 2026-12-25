@@ -141,9 +141,9 @@ impl Encode<BytesMut> for PreloginMessage {
             .ok()
             .and_then(|count| count.checked_mul(5))
             .and_then(|table| table.checked_add(1))
-            .ok_or_else(|| {
-                Error::Conversion("prelogin_offset: value does not fit the target type".into())
-            })?;
+            .ok_or(Error::Conversion(
+                "prelogin_offset: value does not fit the target type".into(),
+            ))?;
 
         // write the offset table
         for (token, length) in fields {
@@ -151,9 +151,9 @@ impl Encode<BytesMut> for PreloginMessage {
             dst.put_u16(data_offset);
             dst.put_u16(length);
 
-            data_offset = data_offset.checked_add(length).ok_or_else(|| {
-                Error::Conversion("prelogin_offset: value does not fit the target type".into())
-            })?;
+            data_offset = data_offset.checked_add(length).ok_or(Error::Conversion(
+                "prelogin_offset: value does not fit the target type".into(),
+            ))?;
         }
 
         dst.put_u8(PRELOGIN_TERMINATOR);

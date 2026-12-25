@@ -85,37 +85,44 @@ impl ConfigString for AdoNetConfig {
     }
 
     fn server(&self) -> crate::Result<ServerDefinition> {
-        fn parse_port(parts: &[&str]) -> crate::Result<Option<u16>> {
-            Ok(match parts.first() {
-                Some(s) => Some(s.parse()?),
-                None => None,
-            })
-        }
-
-        fn parse_server(parts: Vec<&str>) -> crate::Result<ServerDefinition> {
-            if parts.is_empty() || parts.len() >= 3 {
-                return Err(crate::Error::Conversion("Server value faulty.".into()));
-            }
-
-            let definition = if parts[0].contains('\\') {
-                let port = parse_port(&parts[1..])?;
-                let parts: Vec<&str> = parts[0].split('\\').collect();
-
-                ServerDefinition {
-                    host: Some(parts[0].replace("(local)", "localhost")),
-                    port,
-                    instance: Some(parts[1].into()),
-                }
-            } else {
-                // Connect using a TCP target
-                ServerDefinition {
-                    host: Some(parts[0].replace("(local)", "localhost")),
-                    port: parse_port(&parts[1..])?,
-                    instance: None,
-                }
+        fn parse_server(address: &str) -> crate::Result<ServerDefinition> {
+            let invalid = || {
+                crate::Error::Conversion(
+                    "Server requires a host, an optional single instance and an optional port \
+                     in 1..=65535"
+                        .into(),
+                )
             };
-
-            Ok(definition)
+            let (target, port) = match address.split_once(',') {
+                Some((target, port)) => {
+                    let port = port
+                        .trim()
+                        .parse::<std::num::NonZeroU16>()
+                        .map_err(|_| invalid())?;
+                    (target, Some(port.get()))
+                }
+                None => (address, None),
+            };
+            let (host, instance) = match target.split_once('\\') {
+                Some((host, instance)) => {
+                    let instance = instance.trim();
+                    if instance.is_empty() || instance.contains('\\') {
+                        return Err(invalid());
+                    }
+                    (host.trim(), Some(instance.to_owned()))
+                }
+                None => (target.trim(), None),
+            };
+            let host = match host {
+                "" => return Err(invalid()),
+                "(local)" => "localhost",
+                name => name,
+            };
+            Ok(ServerDefinition {
+                host: Some(host.to_owned()),
+                port,
+                instance,
+            })
         }
 
         match SERVER_KEYWORDS.iter().find_map(|key| self.dict().get(*key)) {
@@ -125,7 +132,7 @@ impl ConfigString for AdoNetConfig {
                     Some((prefix, rest)) if prefix.eq_ignore_ascii_case("tcp:") => rest,
                     _ => value,
                 };
-                parse_server(address.split(',').map(str::trim).collect())
+                parse_server(address)
             }
             None => Ok(ServerDefinition {
                 host: None,
@@ -740,6 +747,33 @@ mod tests {
             assert_eq!(expected, ado.readonly(), "{s}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn malformed_addresses_are_not_partial_targets() {
+        for target in [
+            "",
+            "tcp:",
+            ",1444",
+            r"db\",
+            r"db\one\two",
+            r"\instance",
+            "db,",
+            "db,0",
+            "db,65536",
+            "db,-1",
+            "db,port",
+        ] {
+            let err = crate::Config::from_ado_string(&format!("Address={target}")).unwrap_err();
+            assert!(
+                matches!(err, crate::Error::Conversion(m) if m.contains("Server")),
+                "{target}"
+            );
+        }
+        for port in [1, 65535] {
+            let config = crate::Config::from_ado_string(&format!("Server=tcp:db, {port}")).unwrap();
+            assert_eq!(config.get_addr(), format!("db:{port}"));
+        }
     }
 
     #[test]

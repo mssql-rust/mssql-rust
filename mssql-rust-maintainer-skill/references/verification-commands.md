@@ -44,10 +44,10 @@ base commit and `-- --baseline before` on the change. Coverage baseline
 ## MSRV check (what CI's `msrv` job runs)
 
 ```sh
-cargo +1.98 check --all-targets --workspace
+cargo +1.99 check --all-targets --workspace
 ```
 
-`1.98` is the value currently pinned in `Cargo.toml`'s
+`1.99` is the value currently pinned in `Cargo.toml`'s
 `[workspace.package] rust-version` — read that file for the current number
 rather than trusting this one if it's been a while; see
 [`spec/rust-msrv-n-minus-2/index.md`](../../mssql/spec/rust-msrv-n-minus-2/index.md)

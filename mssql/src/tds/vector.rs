@@ -133,7 +133,7 @@ impl Vector {
             .and_then(|n| n.checked_add(HEADER_SIZE))
             .and_then(|n| u16::try_from(n).ok())
             .filter(|n| *n != u16::MAX)
-            .ok_or_else(|| crate::num::overflow("vector_length"))
+            .ok_or_else(crate::num::overflow_for("vector_length"))
     }
 
     /// Writes the binary form:
@@ -147,8 +147,7 @@ impl Vector {
     /// | 3     | reserved, zero                 |
     /// | 4n    | elements, little-endian        |
     pub(crate) fn encode_payload(&self, dst: &mut impl bytes::BufMut) -> crate::Result<()> {
-        let count = u16::try_from(self.values.len())
-            .map_err(|_| crate::num::overflow("vector_dimensions"))?;
+        let count = crate::num::convert::<_, u16>(self.values.len(), "vector_dimensions")?;
         dst.put_u8(LAYOUT_FORMAT);
         dst.put_u8(LAYOUT_VERSION);
         dst.put_u16_le(count);

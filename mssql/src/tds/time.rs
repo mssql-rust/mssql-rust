@@ -362,17 +362,13 @@ pub(crate) fn try_offset_minutes(seconds: i32) -> crate::Result<i16> {
             "UTC offset for SQL Server datetimeoffset must be a whole number of minutes".into(),
         ));
     }
-    let Some(minutes) = seconds.checked_div(60) else {
-        return Err(crate::Error::Conversion(
+    seconds
+        .checked_div(60)
+        .and_then(|minutes| i16::try_from(minutes).ok())
+        .filter(|minutes| (-840..=840).contains(minutes))
+        .ok_or(crate::Error::Conversion(
             "UTC offset out of range for SQL Server datetimeoffset (-14:00..=+14:00)".into(),
-        ));
-    };
-    match i16::try_from(minutes) {
-        Ok(minutes) if (-840..=840).contains(&minutes) => Ok(minutes),
-        _ => Err(crate::Error::Conversion(
-            "UTC offset out of range for SQL Server datetimeoffset (-14:00..=+14:00)".into(),
-        )),
-    }
+        ))
 }
 
 /// A day count since 0001-01-01 as the 3-byte wire [`Date`].
@@ -457,12 +453,12 @@ pub(crate) fn try_legacy_datetime(
         .checked_mul(300)
         .and_then(|scaled| scaled.checked_add(HALF_NANOS_PER_SEC))
         .and_then(|scaled| scaled.checked_div(NANOS_PER_SEC))
-        .ok_or_else(|| crate::num::overflow("datetime_fragments"))?;
+        .ok_or_else(crate::num::overflow_for("datetime_fragments"))?;
 
     let (days, fragments) = if rounded_ticks == TICKS_PER_DAY {
         let next_day = days_since_1900
             .checked_add(1)
-            .ok_or_else(|| crate::num::overflow("datetime_days"))?;
+            .ok_or_else(crate::num::overflow_for("datetime_days"))?;
         (next_day, 0u32)
     } else {
         let fragments =
@@ -490,7 +486,7 @@ impl Time {
         9u8.checked_sub(self.scale)
             .and_then(|digits| 10u64.checked_pow(u32::from(digits)))
             .and_then(|factor| self.increments.checked_mul(factor))
-            .ok_or_else(|| crate::num::overflow("time_increments"))
+            .ok_or_else(crate::num::overflow_for("time_increments"))
     }
 
     /// Construct a new `Time`
@@ -872,6 +868,17 @@ mod coverage_tests {
         assert!(try_offset_minutes(50_460).is_err());
         assert!(try_offset_minutes(-93_599).is_err());
         assert!(try_offset_minutes(93_599).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn last_minute_of_smalldatetime_round_trips() {
+        let last = SmallDateTime::new(u16::MAX, 1439);
+        let encoded = serde_json::to_string(&last).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SmallDateTime>(&encoded).unwrap(),
+            last
+        );
     }
 
     #[test]

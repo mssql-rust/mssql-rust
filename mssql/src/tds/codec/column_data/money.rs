@@ -102,45 +102,54 @@ fn put_scaled(
     Ok(())
 }
 
-/// Encodes an `f64`. It used to be `(val * 1e4).round() as i64`, which
-/// silently saturates: NaN became 0 and infinities or out-of-range values
-/// became i64::MIN/MAX. Those are now errors. The range check is done in
-/// i128, since `i64::MAX as f64` rounds up to 2^63 and would let the boundary
-/// value through.
+/// Legacy floating-point input (BULK-8). Scaling the whole value in f64
+/// can drop an odd ten-thousandth even for exact inputs like 2^40 + 1/16.
 pub(crate) fn encode_f64(
     dst: &mut impl bytes::BufMut,
     len: usize,
     val: f64,
     length_prefixed: bool,
 ) -> crate::Result<()> {
-    if !val.is_finite() {
-        return Err(Error::BulkInput(
-            format!("money: value {val} is not finite").into(),
-        ));
-    }
-    let scaled_f = (val * 1e4).round();
-    // RCA-CONV-3: only a finite value below 2^63 in magnitude is converted;
-    // anything larger is out of range for money (i64) and smallmoney (i32)
-    // alike, and `val * 1e4` can overflow to infinity even when `val` is
-    // finite.
-    const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
-    if !(scaled_f.is_finite() && scaled_f.abs() < TWO_POW_63) {
-        let column = if len == 4 { "smallmoney" } else { "money" };
-        return Err(Error::BulkInput(
-            format!("value {val} out of range for {column}").into(),
-        ));
+    let invalid = || {
+        Error::BulkInput("money requires an in-range value with at most four decimal places".into())
+    };
+    // A money value always has fewer than 10^15 whole units.
+    if !val.is_finite() || val.abs() >= 1e15 {
+        return Err(invalid());
     }
     #[expect(
         clippy::as_conversions,
-        reason = "RCA-CONV-3: scaled_f is finite and below 2^63 in magnitude (checked above), and already rounded to an integral value"
+        reason = "RCA-CONV-3: finite whole units below 10^15"
     )]
-    let scaled = scaled_f as i128;
-    put_scaled(dst, len, scaled, &val, length_prefixed)
+    let whole = val.trunc() as i128;
+    let fraction = val.fract() * 10_000.0;
+    #[expect(
+        clippy::as_conversions,
+        reason = "RCA-CONV-3: finite rounded fraction within ±10000"
+    )]
+    let units = fraction.round() as i128;
+    let scaled = whole
+        .checked_mul(10_000)
+        .and_then(|n| n.checked_add(units))
+        .and_then(|n| i64::try_from(n).ok())
+        .ok_or_else(invalid)?;
+    // At large magnitudes adjacent scaled counts can map to the same
+    // float. Here the binary fraction has at most 14 bits, so scaling
+    // that fraction alone is exact and must yield an integer.
+    let exact = if scaled.unsigned_abs() > (1 << 53) {
+        fraction.fract() == 0.0
+    } else {
+        scaled_to_f64(scaled) == val
+    };
+    if !exact {
+        return Err(invalid());
+    }
+    encode_scaled(dst, len, scaled, length_prefixed)
 }
 
 /// Encodes a `Numeric` exactly, in integer arithmetic. Going through `f64`
 /// loses precision past 2^53, well inside money's ~9.2e18 scaled range. A
-/// scale finer than 4 rounds half away from zero, like the `f64` path.
+/// scale finer than 4 rounds half away from zero, as required by BULK-8.
 pub(crate) fn encode_numeric(
     dst: &mut impl bytes::BufMut,
     len: usize,
@@ -205,6 +214,23 @@ mod encode_tests {
     }
 
     #[test]
+    fn money_keeps_exact_large_fractions_and_rejects_loss() {
+        for sign in [1, -1] {
+            for whole in [549755813888_i64, 1099511627776, 281474976710656] {
+                let input = (whole as f64 + 0.0625) * sign as f64;
+                let mut expected = BytesMut::new();
+                encode_scaled(&mut expected, 8, sign * (whole * 10000 + 625), false).unwrap();
+                assert_eq!(f64_bytes(8, input, false).unwrap(), expected.as_ref());
+            }
+        }
+        for value in [0.00001, -0.00005, f64::from_bits(1), 1099511627776.0002] {
+            assert!(
+                matches!(f64_bytes(8, value, false), Err(Error::BulkInput(m)) if m.contains("money"))
+            );
+        }
+    }
+
+    #[test]
     fn framing_with_and_without_length_prefix() {
         assert_eq!(f64_bytes(4, 1.5, true).unwrap(), [4, 0x98, 0x3a, 0, 0]);
         assert_eq!(f64_bytes(4, 1.5, false).unwrap(), [0x98, 0x3a, 0, 0]);
@@ -216,6 +242,13 @@ mod encode_tests {
 
     #[test]
     fn numeric_is_exact_and_rounds_half_away_from_zero() {
+        let too_large = crate::tds::Numeric::new_with_scale(9_223_372_036_854_775_808, 4);
+        let mut dst = Vec::new();
+        assert!(matches!(
+            encode_numeric(&mut dst, 8, too_large, true),
+            Err(Error::BulkInput(_))
+        ));
+        assert!(dst.is_empty());
         let mut a = BytesMut::new();
         // Money's max, which f64 cannot represent exactly.
         encode_numeric(

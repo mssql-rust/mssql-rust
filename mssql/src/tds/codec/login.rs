@@ -246,6 +246,7 @@ impl<'a> LoginMessage<'a> {
     }
 
     #[cfg(any(
+        test,
         all(windows, feature = "winauth"),
         all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
     ))]
@@ -1151,10 +1152,6 @@ mod tests {
         assert!(wire.windows(token.len()).any(|w| w == token.as_slice()));
     }
 
-    #[cfg(any(
-        all(windows, feature = "winauth"),
-        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
-    ))]
     #[test]
     fn an_sspi_token_is_carried_in_the_login_data() {
         let token = vec![0xa1, 0xb2, 0xc3, 0xd4, 0xe5];

@@ -349,7 +349,7 @@ impl<'a> Encode<BytesMut> for MetaDataColumn<'a> {
         for chr in self.col_name.encode_utf16() {
             length = length
                 .checked_add(1)
-                .ok_or_else(|| crate::num::overflow("column_name_length"))?;
+                .ok_or_else(crate::num::overflow_for("column_name_length"))?;
             dst.put_u16_le(chr);
         }
 
@@ -582,6 +582,52 @@ mod tests {
             bulk_column("a]b", TypeInfo::FixedLen(FixedLenType::Int4)).to_string(),
             "[a]]b] int"
         );
+    }
+
+    #[test]
+    fn native_json_and_vector_metadata() {
+        let vector = TypeInfo::Vector {
+            dimensions: 3,
+            element_type: crate::vector::VectorElementType::Float32,
+        };
+        for (ty, public, sql, null) in [
+            (
+                TypeInfo::Json,
+                crate::ColumnType::Json,
+                "[c] json",
+                ColumnData::String(None),
+            ),
+            (
+                vector,
+                crate::ColumnType::Vector,
+                "[c] vector(3)",
+                ColumnData::Vector(None),
+            ),
+        ] {
+            assert_eq!(crate::ColumnType::from(&ty), public);
+            let column = bulk_column("c", ty);
+            assert_eq!(column.to_string(), sql);
+            assert_eq!(column.base.null_value(), null);
+        }
+    }
+
+    #[test]
+    fn invalid_lengths_and_precision_types_fail_to_render() {
+        use crate::tds::codec::VarLenContext;
+        use std::fmt::Write;
+        for ty in [
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Xml, 0, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 3, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Datetimen, 2, None)),
+            TypeInfo::VarLenSizedPrecision {
+                ty: VarLenType::Intn,
+                size: 4,
+                precision: 1,
+                scale: 0,
+            },
+        ] {
+            assert!(write!(String::new(), "{}", bulk_column("c", ty)).is_err());
+        }
     }
 
     #[test]

@@ -29,7 +29,7 @@ members = ["runtimes-macro"]
 # spec/rust-msrv-n-minus-2/index.md for the rule and the maintenance steps to
 # follow when stable Rust advances. Every workspace member inherits this
 # via `rust-version.workspace = true` instead of declaring its own value.
-rust-version = "1.98"
+rust-version = "1.99"
 
 # Benchmarks (criterion; `cargo bench`). `offline` needs no server; `live`
 # is skipped unless MSSQL_TEST_CONNECTION_STRING is set.

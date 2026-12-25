@@ -127,10 +127,10 @@ Reports (HTML and `lcov.info`) go to `target/llvm-cov/` and
 excluded paths (`--ignore-filename-regex`). `target/` is among them, so the
 `target/package/` copies left by `cargo publish` don't count as uncovered code.
 
-CI's `coverage` job runs the live config against SQL Server 2022 plus a
-server-free feature-matrix unit-test trace. It requires both line and function
-coverage to remain strictly above 95%, and uploads the HTML and `lcov.info` as
-the `coverage-report` artifact.
+CI runs the live suite on SQL Server 2022 and 2025. Each run gates
+production lines and functions independently at 99% and uploads the HTML and
+`lcov.info` as `coverage-report-2022` or `coverage-report-2025`.
+See the [coverage spec](spec/test-coverage/index.md) for exclusions.
 
 ### Fuzzing
 

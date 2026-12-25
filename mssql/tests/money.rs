@@ -287,6 +287,25 @@ async fn money_values_write_back_through_a_table_valued_parameter() -> mssql::Re
 
     let result = async {
         let mut row = TokenRow::new();
+        row.push(ColumnData::F64(Some(1_099_511_627_776.062_5)));
+        row.push(ColumnData::Money(Some(0)));
+        row.push(ColumnData::F64(Some(-1_099_511_627_776.062_5)));
+        let stored = conn
+            .call_procedure(
+                proc.as_str(),
+                &[ProcParam::table("@rows", ty.as_str(), vec![row])],
+            )
+            .await?
+            .into_row()
+            .await?
+            .unwrap();
+        assert_eq!(stored.get::<&str, _>(0), Some("1099511627776.0625"));
+        assert_eq!(
+            stored.get::<Numeric, _>(2),
+            Some(Numeric::new_with_scale(-10_995_116_277_760_625, 4))
+        );
+
+        let mut row = TokenRow::new();
         row.push(ColumnData::Money(Some(9_007_199_254_740_990_001)));
         row.push(ColumnData::Money(Some(2_147_483_647)));
         row.push(ColumnData::Money(None));

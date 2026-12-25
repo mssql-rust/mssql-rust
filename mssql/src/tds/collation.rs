@@ -197,7 +197,7 @@ impl CollationCodec {
                 let mut encoder = encoding.new_encoder();
                 let capacity = encoder
                     .max_buffer_length_from_utf8_without_replacement(text.len())
-                    .ok_or_else(|| Error::Encoding("string too long to encode".into()))?;
+                    .ok_or(Error::Encoding("string too long to encode".into()))?;
                 let mut bytes = Vec::with_capacity(capacity);
                 let (result, _) =
                     encoder.encode_from_utf8_to_vec_without_replacement(text, &mut bytes, true);

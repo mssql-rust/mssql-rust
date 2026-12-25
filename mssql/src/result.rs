@@ -112,7 +112,7 @@ impl<'a> ExecuteResult {
         // A total past `u64::MAX` rows is not representable; it is an error,
         // not a bound (RCA-IN-6).
         self.checked_total()
-            .ok_or_else(|| crate::num::overflow("rows_affected_total"))
+            .ok_or_else(crate::num::overflow_for("rows_affected_total"))
     }
 
     /// Like [`total`](Self::total), but `None` rather than an error when the

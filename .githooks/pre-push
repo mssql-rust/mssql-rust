@@ -96,10 +96,19 @@ if git ls-files --error-unmatch tasks.md >/dev/null 2>&1; then
   tasks_tracked=1
 fi
 
+# Different mirrors can have different bases. Reuse the stamp only
+# when the same local tip requires the same checks on both mirrors.
+scope=""
+if [ "$mode" = changed ] && [ "$everything" = no ]; then
+  classified=$(printf '%s\n' "$changed" | "$root/bin/ci-changes" --stdin --format=env)
+  scope=$(printf '%s\n' "$classified" | sed '/^changed_count=/d')
+fi
+
 compute_fingerprint() {
   {
     printf 'mode=%s\n' "$mode"
     printf 'everything=%s\n' "$everything"
+    printf 'scope=%s\n' "$scope"
     printf 'refs:\n%s\n' "$pushed_refs" | sort
     if git rev-parse --verify HEAD >/dev/null 2>&1; then
       printf 'head=%s\n' "$(git rev-parse HEAD)"

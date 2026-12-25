@@ -430,6 +430,19 @@ mod tests {
     }
 
     // Drive one `poll_read` over a wrapper fed the given 8-byte header.
+    #[test]
+    fn handshake_fails_on_oversized_flights_and_stalled_writes() {
+        let mut cx = Context::from_waker(Waker::noop());
+        let empty = &mut [][..];
+        let mut wrapper = TlsPreloginWrapper::new(futures_util::io::Cursor::new(empty));
+        wrapper.wr_buf.resize(65_536, 0);
+        assert!(matches!(wrapper.poll_send_handshake(&mut cx),
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::InvalidInput));
+        wrapper.wr_buf.truncate(HEADER_BYTES + 1);
+        assert!(matches!(wrapper.poll_send_handshake(&mut cx),
+            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::WriteZero));
+    }
+
     fn poll_header(header: [u8; HEADER_BYTES]) -> Poll<io::Result<usize>> {
         let stream = MockStream {
             data: std::io::Cursor::new(header.to_vec()),

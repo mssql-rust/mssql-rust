@@ -89,6 +89,7 @@ EOF
 git -C "$repo" init -b main >/dev/null 2>&1
 git -C "$repo" config user.email "test@example.com"
 git -C "$repo" config user.name "Test User"
+git -C "$repo" config commit.gpgsign false
 git -C "$repo" add bin .githooks spec mssql
 git -C "$repo" commit -m "init" >/dev/null 2>&1
 
@@ -209,5 +210,142 @@ call_count=$(wc -l <"$push_log" | tr -d ' ')
 assert_eq "3" "$call_count" "new commit push across 4 mirrors must run runner once"
 last_arg=$(tail -n 1 "$push_log")
 assert_eq "--changed-stdin" "$last_arg" "CI_PRE_PUSH_MODE=changed must pass --changed-stdin"
+
+# Different bases for one tip must not share a changed-mode stamp.
+cd "$repo"
+docs_base=$(git rev-parse HEAD)
+printf 'pub fn another() {}\n' >>mssql/src/lib.rs
+git add mssql/src/lib.rs
+git commit -m "change Rust" >/dev/null
+rust_base=$(git rev-parse HEAD)
+printf 'updated\n' >>spec/index.md
+git add spec/index.md
+git commit -m "change docs" >/dev/null
+tip=$(git rev-parse HEAD)
+for base in "$rust_base" "$rust_base" "$docs_base"; do
+  printf 'refs/heads/main %s refs/heads/main %s\n' "$tip" "$base" |
+    CI_PRE_PUSH_MODE=changed CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" .githooks/pre-push origin >/dev/null 2>&1
+done
+assert_eq 5 "$(wc -l <"$push_log" | tr -d ' ')" "mirror stamp must include changed scope"
+
+if bin/ci-local --changed missing-audit-ref >"$TMP/log" 2>&1; then
+  fail "unknown base skipped all checks"
+fi
+
+# Every gate must preserve an intermediate failure. Exercise both
+# continuation policies with a recording Cargo and no actual network.
+cat >"$TMP/fakebin/cargo" <<'SH'
+#!/bin/sh
+echo "$*" >>"$CALLS"
+if [ "$*" = "$FAIL_CMD" ]; then exit 23; fi
+SH
+export PATH="$TMP/fakebin:$PATH" CARGO_NEXTEST=0 CALLS="$TMP/calls"
+export MSSQL_TEST_CONNECTION_STRING=fixture
+for policy in --fail-fast --keep-going; do
+  for cmd in 'clippy --workspace --all-targets -- -D warnings' \
+    'check --lib --no-default-features --features=rustls-no-provider,tds73' \
+    'test --lib' 'test --lib --features=all' 'test --test main -- tls_trust_native:: test_server_script::' \
+    'test --test tls_trust_native_system_roots' 'test --features=all'; do
+    : >"$CALLS"
+    if printf 'mssql/src/lib.rs\n' | FAIL_CMD="$cmd" bin/ci-local --full --changed-stdin "$policy" >"$TMP/log" 2>&1; then
+      fail "lost failure of $cmd ($policy)"
+    fi
+    grep -Fxq "$cmd" "$CALLS" || fail "fixture did not run $cmd"
+    if [ "$policy" = --fail-fast ]; then
+      assert_eq "$cmd" "$(tail -n 1 "$CALLS")" "fail-fast must stop at the failure"
+    else
+      grep -q '^test --features=all$' "$CALLS" || fail "keep-going stopped too early"
+    fi
+  done
+done
+unset MSSQL_TEST_CONNECTION_STRING MSSQL_TEST_URL
+: >"$CALLS"
+printf 'mssql/src/lib.rs\nmssql/tests/rustls-provider/src/lib.rs\nmssql/fuzz/Cargo.toml\n' |
+  bin/ci-local --changed-stdin >/dev/null
+for cmd in 'test --lib' 'test --manifest-path tests/rustls-provider/Cargo.toml' 'check --manifest-path fuzz/Cargo.toml'; do
+  assert_eq 1 "$(grep -Fxc "$cmd" "$CALLS")" "mixed workspace $cmd"
+done
+: >"$CALLS"
+printf 'mssql/src/lib.rs\n' | bin/ci-local --fast --changed-stdin >/dev/null
+assert_eq 2 "$(grep -c '^test --doc ' "$CALLS")" "offline doctest invocations"
+grep -Fxq "test --doc -- client::config:: result:: tds::vector:: RowBuilder Row::new MAX_PARAMETERS bind_iter placeholders copy_raw_into copy_utf8_into simple_batch Client<S>::execute Query<'a>::execute src/lib.rs" "$CALLS" || fail "offline doctest filters changed"
+grep -Fq 'client::Client --skip client::Client<S>' "$CALLS" || fail "missing Client example"
+
+mkdir -p mssql-rust.github.io/static
+for f in mssql/llms.txt mssql/llms.json mssql-rust.github.io/static/llms.txt mssql-rust.github.io/static/llms.json; do
+  head -c 39999 /dev/zero >"$f"
+  printf '%s\n' "$f" | bin/ci-local --changed-stdin >/dev/null
+  printf x >>"$f"
+  if printf '%s\n' "$f" | bin/ci-local --changed-stdin >"$TMP/log" 2>&1; then
+    fail "accepted oversized $f"
+  fi
+  : >"$f"
+done
+
+# Indented helpers and multiline test modules are excluded. The next
+# production method and function must still count.
+cat >src-fixture.rs <<'RS'
+impl Example {
+    #[cfg(test)]
+    fn helper() {
+    }
+    fn actual() {
+    }
+}
+#[cfg(all(
+    test,
+    feature = "example"
+))]
+mod tests {
+}
+fn another() {}
+RS
+cat >fixture.info <<'LCOV'
+SF:src-fixture.rs
+FN:3,helper
+FN:5,actual
+FN:12,tests
+FN:14,another
+FNDA:0,helper
+FNDA:1,actual
+FNDA:0,tests
+FNDA:1,another
+DA:3,0
+DA:5,1
+DA:12,0
+DA:14,1
+end_of_record
+LCOV
+coverage=$(sh "$ROOT/mssql/scripts/check-coverage.sh" fixture.info)
+assert_eq 2 "$(printf '%s\n' "$coverage" | grep -c '2/2')" "coverage counts production items only"
+
+# Test the unrounded threshold independently for lines and functions.
+awk 'BEGIN { for (i=1; i<=100; i++) print "fn item" i "() {}" }' >boundary.rs
+for misses in both lines functions; do
+  awk -v misses="$misses" 'BEGIN {
+    print "SF:boundary.rs"
+    for (i=1; i<=100; i++) {
+      print "FN:" i ",fn" i
+      print "FNDA:" (i <= (misses == "functions" ? 98 : 99)) ",fn" i
+      print "DA:" i "," (i <= (misses == "lines" ? 98 : 99))
+    }
+    print "end_of_record"
+  }' >boundary.info
+  if sh "$ROOT/mssql/scripts/check-coverage.sh" boundary.info >"$TMP/log"; then
+    [ "$misses" = both ] || fail "accepted coverage below 99% for $misses"
+  else
+    [ "$misses" != both ] || fail "rejected exactly 99% coverage"
+  fi
+done
+
+: >"$CALLS"
+for missing in LLVM_COV LLVM_PROFDATA; do
+  if env LLVM_COV=true LLVM_PROFDATA=true "$missing=$TMP/absent" \
+    sh "$ROOT/mssql/scripts/llvm-cov-prepare.sh" >"$TMP/log" 2>&1; then
+    fail "accepted missing $missing"
+  fi
+  grep -Fq "$TMP/absent" "$TMP/log" || fail "missing tool not identified"
+  [ ! -s "$CALLS" ] || fail "started Cargo with missing $missing"
+done
 
 echo "OK: all bin/test-ci-local checks passed"

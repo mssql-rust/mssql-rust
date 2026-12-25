@@ -105,7 +105,7 @@ impl Encode<BytesMut> for XmlData {
         for chr in self.data.encode_utf16() {
             length = length
                 .checked_add(1)
-                .ok_or_else(|| crate::num::overflow("xml_length"))?;
+                .ok_or_else(crate::num::overflow_for("xml_length"))?;
             dst.put_u16_le(chr);
         }
 
@@ -114,7 +114,7 @@ impl Encode<BytesMut> for XmlData {
 
         let byte_length = length
             .checked_mul(2)
-            .ok_or_else(|| crate::num::overflow("xml_length"))?;
+            .ok_or_else(crate::num::overflow_for("xml_length"))?;
         let dst: &mut [u8] = dst.borrow_mut();
         let mut dst = &mut dst[len_pos..];
         dst.put_u32_le(byte_length);

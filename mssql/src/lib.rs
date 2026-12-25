@@ -483,6 +483,12 @@ mod version_tests {
 
     #[test]
     #[should_panic(expected = "one byte")]
+    fn multiplication_overflow_in_version_part_is_rejected() {
+        pack_version("999.0.0");
+    }
+
+    #[test]
+    #[should_panic(expected = "version part exceeds one byte")]
     fn part_over_one_byte_is_rejected() {
         let _ = pack_version("1.256.0");
     }

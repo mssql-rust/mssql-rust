@@ -16,7 +16,7 @@ Paths below are relative to the repo root. This skill is the task-oriented layer
 
 ## Layout
 
-Two independent subprojects in one repo: `mssql/` (the crate; its own Cargo workspace with `runtimes-macro`, edition 2021, `rust-version` 1.98, benches, `docker/`, `scripts/`, `tests/`, `examples/`) and `mssql-rust.github.io/` (SvelteKit site, npm; has its own version unrelated to the crate). Root `Makefile` + `bin/`: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`, `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks` (`bin/ci-local`). CI in `.github/workflows/`: `test.yml`, `pr-code-security.yml` (Gitleaks, CodeQL), `publish.yml`. Work often happens on a release branch (e.g. `release/4.0`) and triage branches (`upstream/*`); do not switch branches you did not start.
+Two independent subprojects in one repo: `mssql/` (the crate; its own Cargo workspace with `runtimes-macro`, edition 2021, `rust-version` 1.99, benches, `docker/`, `scripts/`, `tests/`, `examples/`) and `mssql-rust.github.io/` (SvelteKit site, npm; has its own version unrelated to the crate). Root `Makefile` + `bin/`: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`, `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks` (`bin/ci-local`). CI in `.github/workflows/`: `test.yml`, `pr-code-security.yml` (Gitleaks, CodeQL), `publish.yml`. Work often happens on a release branch (e.g. `release/4.0`) and triage branches (`upstream/*`); do not switch branches you did not start.
 
 ## Commands (run from `mssql/`)
 
@@ -24,7 +24,7 @@ Two independent subprojects in one repo: `mssql/` (the crate; its own Cargo work
 cargo build && cargo test --lib                  # no server needed
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings      # also with --features=all and --all-features
-cargo +1.98 check --all-targets --workspace      # MSRV (read the pin from Cargo.toml)
+cargo +1.99 check --all-targets --workspace      # MSRV (read the pin from Cargo.toml)
 cargo deny check ; cargo audit                   # exceptions in .cargo/audit.toml, dated
 cargo bench --bench offline                      # criterion; `live` bench needs a server
 sh scripts/llvm-cov.sh ; sh scripts/llvm-cov-live.sh   # coverage

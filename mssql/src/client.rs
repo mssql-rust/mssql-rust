@@ -588,9 +588,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                 })
             })
             .await?
-            .ok_or_else(|| {
-                crate::Error::Protocol("no column metadata for the table type".into())
-            })?;
+            .ok_or(crate::Error::Protocol(
+                "no column metadata for the table type".into(),
+            ))?;
 
         let columns = columns
             .into_iter()
@@ -766,9 +766,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             )
             .await?;
 
-        let columns = columns.ok_or_else(|| {
-            crate::Error::Protocol("expecting column metadata from query but not found".into())
-        })?;
+        let columns = columns.ok_or(crate::Error::Protocol(
+            "expecting column metadata from query but not found".into(),
+        ))?;
 
         Ok((columns, collations))
     }
@@ -1157,7 +1157,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         for (i, param) in params.enumerate() {
             bound_count = i
                 .checked_add(1)
-                .ok_or_else(|| crate::num::overflow("query_parameter_count"))?;
+                .ok_or_else(crate::num::overflow_for("query_parameter_count"))?;
             let param_number = bound_count;
             // A value whose ToSql/IntoSql conversion failed (e.g. a date
             // before 0001-01-01) is rejected before anything is sent. This

@@ -2123,6 +2123,14 @@ mod timeout_tests {
             .unwrap();
         assert!(!connection.poisoned);
 
+        // The login path writes frames directly. Exercise the same
+        // multi-packet boundary and ensure the connection stays usable.
+        connection
+            .send_sensitive_login(PacketHeader::login(2), Zeroizing::new(vec![0; 25]))
+            .await
+            .unwrap();
+        assert!(!connection.poisoned);
+
         let mut eof = memory_connection();
         assert!(eof.next().await.is_none());
         let mut byte = [0u8; 1];

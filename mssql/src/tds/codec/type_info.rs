@@ -103,7 +103,7 @@ impl TypeInfo {
             .and_then(|n| n.checked_add(crate::vector::HEADER_SIZE))
             .and_then(|n| u16::try_from(n).ok())
             .filter(|n| *n != u16::MAX)
-            .ok_or_else(|| crate::num::overflow("vector_size"))
+            .ok_or_else(crate::num::overflow_for("vector_size"))
     }
 }
 
@@ -566,6 +566,15 @@ impl TypeInfo {
 mod tests {
     use super::*;
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
+
+    #[test]
+    fn xml_context_has_no_length_field() {
+        let mut buf = BytesMut::new();
+        VarLenContext::new(VarLenType::Xml, 0, None)
+            .encode(&mut buf)
+            .unwrap();
+        assert_eq!(&buf[..], &[u8::from(VarLenType::Xml)]);
+    }
 
     #[test]
     fn encode_rejects_a_length_that_does_not_fit_a_one_byte_field() {

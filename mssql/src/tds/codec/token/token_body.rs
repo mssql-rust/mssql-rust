@@ -66,7 +66,7 @@ impl TokenBody {
         let token = self.token;
         let byte_len = units
             .checked_mul(2)
-            .ok_or_else(|| crate::num::overflow("utf16_length"))?;
+            .ok_or_else(crate::num::overflow_for("utf16_length"))?;
         let bytes = self.take(byte_len)?;
         let units: Vec<u16> = bytes
             .as_chunks::<2>()

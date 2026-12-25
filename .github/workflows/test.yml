@@ -106,7 +106,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         id: msrv
         with:
-          toolchain: "1.98"
+          toolchain: "1.99"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: "mssql -> target"
@@ -205,12 +205,16 @@ jobs:
       - name: Run tests
         run: cargo test ${{matrix.features}}
 
-  # Coverage of the unit tests plus the whole live suite, against SQL Server
-  # 2022 (mssql/scripts/llvm-cov-live.sh has the feature set). Line and function
-  # coverage must both remain strictly above 95%.
+  # Gate both runs independently so changes to the 2025 denominator
+  # cannot hide regressions on 2022.
   coverage:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [2022, 2025]
     env:
+      MSSQL_REQUIRE_NATIVE_TYPES: ${{ matrix.database == 2025 && '1' || '0' }}
       MSSQL_TEST_CONNECTION_STRING: "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true"
 
     steps:
@@ -232,14 +236,14 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      - name: Start SQL Server 2022
-        run: DOCKER_BUILDKIT=1 docker compose -f docker-compose.yml up -d mssql-2022
+      - name: Start SQL Server ${{ matrix.database }}
+        run: DOCKER_BUILDKIT=1 docker compose -f docker-compose.yml up -d mssql-${{ matrix.database }}
 
       # Same capture-and-match wait as cargo-test-linux (see the comment there).
-      - name: Wait for SQL Server 2022
+      - name: Wait for SQL Server ${{ matrix.database }}
         run: |
           for _ in $(seq 1 90); do
-            logs="$(docker compose -f docker-compose.yml logs mssql-2022 2>&1 || true)"
+            logs="$(docker compose -f docker-compose.yml logs mssql-${{ matrix.database }} 2>&1 || true)"
             case "$logs" in
               *"SQL Server is now ready for client connections"*)
                 echo "SQL Server ready"; exit 0
@@ -248,7 +252,7 @@ jobs:
             sleep 2
           done
           echo "SQL Server did not become ready in time; logs:" >&2
-          docker compose -f docker-compose.yml logs mssql-2022 || true
+          docker compose -f docker-compose.yml logs mssql-${{ matrix.database }} || true
           exit 1
 
       # Kerberos headers for integrated-auth-gssapi, which the build links against.
@@ -260,14 +264,14 @@ jobs:
         run: |
           set -o pipefail
           sh scripts/llvm-cov-live.sh 2>&1 | tee llvm-cov.log
-          coverage="$(sh scripts/check-coverage.sh target/llvm-cov-live/lcov.info)"
-          echo "### Coverage (SQL Server 2022, live suite)" >> "$GITHUB_STEP_SUMMARY"
-          echo "$coverage" >> "$GITHUB_STEP_SUMMARY"
+          sh scripts/check-coverage.sh target/llvm-cov-live/lcov.info | tee coverage.txt
+          echo "### Coverage (SQL Server ${{ matrix.database }}, live suite)" >> "$GITHUB_STEP_SUMMARY"
+          cat coverage.txt >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
-          name: coverage-report
+          name: coverage-report-${{ matrix.database }}
           path: |
             mssql/target/llvm-cov-live/html/
             mssql/target/llvm-cov-live/lcov.info

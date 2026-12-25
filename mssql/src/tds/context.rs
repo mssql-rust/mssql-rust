@@ -228,6 +228,10 @@ mod tests {
         };
         assert_eq!(negotiated(&context), (false, false, false));
 
+        context.note_feature_ack(&FeatureAck::FedAuth(FedAuthAck::SecurityToken {
+            nonce: None,
+        }));
+        assert_eq!(negotiated(&context), (false, false, false));
         context.note_feature_ack(&FeatureAck::Utf8Support(true));
         assert_eq!(negotiated(&context), (true, false, false));
         context.note_feature_ack(&FeatureAck::JsonSupport(1));

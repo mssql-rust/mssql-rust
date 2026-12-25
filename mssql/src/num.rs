@@ -37,6 +37,12 @@ pub(crate) fn overflow(figure: &'static str) -> Error {
     Error::Conversion(format!("{figure}: arithmetic overflow").into())
 }
 
+/// Lazy error for checked arithmetic. Keep the allocation off the
+/// successful path, including when several steps check the same figure.
+pub(crate) fn overflow_for(figure: &'static str) -> impl FnOnce() -> Error {
+    move || overflow(figure)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,7 +69,9 @@ mod tests {
     #[test]
     fn overflow_names_the_figure() {
         assert_eq!(
-            overflow("row_length"),
+            None::<usize>
+                .ok_or_else(overflow_for("row_length"))
+                .unwrap_err(),
             Error::Conversion("row_length: arithmetic overflow".into())
         );
     }

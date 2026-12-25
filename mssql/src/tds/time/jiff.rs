@@ -135,7 +135,7 @@ fn dto_to_zoned(dto: &DateTimeOffset) -> crate::Result<ZonedDateTime> {
     let ts = dto_to_timestamp(dto)?;
     let seconds = i32::from(dto.offset)
         .checked_mul(60)
-        .ok_or_else(|| out_of_range("datetimeoffset offset"))?;
+        .ok_or_else(crate::num::overflow_for("datetimeoffset offset"))?;
     let off = jiff::tz::Offset::from_seconds(seconds)
         .map_err(|e| crate::Error::Conversion(e.to_string().into()))?;
     Ok(ts.to_zoned_datetime(jiff::tz::TimeZone::fixed(off)))

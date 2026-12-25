@@ -8,14 +8,11 @@
 //! to nearest, as the server's own conversion does.
 
 use super::{ColumnData, FixedLenType, TypeInfo, VarLenType};
+use crate::tds::time::{DateTime, SmallDateTime};
 #[cfg(feature = "tds73")]
 use crate::{
     num::convert,
     tds::time::{Date, DateTime2, DateTimeOffset, Time},
-};
-use crate::{
-    num::overflow,
-    tds::time::{DateTime, SmallDateTime},
 };
 
 /// `datetime` ticks (1/300 second) per second, minute and day.
@@ -179,7 +176,7 @@ fn divide_rounding(value: u128, unit: u128, figure: &'static str) -> crate::Resu
     unit.checked_div(2)
         .and_then(|half| value.checked_add(half))
         .and_then(|value| value.checked_div(unit))
-        .ok_or_else(|| overflow(figure))
+        .ok_or_else(crate::num::overflow_for(figure))
 }
 
 fn widen_small_datetime(dt: SmallDateTime) -> crate::Result<DateTime> {
@@ -188,7 +185,7 @@ fn widen_small_datetime(dt: SmallDateTime) -> crate::Result<DateTime> {
     }
     let ticks = u32::from(dt.seconds_fragments())
         .checked_mul(TICKS_PER_MINUTE)
-        .ok_or_else(|| overflow("datetime_seconds_fragments"))?;
+        .ok_or_else(crate::num::overflow_for("datetime_seconds_fragments"))?;
     Ok(DateTime::new(i32::from(dt.days()), ticks))
 }
 
@@ -230,7 +227,7 @@ fn increments_per_second(scale: u8) -> crate::Result<u64> {
     }
     10u64
         .checked_pow(u32::from(scale))
-        .ok_or_else(|| overflow("time_increments"))
+        .ok_or_else(crate::num::overflow_for("time_increments"))
 }
 
 /// Increments per day at `scale`.
@@ -238,7 +235,7 @@ fn increments_per_second(scale: u8) -> crate::Result<u64> {
 fn increments_per_day(scale: u8) -> crate::Result<u64> {
     increments_per_second(scale)?
         .checked_mul(SECONDS_PER_DAY)
-        .ok_or_else(|| overflow("time_increments"))
+        .ok_or_else(crate::num::overflow_for("time_increments"))
 }
 
 /// Fails unless `time` is a time of day: a known scale, before midnight.
@@ -263,7 +260,7 @@ fn round_time(time: Time, column_scale: usize) -> crate::Result<(Time, bool)> {
     // 86_400 * 10^14, far inside u128.
     let increments = u128::from(time.increments())
         .checked_mul(increments_per_second(scale)?.into())
-        .ok_or_else(|| overflow("time_increments"))?;
+        .ok_or_else(crate::num::overflow_for("time_increments"))?;
     let increments = divide_rounding(
         increments,
         increments_per_second(time.scale())?.into(),
@@ -312,10 +309,32 @@ pub(super) fn datetimeoffset_at_column_scale(
     dto: DateTimeOffset,
     column_scale: usize,
 ) -> crate::Result<DateTimeOffset> {
-    Ok(DateTimeOffset::new(
-        datetime2_at_column_scale(dto.datetime2(), column_scale)?,
-        dto.offset(),
-    ))
+    let offset = dto.offset();
+    if !(-840..=840).contains(&offset) {
+        return Err(out_of_range("datetimeoffset"));
+    }
+    // BULK-9: a UTC instant can fit while its displayed date does not.
+    check_local_date(dto.datetime2(), offset)?;
+    let rounded = datetime2_at_column_scale(dto.datetime2(), column_scale)?;
+    check_local_date(rounded, offset)?;
+    Ok(DateTimeOffset::new(rounded, offset))
+}
+
+#[cfg(feature = "tds73")]
+fn check_local_date(dt: DateTime2, offset: i16) -> crate::Result<()> {
+    let per_second = increments_per_second(dt.time().scale())?;
+    let seconds = dt
+        .time()
+        .increments()
+        .checked_div(per_second)
+        .and_then(|s| i64::try_from(s).ok())
+        .and_then(|s| s.checked_add(i64::from(offset).checked_mul(60)?))
+        .ok_or_else(|| out_of_range("datetimeoffset"))?;
+    match dt.date().days() {
+        0 if seconds < 0 => Err(out_of_range("datetimeoffset")),
+        LAST_DAY if seconds >= 86_400 => Err(out_of_range("datetimeoffset")),
+        _ => Ok(()),
+    }
 }
 
 /// Days since 1900-01-01.
@@ -323,7 +342,7 @@ pub(super) fn datetimeoffset_at_column_scale(
 fn days_since_1900(date: Date) -> crate::Result<i64> {
     i64::from(date.days())
         .checked_sub(DAYS_FROM_YEAR_ONE_TO_1900)
-        .ok_or_else(|| overflow("datetime_days"))
+        .ok_or_else(crate::num::overflow_for("datetime_days"))
 }
 
 /// How many `per_second`-ths of a second (or, with `seconds_per_unit`, longer
@@ -333,10 +352,10 @@ fn rounded_units(time: Time, per_second: u32, seconds_per_unit: u32) -> crate::R
     check_time_of_day(time)?;
     let scaled = u128::from(time.increments())
         .checked_mul(per_second.into())
-        .ok_or_else(|| overflow("time_increments"))?;
+        .ok_or_else(crate::num::overflow_for("time_increments"))?;
     let unit = u128::from(increments_per_second(time.scale())?)
         .checked_mul(seconds_per_unit.into())
-        .ok_or_else(|| overflow("time_increments"))?;
+        .ok_or_else(crate::num::overflow_for("time_increments"))?;
     divide_rounding(scaled, unit, "time_increments")
 }
 
@@ -390,6 +409,16 @@ mod tests {
 
     #[test]
     fn integers_convert_to_the_column_width_or_fail() {
+        for len in [1, 2, 4, 8] {
+            let value = ColumnData::Bit(Some(true));
+            assert_eq!(
+                value
+                    .clone()
+                    .into_column_type(&nullable(VarLenType::Intn, len))
+                    .unwrap(),
+                value
+            );
+        }
         for ty in [
             nullable(VarLenType::Intn, 8),
             TypeInfo::FixedLen(FixedLenType::Int8),
@@ -449,6 +478,8 @@ mod tests {
 
     #[test]
     fn small_datetime_limits() {
+        assert!(small_datetime(0, 1441).is_err());
+        assert!(small_datetime(0, 65_536).is_err());
         let last = u16::MAX;
         assert_eq!(
             datetime_to_small(DateTime::new(last.into(), 0)).unwrap(),
@@ -510,6 +541,35 @@ mod tests {
             Err(Error::Protocol(_))
         ));
         assert!(round_time(Time::new(0, 0), 256).is_err());
+    }
+
+    #[cfg(feature = "tds73")]
+    #[test]
+    fn offset_bounds_apply_before_and_after_rounding() {
+        let invalid = DateTime2::new(Date::new(0), Time::new(u64::MAX, 0));
+        assert!(matches!(
+            datetimeoffset_at_column_scale(DateTimeOffset::new(invalid, 0), 0),
+            Err(Error::BulkInput(_))
+        ));
+        for (day, ticks, offset, ok) in [
+            (0, 35999, -60, false),
+            (0, 36000, -60, true),
+            (LAST_DAY, 827994, 60, true),
+            (LAST_DAY, 827995, 60, false),
+            (1, 0, -841, false),
+            (1, 0, 841, false),
+            (1, 0, -840, true),
+            (1, 0, 840, true),
+        ] {
+            let dto =
+                DateTimeOffset::new(DateTime2::new(Date::new(day), Time::new(ticks, 1)), offset);
+            let result = datetimeoffset_at_column_scale(dto, 0);
+            if ok {
+                assert_eq!(result.unwrap().offset(), offset);
+            } else {
+                assert_eq!(result, Err(out_of_range("datetimeoffset")));
+            }
+        }
     }
 
     #[cfg(feature = "tds73")]

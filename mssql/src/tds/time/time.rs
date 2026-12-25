@@ -97,7 +97,7 @@ from_sql!(
             let offset = UtcOffset::from_whole_seconds(
                 i32::from(dto.offset)
                     .checked_mul(60)
-                    .ok_or_else(|| out_of_range("datetimeoffset offset"))?,
+                    .ok_or_else(crate::num::overflow_for("datetimeoffset offset"))?,
             )
                 .map_err(|_| out_of_range("datetimeoffset offset"))?;
 

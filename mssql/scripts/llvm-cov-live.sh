@@ -23,7 +23,7 @@ OUT=target/llvm-cov-live
 
 cargo llvm-cov --no-report --no-default-features \
   --features "rustls tds73 rust_decimal bigdecimal time jiff sql-browser-tokio sql-browser-smol serde" \
-  --lib --tests --ignore-filename-regex "$IGNORE"
+  --lib --tests
 cargo llvm-cov report --ignore-filename-regex "$IGNORE" --html --output-dir "$OUT"
 cargo llvm-cov report --ignore-filename-regex "$IGNORE" --lcov --output-path "$OUT/lcov.info"
 cargo llvm-cov report --ignore-filename-regex "$IGNORE"

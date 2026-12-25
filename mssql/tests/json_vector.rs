@@ -62,6 +62,11 @@ async fn connect(f: Features) -> mssql::Result<Option<Client>> {
         .and_then(|row| row.get::<i32, _>(0))
         .unwrap_or(0);
     if major < 17 {
+        assert_ne!(
+            env::var("MSSQL_REQUIRE_NATIVE_TYPES").as_deref(),
+            Ok("1"),
+            "native JSON and vector coverage needs SQL Server 2025, got major version {major}"
+        );
         eprintln!("skipping: json and vector need SQL Server 2025; this is major version {major}");
         return Ok(None);
     }

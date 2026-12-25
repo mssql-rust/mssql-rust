@@ -22,15 +22,19 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY follow RFC 2119 and RF
   - Root untracked `tasks.md` MUST be excluded by default unless tracked or explicitly named (`--include-tasks-md` or `--stdin`).
   - Changes MUST be classified into `rust` (`mssql/*` non-doc files, `rust-toolchain.toml`), `crates` (`mssql`, `runtimes-macro`, `rustls-provider`, `fuzz`), `docs`, `site`, `scripts`, and `ci`.
   - Docs-only and site-only changes MUST emit `rust=false` and trigger zero Cargo invocations.
+  - A missing base or failed Git diff MUST stop classification with a nonzero exit.
 - **OPT-3. Tiered local CI (`bin/ci-local`).** `bin/ci-local` MUST be an executable POSIX `sh` script supporting `--smoke` (default), `--changed [BASE]`, `--fast`, `--full`, `--list`, `--keep-going`, `--fail-fast`, `CARGO_NEXTEST=0`, and clean-room `kache`/wrapper sanitization unless `CI_KEEP_CACHE=1`.
   - `--smoke`: cheap-first fail-fast — `doc-checks` (relative Markdown link validation, `.local` hostname guard, size limits, shell syntax), `ci-local-tests` (`bin/test-ci-local`), `cargo fmt --check`, single-pass `cargo clippy --workspace --all-targets --features=all -- -D warnings`, and `cargo nextest run --profile smoke --lib` (fallback `cargo test --lib`), with no live SQL Server required.
   - `--fast`: adds the CI clippy feature matrix (`default`, `rustls-no-provider,tds73`, `all`, `--all-features`), `--lib` unit test matrix (`default`, `all`, `--no-default-features`), DB-free integration tests (`tls_trust_native`, `test_server_script`, `serde_tests`, `tls_local`, `tls_trust_native_system_roots`, and `tests/rustls-provider/Cargo.toml` across all provider features), DB-free doctests (or full doctests when live SQL Server env is configured), and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --all-features`.
   - `--full`: adds `mssql-rust.github.io/` `npm run check && npm run build` (when `node_modules` and `npm` are present; otherwise `SKIP`) and the live SQL Server test + doctest suite when `MSSQL_TEST_URL` or `MSSQL_TEST_CONNECTION_STRING` is set (otherwise cleanly `SKIP`).
+  - Each gate MUST fail if any command fails. `--keep-going` continues to later gates and MUST preserve the failing result.
+  - Changed mode MUST check all affected workspaces, including the standalone fuzz and provider crates. A change to either pair of guidance files MUST trigger the size check.
 - **OPT-4. Pre-push hook and mirror deduplication (`.githooks/pre-push`, `bin/install-hooks`).**
   - `bin/install-hooks` MUST configure `git config core.hooksPath .githooks`.
   - `.githooks/pre-push` MUST support `CI_PRE_PUSH_MODE=smoke|changed|fast|full|off` (default `smoke`), `CI_PRE_PUSH_NO_CACHE=1`, and `CI_PRE_PUSH_DRY_RUN=1`.
   - Deduplication MUST store the verified state fingerprint in `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so pushing the same commit to all four `origin` mirrors executes checks once and skips the remaining three mirrors.
   - Fingerprinting MUST inspect tracked changes and relevant untracked files while ignoring untracked `tasks.md` so an untracked `tasks.md` never breaks or invalidates the hook.
+  - In changed mode the fingerprint MUST include the required checks and crates so a narrower run cannot satisfy a wider one.
 - **OPT-5. Self-tests (`bin/test-ci-local`) and `Makefile`.**
   - `bin/test-ci-local` MUST verify `bin/ci-changes`, `bin/ci-local --list`, docs-only zero-Cargo skipping, and isolated temporary-repository 4-mirror `git push` stamp deduplication.
   - `Makefile` MUST expose `.PHONY` targets `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, and `install-hooks`.
@@ -67,7 +71,7 @@ Measured on macOS arm64 (`rustc 1.100.1`, `cargo-nextest 0.9.149`) inside `/User
 Local `--smoke` and `--fast` never require a live SQL Server. The following remain deferred to `--full` (when `MSSQL_TEST_URL` or `MSSQL_TEST_CONNECTION_STRING` is set) and GitHub Actions (`.github/workflows/test.yml`, `.github/workflows/pr-code-security.yml`):
 
 - **Live SQL Server integration matrix (`cargo-test-linux`, `cargo-test-windows`, `cargo-test-macos`):** SQL Server `2017`, `2019`, `2022`, `2025`, and `azure-sql-edge` across the TLS/date/auth feature matrix (and Windows SSPI / macOS Lima VZ legs).
-- **Live-DB doctests:** 15 of 38 doctests connect to SQL Server (`localhost,1433` or `MSSQL_TEST_CONNECTION_STRING`); `--fast` runs the 23 DB-free doctests when offline and `--full`/CI runs all doctests when a server is configured.
-- **MSRV toolchain verification (`msrv`):** `cargo check --all-targets --workspace` on the pinned N-2 toolchain (`1.98`, or locally via `make ci-minimum-supported-rust-version`).
+- **Live-DB doctests:** 16 of 39 doctests connect to SQL Server (`localhost,1433` or `MSSQL_TEST_CONNECTION_STRING`); `--fast` runs the 23 DB-free doctests when offline and `--full`/CI runs all doctests when a server is configured.
+- **MSRV toolchain verification (`msrv`):** `cargo check --all-targets --workspace` on the pinned N-2 toolchain (`1.99`, or locally via `make ci-minimum-supported-rust-version`).
 - **Windows cross-target Clippy (`x86_64-pc-windows-msvc`):** Unix-only auth features checked on Windows target.
-- **Supply-chain, security, and coverage gates:** `cargo-deny`, `gitleaks`, CodeQL, and `cargo-llvm-cov` (>95% line and function coverage against SQL Server 2022).
+- **Supply-chain, security, and coverage gates:** `cargo-deny`, `gitleaks`, CodeQL, and `cargo-llvm-cov` (at least 99% line and function coverage against SQL Server 2022 and 2025 independently).

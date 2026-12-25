@@ -11,6 +11,15 @@ use task::Poll;
 /// can then never force a large allocation before the bytes actually arrive.
 pub(crate) const MAX_PREALLOC: usize = 64 * 1024;
 
+// Check the end before resizing so the requested range cannot wrap
+// or exceed the largest byte allocation Vec supports.
+fn read_end(start: usize, want: usize) -> io::Result<usize> {
+    start
+        .checked_add(want)
+        .filter(|end| isize::try_from(*end).is_ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "read length overflow"))
+}
+
 /// Appends exactly `len` bytes from `src` to `dst`, growing `dst` at most
 /// [`MAX_PREALLOC`] bytes at a time so that a lying, server-supplied `len`
 /// (up to 4 GiB for a u32, or u64::MAX for PLP) cannot reserve or zero-fill
@@ -28,9 +37,7 @@ where
     while remaining > 0 {
         let want = remaining.min(MAX_PREALLOC);
         let start = dst.len();
-        let end = start
-            .checked_add(want)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "read length overflow"))?;
+        let end = read_end(start, want)?;
         dst.resize(end, 0);
 
         if let Err(e) = src.read_exact(&mut dst[start..]).await {
@@ -89,15 +96,8 @@ macro_rules! varchar_reader {
                         Poll::Pending => return Poll::Pending,
                         Poll::Ready(Err(e)) => return Poll::Ready(Err(e.into())),
                         Poll::Ready(Ok(length)) => {
-                            let length = match usize::try_from(length) {
-                                Ok(length) => length,
-                                Err(_) => {
-                                    return Poll::Ready(Err(io::Error::new(
-                                        io::ErrorKind::InvalidData,
-                                        "string length does not fit usize",
-                                    )))
-                                }
-                            };
+                            // B_VARCHAR and US_VARCHAR have u8 and u16 lengths.
+                            let length = usize::from(length);
                             *me.length = Some(length);
                             *me.buf = Some(Vec::with_capacity(length));
                         }
@@ -107,15 +107,6 @@ macro_rules! varchar_reader {
                 // We've set the length and initialized the buffer
                 let len = me.length.unwrap();
                 let buf = me.buf.as_mut().unwrap();
-
-                // Everything's read, we can return the string.
-                if *me.read == len {
-                    let s = String::from_utf16(&buf).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "Invalid UTF-16 data.")
-                    })?;
-
-                    return Poll::Ready(Ok(s));
-                }
 
                 // Read the utf-16 data
                 while *me.read < len {
@@ -503,6 +494,20 @@ mod reader_tests {
         assert_eq!(
             truncated.read_b_varchar().await.unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
+        );
+    }
+
+    #[test]
+    fn read_end_checks_addressable_buffer_limits() {
+        let limit = usize::try_from(isize::MAX).unwrap();
+        assert_eq!(read_end(limit - 1, 1).unwrap(), limit);
+        assert_eq!(
+            read_end(limit, 1).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            read_end(usize::MAX, 1).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
         );
     }
 

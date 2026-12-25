@@ -40,11 +40,14 @@ impl From<tokio_rustls::rustls::Error> for Error {
 /// The platform trust store, tolerating individual load/parse errors (they
 /// are logged). May be empty, e.g. in a container without a CA bundle.
 fn native_root_store() -> RootCertStore {
+    platform_roots(rustls_native_certs::load_native_certs())
+}
+
+fn platform_roots(loaded: rustls_native_certs::CertificateResult) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     let mut valid_count = 0;
     let mut invalid_count = 0;
 
-    let loaded = rustls_native_certs::load_native_certs();
     for err in &loaded.errors {
         event!(Level::WARN, "error loading a platform certificate: {}", err);
     }
@@ -491,6 +494,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWrite for TlsStream<S> {
     }
 }
 
+// An empty platform store is fine for additive trust if an explicit
+// certificate is supplied. Default trust needs at least one valid root.
+fn require_platform_roots(roots: RootCertStore) -> crate::Result<RootCertStore> {
+    if roots.is_empty() {
+        return Err(crate::Error::Tls(
+            "no CA certificates found in the platform trust store; install the system \
+             CA bundle, or use trust_cert_ca / trust_cert_ca_bundle / trust_webpki_roots"
+                .into(),
+        ));
+    }
+    Ok(roots)
+}
+
 trait ConfigBuilderExt {
     fn with_native_roots(self) -> crate::Result<ConfigBuilder<ClientConfig, WantsClientCert>>;
 
@@ -506,16 +522,7 @@ impl ConfigBuilderExt for ConfigBuilder<ClientConfig, WantsVerifier> {
     // errors are now logged and tolerated, and an empty store is a TLS error
     // (fails closed). Ported from upstream Tiberius afdf8b3 / 5885e11 / 3e6afc3.
     fn with_native_roots(self) -> crate::Result<ConfigBuilder<ClientConfig, WantsClientCert>> {
-        let roots = native_root_store();
-        if roots.is_empty() {
-            return Err(crate::Error::Tls(
-                "no CA certificates found in the platform trust store; install the system \
-                 CA bundle, or use trust_cert_ca / trust_cert_ca_bundle / trust_webpki_roots"
-                    .into(),
-            ));
-        }
-
-        Ok(self.with_root_certificates(roots))
+        Ok(self.with_root_certificates(require_platform_roots(native_root_store())?))
     }
 
     #[cfg(feature = "rustls-webpki-roots")]
@@ -539,7 +546,7 @@ mod handshake_error_tests {
         )
     }
 
-    fn temporary_file(name: &str, contents: &[u8]) -> std::path::PathBuf {
+    pub(super) fn temporary_file(name: &str, contents: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("mssql-rustls-{}-{name}", std::process::id()));
         std::fs::write(&path, contents).unwrap();
         path
@@ -1027,6 +1034,54 @@ mod component_tests {
     }
 
     #[test]
+    fn default_trust_requires_at_least_one_parseable_platform_root() {
+        let load = |certs| {
+            let mut loaded = rustls_native_certs::CertificateResult::default();
+            loaded.certs = certs;
+            require_platform_roots(platform_roots(loaded))
+        };
+        let invalid = CertificateDer::from(vec![1, 2, 3]);
+        assert!(matches!(load(vec![invalid.clone()]), Err(Error::Tls(_))));
+        assert_eq!(load(vec![invalid, chain("ca").remove(0)]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn builder_installs_both_certificate_callbacks() {
+        let verifier = CountingVerifier::new(false);
+        let config = Config::builder()
+            .host("localhost")
+            .rustls_server_cert_verifier(verifier.clone())
+            .rustls_client_cert_resolver(FixedResolver::new())
+            .build();
+        assert!(format!("{config:?}").contains("RustlsResolver"));
+        assert!(matches!(
+            load_client_auth(config.client_cert.as_ref().unwrap()),
+            Err(Error::Tls(_))
+        ));
+        let server = handshake(&config).unwrap();
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(server.peer_certificates().unwrap()[0], chain("client")[0]);
+    }
+
+    #[test]
+    fn tls13_with_a_der_client_certificate_rejects_a_mismatched_key() {
+        let path =
+            super::handshake_error_tests::temporary_file("client.der", chain("client")[0].as_ref());
+        let mut config = config(crate::EncryptionLevel::Strict);
+        config.trust_cert();
+        config.client_certificate(&path, format!("{DIR}/client.key"));
+        let result = handshake(&config);
+        config.client_certificate(&path, format!("{DIR}/server.key"));
+        let mismatched = client_config(&config);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            result.unwrap().protocol_version(),
+            Some(ProtocolVersion::TLSv1_3)
+        );
+        assert!(matches!(mismatched, Err(Error::Tls(_))));
+    }
+
+    #[test]
     fn tls_versions_and_alpn_stay_the_crates() {
         for (encryption, version, alpn) in [
             (
@@ -1228,7 +1283,17 @@ mod component_tests {
 
         let mut verifier = Config::new();
         verifier.rustls_server_cert_verifier(CountingVerifier::new(false));
+        verifier.rustls_client_cert_resolver(FixedResolver::new());
         let verifier = events(&verifier);
+        assert!(verifier
+            .iter()
+            .any(|(level, m)| *level == Level::DEBUG && m.contains("client certificate resolver")));
+        let mut files = Config::new();
+        files.client_certificate(format!("{DIR}/client.pem"), format!("{DIR}/client.key"));
+        assert!(events(&files)
+            .iter()
+            .any(|(level, m)| *level == Level::DEBUG
+                && m.contains("Presenting a client certificate")));
         assert!(
             verifier
                 .iter()

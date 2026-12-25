@@ -117,8 +117,7 @@ fn live(c: &mut Criterion) {
 
     rt.block_on(async {
         conn.simple_query(
-            "IF OBJECT_ID('tempdb..##mssql_bench_bulk') IS NULL \
-             CREATE TABLE ##mssql_bench_bulk \
+            "CREATE TABLE #mssql_bench_bulk \
              (id INT NOT NULL, name NVARCHAR(50) NULL, amount FLOAT NULL)",
         )
         .await
@@ -136,14 +135,21 @@ fn live(c: &mut Criterion) {
             rt.block_on(async {
                 let mut total = Duration::ZERO;
                 for _ in 0..iters {
+                    conn.simple_query("TRUNCATE TABLE #mssql_bench_bulk")
+                        .await
+                        .unwrap()
+                        .into_results()
+                        .await
+                        .unwrap();
                     let rows = bulk_rows(10_000); // built outside the timer
                     let start = Instant::now();
-                    let mut req = conn.bulk_insert("##mssql_bench_bulk").await.unwrap();
+                    let mut req = conn.bulk_insert("#mssql_bench_bulk").await.unwrap();
                     for row in rows {
                         req.send(row).await.unwrap();
                     }
-                    req.finalize().await.unwrap();
+                    let result = req.finalize().await.unwrap();
                     total += start.elapsed();
+                    assert_eq!(result.total().unwrap(), 10_000);
                 }
                 total
             })
@@ -151,11 +157,7 @@ fn live(c: &mut Criterion) {
     });
     group.finish();
 
-    rt.block_on(async {
-        let _ = conn
-            .simple_query("DROP TABLE IF EXISTS ##mssql_bench_bulk")
-            .await;
-    });
+    // The session-local table is removed when the connection closes.
 }
 
 criterion_group!(benches, live);

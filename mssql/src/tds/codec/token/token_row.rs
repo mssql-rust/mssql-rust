@@ -290,6 +290,14 @@ mod tests {
     async fn a_row_before_any_column_metadata_is_a_protocol_error() {
         let expected = Error::Protocol("received a ROW token before any COLMETADATA".into());
         let mut reader = BytesMut::new().into_sql_read_bytes();
+        assert_eq!(
+            TokenRow::decode_raw(&mut reader, false).await.unwrap_err(),
+            expected
+        );
+        assert!(matches!(
+            TokenRow::decode_raw(&mut reader_with_two_int_columns(&[]), true).await,
+            Err(Error::Conversion(_))
+        ));
         assert_eq!(TokenRow::decode(&mut reader).await.unwrap_err(), expected);
         assert_eq!(
             TokenRow::decode_nbc(&mut reader).await.unwrap_err(),

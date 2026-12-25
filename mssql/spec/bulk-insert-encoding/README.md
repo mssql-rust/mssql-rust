@@ -31,6 +31,17 @@ Requirements are cited by ID (for example `BULK-1`).
 - **BULK-7. Tests.** Live tests MUST cover each supported pair of value type
   and column type, for both `NULL` and `NOT NULL`, with negative, boundary and
   out-of-range values, and MUST read the stored value back.
+- **BULK-8. Fixed point.** After exact rescaling, the digits of a numeric
+  or decimal value MUST fit the declared precision. Money is an i64 count
+  of ten-thousandths (i32 for smallmoney). Numeric inputs round half away
+  from zero to four places. Legacy f64 bindings MUST recover the same input
+  from the scaled count. Above 2^53 scaled units only an exact multiple
+  of one ten-thousandth is accepted. Reject non-finite values, overflow
+  and precision loss before sending. Prefer Money or Numeric for new code.
+- **BULK-9. Offset dates.** Both UTC and local dates MUST be within
+  0001-01-01 through 9999-12-31 before and after rounding. Offsets are
+  whole minutes in -840..=840. Return Error::BulkInput for violations.
+  BULK-8 and BULK-9 also apply to table-valued parameters.
 
 ## Conformance on 2026-12-22
 

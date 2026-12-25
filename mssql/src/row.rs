@@ -917,5 +917,9 @@ mod tests {
             row.try_get::<i32, _>("id"),
             Err(Error::Protocol(_))
         ));
+        assert!(matches!(
+            row.try_get_case_insensitive::<i32>("ID"),
+            Err(Error::Protocol(_))
+        ));
     }
 }

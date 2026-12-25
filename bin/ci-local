@@ -115,7 +115,7 @@ fi
 
 # Classify changes if --changed was requested.
 rust=true
-crates="mssql runtimes-macro rustls-provider"
+crates="mssql runtimes-macro"
 docs=true
 site=true
 scripts=true
@@ -192,10 +192,15 @@ link_re = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
 local_host_re = re.compile(r'\b[A-Za-z0-9_-]+\.local\b')
 errors = []
 
+for directory in ("mssql", "mssql-rust.github.io/static"):
+    for name in ("llms.json", "llms.txt"):
+        f = os.path.join(directory, name)
+        if os.path.isfile(f) and os.path.getsize(f) >= 40000:
+            errors.append(f"{f}: must be smaller than 40,000 bytes")
+
 for f in sorted(files):
-    if f in ("mssql/llms.json", "mssql/llms.txt", "mssql-rust.github.io/static/llms.json", "mssql-rust.github.io/static/llms.txt") or f.startswith("spec/tests/"):
-        if os.path.getsize(f) >= 40960:
-            errors.append(f"{f}: exceeds 40 KB ({os.path.getsize(f)} bytes)")
+    if f.startswith("spec/tests/") and os.path.getsize(f) >= 40960:
+        errors.append(f"{f}: exceeds 40 KB ({os.path.getsize(f)} bytes)")
     with open(f, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     in_fence = False
@@ -259,51 +264,51 @@ gate_rust_fmt() {
 
 gate_rust_clippy_smoke() {
   (
+    set -e
     cd "$ROOT/mssql"
     case " $crates " in
-      *" mssql "* | *" runtimes-macro "*)
-        cargo clippy --workspace --all-targets --features=all -- -D warnings
-        ;;
-      *" rustls-provider "*)
-        cargo clippy --manifest-path tests/rustls-provider/Cargo.toml --all-targets -- -D warnings
-        ;;
-      *" fuzz "*)
-        cargo check --manifest-path fuzz/Cargo.toml
-        ;;
+      *" mssql "* | *" runtimes-macro "*) cargo clippy --workspace --all-targets --features=all -- -D warnings ;;
+    esac
+    case " $crates " in
+      *" rustls-provider "*) cargo clippy --manifest-path tests/rustls-provider/Cargo.toml --all-targets -- -D warnings ;;
+    esac
+    case " $crates " in
+      *" fuzz "*) cargo check --manifest-path fuzz/Cargo.toml ;;
     esac
   )
 }
 
 gate_rust_unit_smoke() {
   (
+    set -e
     cd "$ROOT/mssql"
     case " $crates " in
-      *" mssql "* | *" runtimes-macro "*)
-        run_cargo_lib_tests smoke
-        ;;
-      *" rustls-provider "*)
-        cargo test --manifest-path tests/rustls-provider/Cargo.toml
-        ;;
-      *" fuzz "*)
-        cargo check --manifest-path fuzz/Cargo.toml
-        ;;
+      *" mssql "* | *" runtimes-macro "*) run_cargo_lib_tests smoke ;;
+    esac
+    case " $crates " in
+      *" rustls-provider "*) cargo test --manifest-path tests/rustls-provider/Cargo.toml ;;
     esac
   )
 }
 
 gate_rust_clippy_matrix() {
   (
+    set -e
     cd "$ROOT/mssql"
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy --workspace --all-targets --no-default-features --features=rustls-no-provider,tds73 -- -D warnings
     cargo check --lib --no-default-features --features=rustls-no-provider,tds73
     cargo clippy --workspace --all-targets --features=all -- -D warnings
     cargo clippy --workspace --all-targets --all-features -- -D warnings
+    case " $crates " in
+      *" fuzz "*) cargo check --manifest-path fuzz/Cargo.toml ;;
+    esac
   )
 }
 
 gate_rust_unit_matrix() {
   (
+    set -e
     cd "$ROOT/mssql"
     run_cargo_lib_tests ci
     run_cargo_lib_tests ci --features=all
@@ -313,6 +318,7 @@ gate_rust_unit_matrix() {
 
 gate_rust_integration_db_free() {
   (
+    set -e
     cd "$ROOT/mssql"
     cargo test --test main -- tls_trust_native:: test_server_script::
     cargo test --test main --no-default-features --features=rustls,serde,tds73 -- serde_tests:: tls_local:: test_server_script::
@@ -326,6 +332,7 @@ gate_rust_integration_db_free() {
 
 gate_rust_doctests() {
   (
+    set -e
     cd "$ROOT/mssql"
     conn=$(live_conn_str)
     if [ -n "$conn" ]; then
@@ -333,30 +340,18 @@ gate_rust_doctests() {
       cargo test --doc --features=all
     else
       echo "Note: running DB-free doctests only (live-DB doctests deferred; set MSSQL_TEST_CONNECTION_STRING or MSSQL_TEST_URL for all)"
-      for f in \
-        "client::config::" \
-        "result::" \
-        "tds::vector::" \
-        "RowBuilder" \
-        "Row::new" \
-        "MAX_PARAMETERS" \
-        "bind_iter" \
-        "placeholders" \
-        "copy_raw_into" \
-        "copy_utf8_into" \
-        "simple_batch" \
-        "Client<S>::execute" \
-        "Query<'a>::execute" \
-        "src/lib.rs"
-      do
-        cargo test --doc -- "$f"
-      done
+      cargo test --doc -- client::config:: result:: tds::vector:: RowBuilder Row::new \
+        MAX_PARAMETERS bind_iter placeholders copy_raw_into copy_utf8_into simple_batch \
+        'Client<S>::execute' "Query<'a>::execute" src/lib.rs
+      # Compile the Client example without selecting the live Client methods.
+      cargo test --doc -- client::Client --skip 'client::Client<S>'
     fi
   )
 }
 
 gate_rust_doc() {
   (
+    set -e
     cd "$ROOT/mssql"
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --all-features
   )
@@ -385,6 +380,7 @@ gate_rust_live_db() {
     return 200
   fi
   (
+    set -e
     cd "$ROOT/mssql"
     export MSSQL_TEST_CONNECTION_STRING="$conn"
     cargo test --features=all
@@ -428,7 +424,9 @@ if [ "$rust" = true ]; then
     smoke)
       add_gate "rust-fmt"
       add_gate "rust-clippy-smoke"
-      add_gate "rust-unit-smoke"
+      case " $crates " in
+        *" mssql "* | *" rustls-provider "*) add_gate "rust-unit-smoke" ;;
+      esac
       ;;
     fast)
       add_gate "rust-fmt"

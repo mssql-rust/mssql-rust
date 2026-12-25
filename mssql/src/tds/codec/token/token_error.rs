@@ -119,6 +119,22 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn legacy_line_number_uses_two_bytes() {
+        use super::{FeatureLevel, SqlReadBytes};
+        use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
+        let mut reader =
+            bytes::BytesMut::from(&[12, 0, 1, 0, 0, 0, 2, 16, 0, 0, 0, 0, 0xff, 0xff][..])
+                .into_sql_read_bytes();
+        reader
+            .context_mut()
+            .set_version(FeatureLevel::SqlServer2005);
+        assert_eq!(
+            TokenError::decode(&mut reader).await.unwrap().line(),
+            65_535
+        );
+    }
+
     #[test]
     fn accessors_and_display_expose_every_server_field() {
         let error = error_with_code(50000);

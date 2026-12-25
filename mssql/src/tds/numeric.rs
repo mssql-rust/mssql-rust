@@ -5,7 +5,6 @@ use crate::{sql_read_bytes::SqlReadBytes, Error};
 #[cfg(feature = "bigdecimal")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "bigdecimal")))]
 pub use bigdecimal::{num_bigint::BigInt, BigDecimal};
-use byteorder::{ByteOrder, LittleEndian};
 use bytes::{BufMut, BytesMut};
 #[cfg(feature = "rust_decimal")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "rust_decimal")))]
@@ -174,34 +173,7 @@ impl Numeric {
     where
         R: SqlReadBytes + Unpin,
     {
-        fn decode_d128(buf: &[u8]) -> crate::Result<u128> {
-            let low_part = u128::from(LittleEndian::read_u64(&buf[0..]));
-
-            if !buf[8..].iter().any(|x| *x != 0) {
-                return Ok(low_part);
-            }
-
-            let high_part = match buf.len() {
-                12 => u128::from(LittleEndian::read_u32(&buf[8..])),
-                16 => u128::from(LittleEndian::read_u64(&buf[8..])),
-                other => {
-                    return Err(Error::Protocol(
-                        format!("decimal/numeric: invalid magnitude length of {other}").into(),
-                    ))
-                }
-            };
-
-            // No big-endian swap: `LittleEndian::read_*` already yields host
-            // values. The former `cfg(target_endian = "big")` swap corrupted
-            // values on big-endian hosts (removed upstream in 3e6afc3).
-
-            // 2^64: the weight of the high part (a constant, RCA-EXC-1).
-            const TWO_POW_64: u128 = 1 << 64;
-            high_part
-                .checked_mul(TWO_POW_64)
-                .and_then(|high_part| low_part.checked_add(high_part))
-                .ok_or_else(|| Error::Protocol("decimal/numeric: magnitude out of range".into()))
-        }
+        use futures_util::io::AsyncReadExt;
 
         fn magnitude_error() -> Error {
             Error::Protocol("decimal/numeric: magnitude out of range".into())
@@ -225,27 +197,14 @@ impl Numeric {
                 9 => i128::from(src.read_u64_le().await?)
                     .checked_mul(sign)
                     .ok_or_else(magnitude_error)?,
-                13 => {
-                    let mut bytes = [0u8; 12]; //u96
-                    for item in &mut bytes {
-                        *item = src.read_u8().await?;
-                    }
-                    // 96 bits at most, so it always fits an i128.
-                    i128::try_from(decode_d128(&bytes)?)
-                        .map_err(|_| magnitude_error())?
-                        .checked_mul(sign)
-                        .ok_or_else(magnitude_error)?
-                }
-                17 => {
-                    let mut bytes = [0u8; 16];
-                    for item in &mut bytes {
-                        *item = src.read_u8().await?;
-                    }
-                    // A 16-byte magnitude above i128::MAX would wrap (and
-                    // `i128::MIN * -1` overflows), so reject it. Valid
-                    // DECIMAL(38) values are below 10^38 < i128::MAX.
-                    let magnitude =
-                        i128::try_from(decode_d128(&bytes)?).map_err(|_| magnitude_error())?;
+                13 | 17 => {
+                    // A 96-bit magnitude is zero-extended to the same little-endian
+                    // buffer as a 128-bit magnitude. DECIMAL(38) fits in i128.
+                    let mut bytes = [0_u8; 16];
+                    let width = if len == 13 { 12 } else { 16 };
+                    src.read_exact(&mut bytes[..width]).await?;
+                    let magnitude = i128::try_from(u128::from_le_bytes(bytes))
+                        .map_err(|_| magnitude_error())?;
                     magnitude.checked_mul(sign).ok_or_else(magnitude_error)?
                 }
                 x => {

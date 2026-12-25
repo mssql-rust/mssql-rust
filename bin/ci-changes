@@ -97,37 +97,36 @@ collect_paths() {
   fi
 
   if [ "$source_mode" = "base" ]; then
-    git diff --name-only "$base_ref"
-    git ls-files --others --exclude-standard | while IFS= read -r u; do
-      if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
-        continue
-      fi
-      printf '%s\n' "$u"
-    done
+    base=$(git rev-parse --verify --end-of-options "$base_ref^{commit}")
+    git diff --name-only "$base" --
+  elif git rev-parse --verify HEAD >/dev/null 2>&1; then
+    git diff --name-only HEAD --
   else
-    if git rev-parse --verify HEAD >/dev/null 2>&1; then
-      git diff --name-only HEAD
-    else
-      git ls-files --cached
-    fi
-    git ls-files --others --exclude-standard | while IFS= read -r u; do
-      if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
-        continue
-      fi
-      printf '%s\n' "$u"
-    done
+    git ls-files --cached
   fi
+  git ls-files --others --exclude-standard >"$tmp_dir/untracked"
+  while IFS= read -r u; do
+    if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
+      continue
+    fi
+    printf '%s\n' "$u"
+  done <"$tmp_dir/untracked"
 }
 
-tmp_paths=$(mktemp "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
-trap 'rm -f "$tmp_paths"' EXIT INT TERM
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
+tmp_dir=$(cd "$tmp_dir" && pwd)
+trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+tmp_paths="$tmp_dir/paths"
 
-collect_paths | awk '
+# Keep collection out of the pipeline. POSIX sh reports only the last
+# command's status, turning an unknown base into an empty change set.
+(collect_paths) >"$tmp_dir/raw"
+awk '
   NF {
     sub(/^\.\//, "", $0)
     if ($0 != "" && !seen[$0]++) print $0
   }
-' >"$tmp_paths"
+' "$tmp_dir/raw" >"$tmp_paths"
 
 while IFS= read -r p; do
   [ -n "$p" ] || continue
@@ -141,7 +140,7 @@ while IFS= read -r p; do
     mssql-rust.github.io/*)
       site=true
       case "$p" in
-        *.md) docs=true ;;
+        *.md | mssql-rust.github.io/static/llms.json | mssql-rust.github.io/static/llms.txt) docs=true ;;
       esac
       ;;
     .github/scripts/*)
