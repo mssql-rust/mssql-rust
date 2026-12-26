@@ -1,6 +1,20 @@
 # Sourced by llvm-cov.sh and llvm-cov-live.sh, before any test runs.
 # shellcheck shell=sh
 
+# Prefer rustup over Homebrew Rust so llvm-profdata and llvm-cov come from the
+# pinned toolchain's sysroot without shadowing test PATH fixtures.
+cargo_bin="${CARGO_HOME:-${HOME:-}/.cargo}/bin"
+rustc_path="$(command -v rustc 2>/dev/null || true)"
+cargo_path="$(command -v cargo 2>/dev/null || true)"
+case "$rustc_path:$cargo_path" in
+  /opt/homebrew/* | /usr/local/* | /home/linuxbrew/* | *:/opt/homebrew/* | *:/usr/local/* | *:/home/linuxbrew/*)
+    if [ -x "$cargo_bin/rustup" ] && [ -x "$cargo_bin/rustc" ]; then
+      PATH="$cargo_bin:$PATH"
+      export PATH
+    fi
+    ;;
+esac
+
 # cargo-llvm-cov takes llvm-profdata and llvm-cov from the active rustc's
 # sysroot. Homebrew's Rust has neither, and without this check that shows only
 # in the report step, after every test has run.

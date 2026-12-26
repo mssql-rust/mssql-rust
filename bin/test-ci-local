@@ -348,4 +348,37 @@ for missing in LLVM_COV LLVM_PROFDATA; do
   [ ! -s "$CALLS" ] || fail "started Cargo with missing $missing"
 done
 
+# Test offline vs live mode of bin/make-ci-minimum-supported-rust-version.
+msrv_repo="$TMP/msrv-repo"
+mkdir -p "$msrv_repo/bin" "$msrv_repo/mssql"
+cp "$ROOT/bin/make-ci-minimum-supported-rust-version" "$msrv_repo/bin/"
+chmod +x "$msrv_repo/bin/make-ci-minimum-supported-rust-version"
+cat >"$msrv_repo/mssql/Cargo.toml" <<'TOML'
+[workspace]
+
+[package]
+name = "mssql"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.99"
+TOML
+cat >"$TMP/fakebin/rustup" <<'SH'
+#!/bin/sh
+if [ "$1" = "toolchain" ] && [ "$2" = "list" ]; then
+  printf '1.99.0-aarch64-apple-darwin\n1.100.0-aarch64-apple-darwin\n'
+  exit 0
+fi
+exit 1
+SH
+chmod +x "$TMP/fakebin/rustup"
+: >"$CALLS"
+(unset MSSQL_TEST_CONNECTION_STRING MSSQL_TEST_URL; bash "$msrv_repo/bin/make-ci-minimum-supported-rust-version" >/dev/null)
+assert_eq 2 "$(grep -Fxc 'test --workspace --lib' "$CALLS")" "MSRV offline must run lib tests for both toolchains"
+assert_eq 2 "$(grep -Fxc 'test --test main -- tls_trust_native:: test_server_script::' "$CALLS")" "MSRV offline must run DB-free integration tests for both toolchains"
+assert_eq 2 "$(grep -Fxc 'test --test tls_trust_native_system_roots' "$CALLS")" "MSRV offline must run system-roots test for both toolchains"
+assert_eq 0 "$(grep -Fxc 'test --workspace' "$CALLS")" "MSRV offline must not run live workspace tests"
+: >"$CALLS"
+MSSQL_TEST_CONNECTION_STRING=fixture bash "$msrv_repo/bin/make-ci-minimum-supported-rust-version" >/dev/null
+assert_eq 2 "$(grep -Fxc 'test --workspace' "$CALLS")" "MSRV with live env must run full workspace tests for both toolchains"
+
 echo "OK: all bin/test-ci-local checks passed"

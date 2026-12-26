@@ -42,6 +42,17 @@ if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
   case "${CXX:-}" in *kache*) unset CXX ;; esac
   case "${HOST_CC:-}" in *kache*) unset HOST_CC ;; esac
   case "${HOST_CXX:-}" in *kache*) unset HOST_CXX ;; esac
+  # Prefer rustup over Homebrew Rust so rust-toolchain.toml is honored without
+  # shadowing test PATH fixtures such as fakebin/cargo.
+  cargo_bin="${CARGO_HOME:-${HOME:-}/.cargo}/bin"
+  case "$(command -v cargo 2>/dev/null || true)" in
+    /opt/homebrew/* | /usr/local/* | /home/linuxbrew/*)
+      if [ -x "$cargo_bin/rustup" ] && [ -x "$cargo_bin/cargo" ]; then
+        PATH="$cargo_bin:$PATH"
+        export PATH
+      fi
+      ;;
+  esac
 fi
 
 mode=""

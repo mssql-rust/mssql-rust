@@ -6,6 +6,33 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Clean-room compiler wrapper sanitization unless CI_KEEP_CACHE=1.
+if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
+  PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'kache' | paste -sd: - || true)
+  export PATH
+  unset RUSTC_WRAPPER \
+    CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER \
+    CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER \
+    CC_KNOWN_WRAPPER_CUSTOM
+  case "${CC:-}" in *kache*) unset CC ;; esac
+  case "${CXX:-}" in *kache*) unset CXX ;; esac
+  case "${HOST_CC:-}" in *kache*) unset HOST_CC ;; esac
+  case "${HOST_CXX:-}" in *kache*) unset HOST_CXX ;; esac
+fi
+
+# Prefer rustup over Homebrew Rust so RUSTUP_TOOLCHAIN is honored without
+# shadowing test PATH fixtures such as fakebin/cargo.
+cargo_bin="${CARGO_HOME:-${HOME:-}/.cargo}/bin"
+case "$(command -v cargo 2>/dev/null || true)" in
+  /opt/homebrew/* | /usr/local/* | /home/linuxbrew/*)
+    if [ -x "$cargo_bin/rustup" ] && [ -x "$cargo_bin/cargo" ]; then
+      PATH="$cargo_bin:$PATH"
+      export PATH
+    fi
+    ;;
+esac
+
 msrv=$(grep -rhE --include=Cargo.toml --exclude-dir=target --exclude-dir=node_modules \
   '^rust-version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+' . | head -n 1 | sed -E 's/.*"([0-9]+\.[0-9]+).*/\1/')
 if [ -z "$msrv" ]; then
@@ -35,7 +62,20 @@ for tc in "$msrv" "$n_minus_1"; do
       case "$root" in */fuzz) ;; *) extra=(--workspace) ;; esac
       cargo check --all-targets "${extra[@]}"
       # Fuzz crates need nightly sanitizers; they are compile-checked only.
-      case "$root" in */fuzz) ;; *) cargo test "${extra[@]}" ;; esac
+      case "$root" in
+        */fuzz) ;;
+        */mssql)
+          if [ -n "${MSSQL_TEST_CONNECTION_STRING:-}${MSSQL_TEST_URL:-}" ]; then
+            cargo test --workspace
+          else
+            echo "Note: no MSSQL_TEST_CONNECTION_STRING/MSSQL_TEST_URL set; running offline unit and DB-free integration tests"
+            cargo test --workspace --lib
+            cargo test --test main -- tls_trust_native:: test_server_script::
+            cargo test --test tls_trust_native_system_roots
+          fi
+          ;;
+        *) cargo test "${extra[@]}" ;;
+      esac
     )
   done
 done
