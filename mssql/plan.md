@@ -155,8 +155,11 @@ From [`docs/audits/2026-12-22.md`](../docs/audits/2026-12-22.md). Fixed and
 listed under "Unreleased" in the CHANGELOG: A-1 to A-6 and A-8 to A-10, except
 as noted here.
 
-- [ ] **A-7, coverage to 99%.** The gate now measures production code only.
-  Still to do: a measured SQL Server 2025 run, and the remaining lines.
+- [x] **A-7, coverage to 99%.** Done: verified in `Cargo tests` run
+  `51933362728` (`4ce0e50`) — SQL Server 2022 reached 8,692/8,770 production
+  lines (99.11%) and 1,182/1,190 functions (99.33%); SQL Server 2025 CU11
+  (`MSSQL_REQUIRE_NATIVE_TYPES=1`) reached 8,693/8,770 production lines
+  (99.12%) and 1,182/1,190 functions (99.33%).
 - [ ] **A-8, scheduled `Strict` and fuzz runs.** `token_stream` fuzzing now
   runs on PRs, pushes to `main`, and the weekly schedule in
   `.github/workflows/pr-code-security.yml`. Live `Strict` CI remains open

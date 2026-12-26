@@ -107,4 +107,4 @@ jobs:
         with:
           tool: cargo-fuzz
       - name: Fuzz token_stream
-        run: cargo +nightly fuzz run token_stream -- -max_total_time=${{ github.event_name == 'schedule' && '120' || '30' }}
+        run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu token_stream -- -max_total_time=${{ github.event_name == 'schedule' && '120' || '30' }}

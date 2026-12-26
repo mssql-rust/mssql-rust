@@ -44,12 +44,14 @@ The offline script uses the same exclusions. Under `mssql/` they are:
 The gate also omits test-only items inside production files, including
 helper methods and modules guarded by multiline `cfg(all(test, ...))`.
 
-## Verification on 2026-12-25
+## Verification on 2026-12-26
 
-The clean SQL Server 2022 run reached the target. The gate now requires
-at least 99% of production lines and functions before rounding. The 2025
-job must exercise the native types even if a server image changes. Its
-first measured result is pending.
+Both CI legs now pass the unrounded 99% production gate independently
+(`Cargo tests` run `51933362728` on `4ce0e50`): SQL Server 2022 measured
+8,692/8,770 lines (99.11%) and 1,182/1,190 functions (99.33%), and SQL
+Server 2025 CU11 (`MSSQL_REQUIRE_NATIVE_TYPES=1`, exercising native `json`
+and `vector`) measured 8,693/8,770 lines (99.12%) and 1,182/1,190
+functions (99.33%). COV-1 through COV-7 conform.
 
 ## Conformance on 2026-12-22
 

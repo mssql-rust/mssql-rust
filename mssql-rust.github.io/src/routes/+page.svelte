@@ -61,7 +61,7 @@
 		{
 			heading: 'Security-focused maintenance',
 			description:
-				'Regular dependency upgrades, cargo-audit review, and fixes for real protocol bugs found via live-server testing.'
+				'Regular dependency upgrades, cargo-deny and cargo-audit review, continuous token-decoder fuzzing, and 99%+ production test coverage verified live against SQL Server 2022 and 2025.'
 		}
 	];
 

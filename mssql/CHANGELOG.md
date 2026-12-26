@@ -14,6 +14,20 @@ forward.
 
 ## Unreleased
 
+## Version 4.3.1
+
+Released 2026-12-26.
+
+### Changed
+
+- Updated `uuid` to `1.30`, `tokio` to `1.55`, `jiff` to `1.1.1`, `rustls`
+  to `0.23.49`, and `openssl` to `0.10.83`.
+
+### Fixed
+
+- Silenced Rust 1.101 Clippy `redundant_field_names` diagnostics on
+  `pin_project_lite::pin_project!` wire-reader expansions.
+
 ## Version 4.3.0
 
 Released 2026-12-25.
