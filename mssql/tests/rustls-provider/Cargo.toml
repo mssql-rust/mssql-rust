@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0 OR CECILL-B"
 
 [dependencies]
 mssql = { path = "../..", default-features = false, features = ["rustls-no-provider", "tds73"] }
-tokio = { version = "1.54", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1.55", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 
