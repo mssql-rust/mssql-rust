@@ -237,6 +237,23 @@ fn out_of_range_values_are_refused() {
 }
 
 #[test]
+fn nonfinite_floats_cannot_become_json_nulls() {
+    assert!(serde_json::from_str::<ColumnData<'_>>(r#"{"F32":1e100}"#).is_err());
+    for f in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(serde_json::to_string(&ColumnData::F32(Some(f))).is_err());
+        assert!(serde_json::to_string(&ColumnData::F64(Some(f64::from(f)))).is_err());
+    }
+    for value in [
+        ColumnData::F32(None),
+        ColumnData::F64(None),
+        ColumnData::F32(Some(1.5)),
+        ColumnData::F64(Some(-1.5)),
+    ] {
+        assert_eq!(value, json_round_trip(&value));
+    }
+}
+
+#[test]
 fn values_at_their_limits_round_trip() {
     let nines = 10i128.pow(38) - 1;
     for value in [

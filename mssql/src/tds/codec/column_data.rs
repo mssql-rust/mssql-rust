@@ -66,9 +66,9 @@ pub enum ColumnData<'a> {
     /// 64-bit integer, signed.
     I64(Option<i64>),
     /// 32-bit floating point number.
-    F32(Option<f32>),
+    F32(#[cfg_attr(feature = "serde", serde(with = "float::finite32"))] Option<f32>),
     /// 64-bit floating point number.
-    F64(Option<f64>),
+    F64(#[cfg_attr(feature = "serde", serde(with = "float::finite64"))] Option<f64>),
     /// Boolean.
     Bit(Option<bool>),
     /// A string value.
