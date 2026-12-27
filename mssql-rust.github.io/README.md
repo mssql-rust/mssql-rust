@@ -16,8 +16,7 @@ There is no runtime JavaScript requirement for reading: the prerendered HTML is
 complete. Client-side JavaScript adds the theme picker, the text-size picker, and
 the clipboard-copy button on the install command.
 
-Requires Node.js 22+ (see `.tool-versions`; `vite` needs `node:util`'s
-`styleText`, added in Node 21.7/22).
+Requires Node.js 26. See `.tool-versions` for the pinned patch version.
 
 ## Working locally
 
