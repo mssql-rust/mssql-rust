@@ -57,8 +57,7 @@ pub(crate) fn encode_scaled(
     scaled: i64,
     length_prefixed: bool,
 ) -> crate::Result<()> {
-    let shown = scaled_to_numeric(scaled);
-    put_scaled(dst, len, i128::from(scaled), &shown, length_prefixed)
+    put_scaled(dst, len, i128::from(scaled), length_prefixed)
 }
 
 /// Range-checks an already-scaled value (held in i128, so nothing has
@@ -67,23 +66,20 @@ fn put_scaled(
     dst: &mut impl bytes::BufMut,
     len: usize,
     scaled: i128,
-    shown: &dyn std::fmt::Display,
     length_prefixed: bool,
 ) -> crate::Result<()> {
     match len {
         4 => {
-            let v = i32::try_from(scaled).map_err(|_| {
-                Error::BulkInput(format!("value {shown} out of range for smallmoney").into())
-            })?;
+            let v = i32::try_from(scaled)
+                .map_err(|_| Error::BulkInput("value out of range for smallmoney".into()))?;
             if length_prefixed {
                 dst.put_u8(4);
             }
             dst.put_i32_le(v);
         }
         8 => {
-            let v = i64::try_from(scaled).map_err(|_| {
-                Error::BulkInput(format!("value {shown} out of range for money").into())
-            })?;
+            let v = i64::try_from(scaled)
+                .map_err(|_| Error::BulkInput("value out of range for money".into()))?;
             if length_prefixed {
                 dst.put_u8(8);
             }
@@ -158,7 +154,16 @@ pub(crate) fn encode_numeric(
 ) -> crate::Result<()> {
     let scale = u32::from(num.scale());
     let mantissa = num.value();
-    let overflow = || Error::BulkInput(format!("value {num} out of range for money").into());
+    let overflow = || {
+        Error::BulkInput(
+            if len == 4 {
+                "value out of range for smallmoney"
+            } else {
+                "value out of range for money"
+            }
+            .into(),
+        )
+    };
 
     let scaled = if scale <= MONEY_SCALE {
         let factor = MONEY_SCALE
@@ -186,7 +191,7 @@ pub(crate) fn encode_numeric(
         }
     };
 
-    put_scaled(dst, len, scaled, &num, length_prefixed)
+    put_scaled(dst, len, scaled, length_prefixed)
 }
 
 #[cfg(test)]
@@ -194,6 +199,24 @@ mod encode_tests {
     use super::*;
     use crate::tds::Numeric;
     use bytes::BytesMut;
+
+    #[test]
+    fn errors_identify_the_target_without_the_amount() {
+        for (len, value, target) in [
+            (4, i128::from(i32::MAX) + 1, "smallmoney"),
+            (8, i128::from(i64::MAX) + 1, "money"),
+            (4, i128::MAX, "smallmoney"),
+        ] {
+            let mut buf = BytesMut::new();
+            let err =
+                encode_numeric(&mut buf, len, Numeric::new_with_scale(value, 0), true).unwrap_err();
+            assert_eq!(
+                err,
+                Error::BulkInput(format!("value out of range for {target}").into())
+            );
+            assert!(buf.is_empty());
+        }
+    }
 
     fn f64_bytes(len: usize, val: f64, prefixed: bool) -> crate::Result<Vec<u8>> {
         let mut buf = BytesMut::new();
@@ -259,7 +282,7 @@ mod encode_tests {
         )
         .unwrap();
         let mut b = BytesMut::new();
-        put_scaled(&mut b, 8, i64::MAX as i128, &"", false).unwrap();
+        put_scaled(&mut b, 8, i64::MAX as i128, false).unwrap();
         assert_eq!(a, b);
 
         for (value, scale, expected) in [

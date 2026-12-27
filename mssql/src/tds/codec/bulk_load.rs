@@ -11,7 +11,6 @@ use super::{
 };
 
 /// A handler for a bulk insert data flow.
-#[derive(Debug)]
 pub struct BulkLoadRequest<'a, S>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -20,6 +19,16 @@ where
     packet_id: u8,
     buf: BytesMut,
     columns: Vec<MetaDataColumn<'a>>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> std::fmt::Debug for BulkLoadRequest<'_, S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BulkLoadRequest")
+            .field("packet_id", &self.packet_id)
+            .field("buffered_bytes", &self.buf.len())
+            .field("column_count", &self.columns.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a, S> BulkLoadRequest<'a, S>
@@ -154,6 +163,16 @@ where
 mod tests {
     use super::*;
     use crate::tds::codec::ColumnData;
+
+    #[test]
+    fn debug_omits_buffered_contents() {
+        let mut connection = Connection::in_memory();
+        let mut req = BulkLoadRequest::new(&mut connection, Vec::new(), "t").unwrap();
+        req.buf.extend_from_slice(b"DEMO");
+        let summary = format!("{req:?}");
+        assert!(!summary.contains("DEMO"));
+        assert!(summary.contains("buffered_bytes"));
+    }
 
     #[test]
     fn a_row_with_an_invalid_value_is_rejected_before_any_encoding() {
