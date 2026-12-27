@@ -7,9 +7,7 @@ use tokio::{net::TcpStream, sync::mpsc};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 static CONN_STR: Lazy<String> = Lazy::new(|| {
-    env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| {
-        "server=tcp:localhost,1433;IntegratedSecurity=true;TrustServerCertificate=true".to_owned()
-    })
+    env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| crate::LOCAL_SQL_LOGIN.to_owned())
 });
 
 /// Two separate actors running queries with their own connections. We

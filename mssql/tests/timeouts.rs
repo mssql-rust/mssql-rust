@@ -8,9 +8,7 @@ use std::{env, time::Duration};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 static CONN_STR: Lazy<String> = Lazy::new(|| {
-    env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| {
-        "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true".to_owned()
-    })
+    env::var("MSSQL_TEST_CONNECTION_STRING").unwrap_or_else(|_| crate::LOCAL_SQL_LOGIN.to_owned())
 });
 
 type Client = mssql::Client<tokio_util::compat::Compat<tokio::net::TcpStream>>;

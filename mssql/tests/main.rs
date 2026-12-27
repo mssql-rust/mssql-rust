@@ -16,6 +16,11 @@
 #[path = "support/tls_trust_native.rs"]
 mod tls_trust_support;
 
+// The local fixture uses SQL authentication. CI can select a different
+// backend through MSSQL_TEST_CONNECTION_STRING.
+const LOCAL_SQL_LOGIN: &str =
+    "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true";
+
 mod attention;
 mod batch;
 mod bulk;

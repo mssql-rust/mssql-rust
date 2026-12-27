@@ -65,7 +65,9 @@ fn connect_to_custom_cert_instance_ado() -> Result<()> {
     rt.block_on(async {
         let mut config = {
             let (host, port) = server();
-            Config::from_ado_string(&format!("server=tcp:{host},{port};IntegratedSecurity=true;TrustServerCertificateCA=docker/certs/customCA.crt"))?
+            Config::from_ado_string(&format!(
+                "server=tcp:{host},{port};TrustServerCertificateCA=docker/certs/customCA.crt"
+            ))?
         };
         config.authentication(sql_login());
 

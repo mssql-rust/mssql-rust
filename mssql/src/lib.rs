@@ -197,8 +197,8 @@
 //!   authenticate the user ([`AuthMethod::sql_server`]).
 //! - On Windows, or on Unix with the `sspi-rs` feature enabled, you can
 //!   authenticate with a Windows/NTLM username and password
-//!   ([`AuthMethod::windows`]), or as the currently logged-in user
-//!   ([`AuthMethod::Integrated`]).
+//!   ([`AuthMethod::windows`]). Windows with `winauth` also supports the
+//!   currently logged-in user ([`AuthMethod::Integrated`]).
 //! - With the `integrated-auth-gssapi` feature enabled on Unix, it is
 //!   possible to log in with the currently active Kerberos credentials
 //!   ([`AuthMethod::Integrated`]) using a real ticket cache — `sspi-rs` is a

@@ -855,7 +855,7 @@ impl Config {
     /// |Parameter|Allowed values|Description|
     /// |--------|--------|--------|
     /// |`server`, `data source`, `address`, `addr`, `network address`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`|
-    /// |`IntegratedSecurity`, `Integrated Security`|`true`,`false`,`yes`,`no`|Toggle between Windows/Kerberos authentication and SQL authentication.|
+    /// |`IntegratedSecurity`, `Integrated Security`|`true`,`false`,`yes`,`no`|True requires a supported Windows or Kerberos backend. Omit or set false for SQL authentication.|
     /// |`uid`,`username`,`user`,`user id`|`<string>`|The SQL Server login account.|
     /// |`password`,`pwd`|`<string>`|The password for the SQL Server account logging on. See *Special characters in values* below.|
     /// |`database`, `initial catalog`, `databasename`|`<string>`|The name of the database.|
@@ -1315,47 +1315,31 @@ pub(crate) trait ConfigString {
             None => false,
         };
 
-        if integrated_security_requested {
-            cfg_if::cfg_if! {
-                if #[cfg(all(windows, feature = "winauth"))] {
-                    return match (user, pw) {
-                        (None, None) => Ok(AuthMethod::Integrated),
-                        _ => Ok(AuthMethod::windows(user.unwrap_or(""), pw.unwrap_or(""))),
-                    };
-                } else if #[cfg(all(unix, feature = "sspi-rs", feature = "integrated-auth-gssapi"))] {
-                    // Both a pure-Rust NTLM backend and a real Kerberos
-                    // ticket cache are available: prefer explicit
-                    // credentials (NTLM) when given, otherwise fall back
-                    // to the current user's Kerberos ticket.
-                    return match (user, pw) {
-                        (Some(user), Some(pw)) => Ok(AuthMethod::windows(user, pw)),
-                        _ => Ok(AuthMethod::Integrated),
-                    };
-                } else if #[cfg(all(unix, feature = "sspi-rs"))] {
-                    return match (user, pw) {
-                        (Some(user), Some(pw)) => Ok(AuthMethod::windows(user, pw)),
-                        _ => Ok(AuthMethod::sql_server(user.unwrap_or(""), pw.unwrap_or(""))),
-                    };
-                } else if #[cfg(all(unix, feature = "integrated-auth-gssapi"))] {
-                    return Ok(AuthMethod::Integrated);
-                } else if #[cfg(all(
-                    windows,
-                    any(feature = "integrated-auth-gssapi", feature = "sspi-rs")
-                ))] {
-                    // An integrated-auth feature is on, but neither backend
-                    // runs on Windows, where only `winauth` does. Falling
-                    // back to SQL auth would hide that the requested
-                    // authentication can't happen.
-                    return Err(crate::Error::Conversion(
-                        "IntegratedSecurity on Windows needs the `winauth` feature; \
-                         `integrated-auth-gssapi` and `sspi-rs` work only on Unix"
-                            .into(),
-                    ));
-                }
-            }
+        if !integrated_security_requested {
+            return Ok(AuthMethod::sql_server(user.unwrap_or(""), pw.unwrap_or("")));
         }
 
-        Ok(AuthMethod::sql_server(user.unwrap_or(""), pw.unwrap_or("")))
+        // An explicit integrated login must never fall through to SQL auth.
+        cfg_if::cfg_if! {
+            if #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs")))] {
+                match (user, pw) {
+                    #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "integrated-auth-gssapi")))]
+                    (None, None) => Ok(AuthMethod::Integrated),
+                    (Some(user), Some(pw)) if !user.is_empty() && !pw.is_empty() =>
+                        Ok(AuthMethod::windows(user, pw)),
+                    _ => Err(crate::Error::Conversion(
+                        "IntegratedSecurity requires both a username and a password for explicit Windows authentication".into(),
+                    )),
+                }
+            } else if #[cfg(all(unix, feature = "integrated-auth-gssapi"))] {
+                // GSSAPI uses the current user's Kerberos ticket cache.
+                Ok(AuthMethod::Integrated)
+            } else {
+                Err(crate::Error::Conversion(
+                    "IntegratedSecurity needs winauth on Windows or integrated-auth-gssapi or sspi-rs on Unix".into(),
+                ))
+            }
+        }
     }
 
     fn database(&self) -> Option<String> {
@@ -1891,18 +1875,26 @@ mod tests {
     // deduplicates into a single guard-condition check (see `authentication`
     // above) rather than repeating it per enabled backend.
 
-    #[cfg(all(
-        windows,
-        not(feature = "winauth"),
-        any(feature = "integrated-auth-gssapi", feature = "sspi-rs")
-    ))]
+    #[cfg(not(any(
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "sspi-rs", feature = "integrated-auth-gssapi"))
+    )))]
     #[test]
-    fn integrated_security_without_winauth_on_windows_is_an_error() {
-        let err = Config::from_ado_string(
-            "server=tcp:localhost,1433;IntegratedSecurity=true;uid=SA;password=p",
-        )
-        .unwrap_err();
-        assert!(matches!(err, crate::Error::Conversion(_)), "{err:?}");
+    fn integrated_security_requires_a_supported_backend() {
+        for credentials in ["", "uid=sample", "uid=sample;password=p"] {
+            for parsed in [
+                Config::from_ado_string(&format!("Integrated Security=true;{credentials}")),
+                Config::from_jdbc_string(&format!(
+                    "jdbc:sqlserver://db;IntegratedSecurity=SSPI;{credentials}"
+                )),
+            ] {
+                assert!(
+                    matches!(parsed, Err(crate::Error::Conversion(ref msg))
+                    if msg.contains("IntegratedSecurity")),
+                    "{parsed:?}"
+                );
+            }
+        }
     }
 
     #[cfg(all(unix, feature = "sspi-rs"))]
@@ -1916,18 +1908,24 @@ mod tests {
         assert!(matches!(config.auth, AuthMethod::Windows(_)));
     }
 
-    #[cfg(all(unix, feature = "sspi-rs", not(feature = "integrated-auth-gssapi")))]
+    #[cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs")))]
     #[test]
-    fn integrated_security_without_credentials_falls_back_to_sql_auth_when_only_sspi_rs() {
-        // No Kerberos ticket-cache backend is available in this combo, so
-        // without explicit credentials there's nothing sspi-rs (NTLM) can
-        // do - falling back to SQL auth (which will simply fail server-side
-        // for an empty user/password) is safer than attempting NTLM with
-        // blank credentials.
-        let config =
-            Config::from_ado_string("server=tcp:localhost,1433;IntegratedSecurity=true").unwrap();
+    fn integrated_security_rejects_incomplete_credentials() {
+        #[cfg(all(unix, not(feature = "integrated-auth-gssapi")))]
+        assert!(Config::from_ado_string("IntegratedSecurity=true").is_err());
 
-        assert!(matches!(config.auth, AuthMethod::SqlServer(_)));
+        for credentials in [
+            "uid=alice",
+            "password=p",
+            "uid=;password=p",
+            "uid=alice;pwd=",
+        ] {
+            let parsed = Config::from_ado_string(&format!("IntegratedSecurity=true;{credentials}"));
+            assert!(
+                matches!(parsed, Err(crate::Error::Conversion(_))),
+                "{parsed:?}"
+            );
+        }
     }
 
     #[cfg(all(unix, feature = "integrated-auth-gssapi", not(feature = "sspi-rs")))]

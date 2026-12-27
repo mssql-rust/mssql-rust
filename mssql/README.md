@@ -252,6 +252,12 @@ The encryption levels can be set when connecting to the database — see
 
 ## Authentication
 
+In ADO.NET and JDBC strings, omit `IntegratedSecurity` or set it to
+`false` for SQL logins. With `true` or `SSPI`, parsing fails if the build
+has no supported integrated backend. Unix builds with only `sspi-rs`
+require both a username and a password. With both Unix backends enabled,
+omit both credentials for Kerberos or supply both for NTLM.
+
 - SQL Server authentication (`AuthMethod::sql_server`) uses the facilities
   of the database itself.
 - Windows/NTLM authentication with explicit credentials
