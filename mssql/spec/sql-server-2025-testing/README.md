@@ -37,7 +37,7 @@ Requirements are cited by ID (for example `SS25-2`).
   ```sh
   podman run -d --name mssql2025 --platform linux/amd64 \
     -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=<YourStrong@Passw0rd>' \
-    -p 1435:1433 mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
+    -p 127.0.0.1:1435:1433 mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04
   ```
 
 - **SS25-5. Never disturb another server.** A developer machine may

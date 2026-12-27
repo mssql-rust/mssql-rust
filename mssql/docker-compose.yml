@@ -11,7 +11,7 @@ services:
       MSSQL_SA_PASSWORD: "<YourStrong@Passw0rd>"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
 
   mssql-2022:
     platform: linux/amd64
@@ -23,7 +23,7 @@ services:
       ACCEPT_EULA: "Y"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
 
   mssql-2019:
     platform: linux/amd64
@@ -35,7 +35,7 @@ services:
       ACCEPT_EULA: "Y"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
 
   mssql-2017:
     platform: linux/amd64
@@ -47,7 +47,7 @@ services:
       ACCEPT_EULA: "Y"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
 
   mssql-azure-sql-edge:
     platform: linux/amd64
@@ -59,4 +59,4 @@ services:
       ACCEPT_EULA: "Y"
       SA_PASSWORD: "<YourStrong@Passw0rd>"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"

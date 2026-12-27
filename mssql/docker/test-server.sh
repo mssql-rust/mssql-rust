@@ -8,7 +8,7 @@
 #
 # Then:
 #
-#   export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;IntegratedSecurity=true;TrustServerCertificate=true'
+#   export MSSQL_TEST_CONNECTION_STRING='server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true'
 #   cargo test
 #
 # IMAGE selects the flavour (a docker/docker-$IMAGE.dockerfile); the
@@ -96,6 +96,11 @@ case "${1:-up}" in
         echo "error: owned test-server container '$NAME' exists but is stopped; run '$0 down' first or pick another NAME" >&2
         exit 1
       fi
+      # Older fixtures may expose the test login beyond this host.
+      if [ "$("$ENGINE" port "$NAME" 1433/tcp)" != "127.0.0.1:$PORT" ]; then
+        echo "error: refusing to reuse '$NAME' without an exclusive loopback binding. Pick another NAME and PORT." >&2
+        exit 1
+      fi
       echo "reusing healthy test-server container '$NAME' (engine: $ENGINE   image: $IMAGE   port: $PORT)"
       wait_until_ready
     fi
@@ -108,7 +113,7 @@ case "${1:-up}" in
       -e ACCEPT_EULA=Y \
       -e "MSSQL_SA_PASSWORD=$PASSWORD" \
       -e "SA_PASSWORD=$PASSWORD" \
-      -p "$PORT:1433" \
+      -p "127.0.0.1:$PORT:1433" \
       "$NAME:local" >/dev/null
     wait_until_ready
     ;;

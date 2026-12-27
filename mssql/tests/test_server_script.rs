@@ -55,6 +55,9 @@ case "${1:-}" in
       exit 1
     fi
     ;;
+  port)
+    echo "${FAKE_BINDING:-127.0.0.1:1433}"
+    ;;
   logs)
     echo "SQL Server is now ready for client connections"
     exit 0
@@ -81,6 +84,7 @@ exit 0
         cmd.env("NAME", "audit-existing");
         cmd.env_remove("IMAGE");
         cmd.env_remove("PORT");
+        cmd.env_remove("FAKE_BINDING");
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -147,6 +151,25 @@ fn unoccupied_name_creates_labeled_container_without_rm() {
     assert!(run_call.contains("--label io.mssql-rust.test-server=true"));
     assert!(run_call.contains("--label io.mssql-rust.image=mssql-2025"));
     assert!(run_call.contains("--label io.mssql-rust.port=1435"));
+    assert!(run_call.contains("-p 127.0.0.1:1435:1433 "), "{run_call}");
+}
+
+#[test]
+fn compose_publishes_every_test_server_on_loopback() {
+    let mappings: Vec<_> = include_str!("../docker-compose.yml")
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(mappings, vec![r#"- "127.0.0.1:1433:1433""#; 5]);
+}
+
+#[test]
+fn exposed_container_is_neither_reused_nor_removed() {
+    let fake = FakeEngine::new(Some("true|azure-sql-edge|1433|true"), "true");
+    let up = fake.run("up", &[("FAKE_BINDING", "0.0.0.0:1433")]);
+    assert!(!up.status.success());
+    assert!(!fake.calls().iter().any(|c| c.starts_with("rm ")));
 }
 
 #[test]
