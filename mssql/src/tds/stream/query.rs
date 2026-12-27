@@ -657,18 +657,13 @@ impl<'a> QueryStream<'a> {
     /// Collects the output of the first query, dropping any further
     /// results.
     pub async fn into_first_result(self) -> crate::Result<Vec<Row>> {
-        let mut results = self.into_results().await?.into_iter();
-        let rows = results.next().unwrap_or_default();
-
-        Ok(rows)
+        collect_first(self, usize::MAX).await
     }
 
     /// Collects the first row from the output of the first query, dropping any
     /// further rows.
     pub async fn into_row(self) -> crate::Result<Option<Row>> {
-        let mut results = self.into_first_result().await?.into_iter();
-
-        Ok(results.next())
+        Ok(collect_first(self, 1).await?.pop())
     }
 
     /// Convert the stream into a stream of rows, skipping metadata items.
@@ -892,6 +887,34 @@ impl OutputParams {
     }
 }
 
+/// Keep only the requested prefix of the first remaining result. Always
+/// finish the stream so later server errors reach the caller.
+async fn collect_first<S>(mut stream: S, limit: usize) -> crate::Result<Vec<Row>>
+where
+    S: Stream<Item = crate::Result<QueryItem>> + Unpin,
+{
+    let mut rows = Vec::new();
+    let mut started = false;
+    loop {
+        let Some(item) = stream.try_next().await? else {
+            return Ok(rows);
+        };
+        match item {
+            QueryItem::Metadata(_) if started => break,
+            QueryItem::Row(row) => {
+                rows.push(row);
+                if rows.len() == limit {
+                    break;
+                }
+            }
+            QueryItem::Metadata(_) => {}
+        }
+        started = true;
+    }
+    while stream.try_next().await?.is_some() {}
+    Ok(rows)
+}
+
 /// Groups a stream of query items into result sets: each `Metadata` item
 /// starts a new set, and rows go into the current one. An empty result set
 /// (metadata with no rows) is kept, which is the #385 fix (d346db2). A row
@@ -964,6 +987,52 @@ mod collect_results_tests {
     async fn collect(items: Vec<QueryItem>) -> Vec<Vec<Row>> {
         let stream = stream::iter(items.into_iter().map(Ok::<_, crate::error::Error>));
         collect_results(stream).await.expect("collect_results")
+    }
+
+    #[tokio::test]
+    async fn skipped_rows_are_released_before_the_next_poll() {
+        let cols = columns();
+        let items = (0..100).map(|_| {
+            // One owner here and at most one retained row.
+            assert!(Arc::strong_count(&cols) <= 2);
+            Ok(row(&cols, 0))
+        });
+        assert_eq!(
+            collect_first(stream::iter(items), 1).await.unwrap().len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn bounded_collection_drains_later_rows_and_errors() {
+        let cols = columns();
+        for (limit, expected) in [(1, 1), (usize::MAX, 2)] {
+            let items = [
+                meta(&cols, 0),
+                row(&cols, 0),
+                row(&cols, 0),
+                meta(&cols, 1),
+                row(&cols, 1),
+            ];
+            let rows = collect_first(stream::iter(items.into_iter().map(Ok)), limit)
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), expected);
+            assert!(rows.iter().all(|r| r.result_index() == 0));
+            let late = [
+                Ok(row(&cols, 0)),
+                Ok(meta(&cols, 1)),
+                Err(crate::Error::Protocol("late".into())),
+            ];
+            assert!(collect_first(stream::iter(late), limit).await.is_err());
+        }
+        let empty_first = [meta(&cols, 0), meta(&cols, 1), row(&cols, 1)];
+        assert!(
+            collect_first(stream::iter(empty_first.into_iter().map(Ok)), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
