@@ -849,13 +849,14 @@ proposals against 4.0.2.
 
 ### Defer
 
-- [ ] **#464 — sspi 0.24.** The revised PR now targets 0.24 for pkcs1
+- [x] **#464 — sspi 0.24.** Done in `d0139f7` for 5.0.
+  The revised PR targets 0.24 for pkcs1
   compatibility. A scratch build passed on Rust 1.98 and 1.100.1, but
   `impl From<sspi::Error> for Error` exposes the version on Unix with
   `sspi-rs`. A downstream crate using that conversion with sspi 0.23.1
   compiled against 4.0.2. With the proposed bump, Cargo could not even
-  resolve the two exact picky prereleases together. Revisit at the next
-  major release. No live authentication test was run for this experiment.
+  resolve the two exact picky prereleases together. This is why the change waited for 5.0.
+  No live authentication test was run for this experiment.
 - [ ] **#483 — precomputed Kerberos token.** The one-shot AP-REQ path
   copies the token and skips processing the final SSPI response via
   `flush_done`. It cannot handle a continuation and does not implement

@@ -14,9 +14,15 @@ forward.
 
 ## Unreleased
 
+## Version 5.0.0
+
+Released 2026-12-27.
+
 ### Changed (breaking)
 
-These changes require the next major release (5.0).
+- Update direct users of the driver's public BigDecimal conversions to
+  `bigdecimal` 0.4. On Unix with `sspi-rs`, update callers that convert
+  `sspi::Error` to `sspi` 0.24.
 
 - Replace `i128::from(n)` and `u128::from(n)` for a `Numeric` with
   `i128::try_from(n)?` and `u128::try_from(n)?`. Replace integer `.into()`
@@ -32,8 +38,25 @@ These changes require the next major release (5.0).
   current user's credentials omit both and enable `winauth` on Windows
   or `integrated-auth-gssapi` on Unix.
 
+### Added
+
+- A successful rustls handshake emits the tracing counter
+  `monotonic_counter.mssql.tls.handshakes` with the negotiated key exchange
+  group. See [TLS configuration](README.md#encryption-tlsssl).
+
 ### Fixed
 
+- Reject inconsistent PLP lengths, nonfinite floats on decode and in
+  serde, and `datetimeoffset` values whose UTC or local date is outside
+  years 1 through 9999. This prevents a JSON round trip from silently
+  changing a nonfinite float to NULL.
+- ADO.NET and JDBC reject unrecognized `ApplicationIntent` values.
+  A zero port fails during parsing or programmatic connection setup.
+- Bulk request debug output omits row contents. Money conversion errors
+  identify the target type without printing the amount.
+- `into_row` and `into_first_result` release unwanted rows while draining
+  the response and still return errors from later results.
+- The vendored OpenSSL backend reports failures to add configured roots.
 - An interrupted bulk write leaves the connection broken. Both `send`
   and `finalize` reject reuse of that request.
 - An encoding error before the first packet no longer sends an Attention

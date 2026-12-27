@@ -160,11 +160,10 @@ as noted here.
   lines (99.11%) and 1,182/1,190 functions (99.33%); SQL Server 2025 CU11
   (`MSSQL_REQUIRE_NATIVE_TYPES=1`) reached 8,693/8,770 production lines
   (99.12%) and 1,182/1,190 functions (99.33%).
-- [ ] **A-8, scheduled `Strict` and fuzz runs.** `token_stream` fuzzing now
-  runs on PRs, pushes to `main`, and the weekly schedule in
-  `.github/workflows/pr-code-security.yml`. Live `Strict` CI remains open
-  pending a TLS 1.3 container config separate from `2017`/`2019`'s shared
-  `docker-mssql.conf`.
+- [x] **A-8, scheduled `Strict` and fuzz runs.** Done in `3337392`.
+  SQL Server 2025 uses a separate TLS configuration and a localhost leaf
+  for live Strict checks. The security workflow already runs `token_stream`
+  fuzzing on PRs, pushes to main and its weekly schedule.
 - [x] **A-11, integrated security without a backend.** Done in `4f76c86`
   for 5.0 (C-4). ADO.NET and JDBC now reject the request. SQL logins
   must omit the setting or set it to false. Verified on Unix.
@@ -175,12 +174,11 @@ as noted here.
 
 - [x] **C-6, exact integer conversions in 5.0.** Done in `8f21e5b`.
   Use `i128::try_from(n)?` or `u128::try_from(n)?` for a `Numeric`.
-  See the [migration notes](CHANGELOG.md#unreleased) for explicit truncation.
-- [ ] **A-6, unknown ADO.NET keywords.** Decide whether to reject these
-  in 5.0. The integrated security decision above is independent.
-- [ ] **#464 — update sspi.** The public error conversion ties callers
-  to the same incompatible 0.x line. Re-evaluate alongside the public
-  `bigdecimal` 0.3 → 0.4 transition.
+  See the [migration notes](CHANGELOG.md#version-500) for explicit truncation.
+- [x] **A-6, unknown ADO.NET keywords.** Retain compatibility in 5.0.
+  Done in `34bd0df`. Warn by count only and validate recognized settings.
+- [x] **#464 — update sspi.** Done in `d0139f7` for 5.0 alongside the
+  public `bigdecimal` 0.3 → 0.4 transition.
 
 ## Waiting on a condition (re-check each pass)
 
