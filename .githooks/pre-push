@@ -3,7 +3,7 @@
 #
 # Modes (CI_PRE_PUSH_MODE):
 #   smoke   (default) Run bin/ci-local --smoke
-#   changed Classify pushed files and run bin/ci-local --changed-stdin
+#   changed Classify pushed files and run bin/ci-local --changed-stdin0
 #   fast    Run bin/ci-local --fast
 #   full    Run bin/ci-local --full
 #   off     Skip hook (or use git push --no-verify)
@@ -33,7 +33,10 @@ all_zero() {
   esac
 }
 
-changed=""
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")
+trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+changed="$tmp_dir/changed"
+: >"$changed"
 pushed_refs=""
 everything=no
 has_push=no
@@ -52,11 +55,7 @@ $local_ref $local_sha"
   fi
 
   if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-    ref_diff=$(git diff --name-only "$base" "$local_sha")
-    if [ -n "$ref_diff" ]; then
-      changed="$changed
-$ref_diff"
-    fi
+    git diff --no-renames --name-only -z "$base" "$local_sha" -- >>"$changed"
   else
     everything=yes
   fi
@@ -79,18 +78,6 @@ case "$mode" in
     ;;
 esac
 
-hash_stream() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  elif command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 | awk '{print $NF}'
-  else
-    cksum | awk '{print $1 "-" $2}'
-  fi
-}
-
 tasks_tracked=0
 if git ls-files --error-unmatch tasks.md >/dev/null 2>&1; then
   tasks_tracked=1
@@ -100,38 +87,32 @@ fi
 # when the same local tip requires the same checks on both mirrors.
 scope=""
 if [ "$mode" = changed ] && [ "$everything" = no ]; then
-  classified=$(printf '%s\n' "$changed" | "$root/bin/ci-changes" --stdin --format=env)
+  classified=$("$root/bin/ci-changes" --stdin0 --format=env <"$changed")
   scope=$(printf '%s\n' "$classified" | sed '/^changed_count=/d')
 fi
 
-compute_fingerprint() {
-  {
-    printf 'mode=%s\n' "$mode"
-    printf 'everything=%s\n' "$everything"
-    printf 'scope=%s\n' "$scope"
-    printf 'refs:\n%s\n' "$pushed_refs" | sort
-    if git rev-parse --verify HEAD >/dev/null 2>&1; then
-      printf 'head=%s\n' "$(git rev-parse HEAD)"
-      git diff --binary --no-ext-diff --no-textconv HEAD -- || true
-    else
-      printf 'head=none\n'
-      git diff --cached --binary --no-ext-diff --no-textconv -- || true
-    fi
-    printf 'untracked:\n'
-    git ls-files --others --exclude-standard | sort | while IFS= read -r u; do
-      [ -n "$u" ] || continue
-      if [ "$u" = "tasks.md" ] && [ "$tasks_tracked" != "1" ]; then
-        continue
-      fi
-      printf 'file=%s\n' "$u"
-      if [ -f "$u" ]; then
-        hash_stream <"$u"
-      fi
-    done
-  } | hash_stream
-}
-
-fingerprint=$(compute_fingerprint)
+# No pipeline may turn a failed Git read into a successful empty digest.
+git ls-files --others --exclude-standard -z >"$tmp_dir/untracked"
+{
+  printf 'mode=%s\neverything=%s\nscope=%s\n' "$mode" "$everything" "$scope"
+  printf 'refs:\n%s\n' "$pushed_refs" | sort
+  head=$(git rev-parse --verify HEAD)
+  printf 'head=%s\n' "$head"
+  git diff --binary --no-ext-diff --no-textconv HEAD --
+  TRACK_TASKS="$tasks_tracked" perl -MDigest::SHA -0ne '
+    chomp;
+    next if $_ eq "tasks.md" && !$ENV{TRACK_TASKS};
+    print "$_\0";
+    if (-l $_) {
+      my $target = readlink($_) // die "$_: $!";
+      print "link\0$target\0";
+    } elsif (-f _) {
+      open my $fh, "<:raw", $_ or die "$_: $!";
+      print Digest::SHA->new(256)->addfile($fh)->hexdigest, "\0";
+    }
+  ' "$tmp_dir/untracked"
+} >"$tmp_dir/state"
+fingerprint=$(perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(\*STDIN)->hexdigest' <"$tmp_dir/state")
 stamp="${CI_PRE_PUSH_STAMP:-$git_dir/ci-local-pre-push.stamp}"
 
 if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
@@ -140,8 +121,8 @@ if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
   printf 'remote=%s\n' "${remote_url:-$remote_name}"
   printf 'stamp=%s\n' "$stamp"
   printf 'fingerprint=%s\n' "$fingerprint"
-  if [ "$everything" = no ] && [ -n "$(printf '%s' "$changed" | tr -d '[:space:]')" ]; then
-    printf '%s\n' "$changed" | "$root/bin/ci-changes" --stdin --format=env
+  if [ "$everything" = no ] && [ -s "$changed" ]; then
+    "$root/bin/ci-changes" --stdin0 --format=env <"$changed"
   fi
   exit 0
 fi
@@ -175,7 +156,7 @@ case "$mode" in
     if [ "$everything" = yes ]; then
       "$runner" --smoke || run_rc=$?
     else
-      printf '%s\n' "$changed" | "$runner" --changed-stdin || run_rc=$?
+      "$runner" --changed-stdin0 <"$changed" || run_rc=$?
     fi
     ;;
 esac

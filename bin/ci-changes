@@ -2,7 +2,7 @@
 # Classify changed files into monorepo gates and affected Cargo crates.
 #
 # Usage:
-#   bin/ci-changes [--stdin | --base REF] [--format=env|human] [--include-tasks-md]
+#   bin/ci-changes [--stdin | --stdin0 | --base REF] [--format=env|human] [--include-tasks-md]
 #
 # Defaults to inspecting the current working tree (staged + unstaged + untracked),
 # excluding root untracked `tasks.md` unless --include-tasks-md is given or named on --stdin.
@@ -15,13 +15,14 @@ include_tasks_md=0
 
 usage() {
   cat >&2 <<'EOF'
-usage: bin/ci-changes [--stdin | --base REF] [--format=env|human] [--include-tasks-md]
+usage: bin/ci-changes [--stdin | --stdin0 | --base REF] [--format=env|human] [--include-tasks-md]
 EOF
   exit 64
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --stdin0) source_mode="stdin0" ;;
     --stdin)
       source_mode="stdin"
       ;;
@@ -75,7 +76,7 @@ crate_fuzz=0
 changed_count=0
 
 collect_paths() {
-  if [ "$source_mode" = "stdin" ]; then
+  if [ "$source_mode" = "stdin" ] || [ "$source_mode" = "stdin0" ]; then
     cat
     return 0
   fi
@@ -98,19 +99,17 @@ collect_paths() {
 
   if [ "$source_mode" = "base" ]; then
     base=$(git rev-parse --verify --end-of-options "$base_ref^{commit}")
-    git diff --name-only "$base" --
+    git diff --no-renames --name-only -z "$base" --
   elif git rev-parse --verify HEAD >/dev/null 2>&1; then
-    git diff --name-only HEAD --
+    git diff --no-renames --name-only -z HEAD --
   else
-    git ls-files --cached
+    git ls-files --cached -z
   fi
-  git ls-files --others --exclude-standard >"$tmp_dir/untracked"
-  while IFS= read -r u; do
-    if [ "$u" = "tasks.md" ] && [ "$include_tasks_md" != "1" ] && [ "$tasks_tracked" != "1" ]; then
-      continue
-    fi
-    printf '%s\n' "$u"
-  done <"$tmp_dir/untracked"
+  if [ "$include_tasks_md" = 0 ] && [ "$tasks_tracked" = 0 ]; then
+    git ls-files --others --exclude-standard -z -- . ':(exclude,top)tasks.md'
+  else
+    git ls-files --others --exclude-standard -z
+  fi
 }
 
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
@@ -121,12 +120,14 @@ tmp_paths="$tmp_dir/paths"
 # Keep collection out of the pipeline. POSIX sh reports only the last
 # command's status, turning an unknown base into an empty change set.
 (collect_paths) >"$tmp_dir/raw"
-awk '
-  NF {
-    sub(/^\.\//, "", $0)
-    if ($0 != "" && !seen[$0]++) print $0
-  }
-' "$tmp_dir/raw" >"$tmp_paths"
+# POSIX read cannot consume NULs. Escape embedded newlines and literal
+# percent signs after reading whole Git records, preserving path suffixes.
+if [ "$source_mode" = stdin ]; then
+  cp "$tmp_dir/raw" "$tmp_paths"
+else
+  perl -0ne 'chomp; s/%/%25/g; s/\n/%0A/g; print "$_\n"' "$tmp_dir/raw" >"$tmp_paths"
+fi
+awk 'NF { sub(/^\.\//, ""); if (!seen[$0]++) print }' "$tmp_paths" >"$tmp_dir/unique"
 
 while IFS= read -r p; do
   [ -n "$p" ] || continue
@@ -204,7 +205,7 @@ while IFS= read -r p; do
       scripts=true
       ;;
   esac
-done <"$tmp_paths"
+done <"$tmp_dir/unique"
 
 crates=""
 [ "$crate_mssql" = 1 ] && crates="$crates mssql"

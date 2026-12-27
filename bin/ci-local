@@ -16,6 +16,7 @@
 #
 # Options & environment:
 #   --changed [BASE]       Classify changed files via bin/ci-changes (0 Cargo runs for docs/site-only).
+#   --changed-stdin0       Read NUL-delimited Git paths.
 #   --changed-stdin        Read changed file paths from stdin for --changed classification.
 #   --list                 Print the gates that would run and exit 0.
 #   --keep-going           Run all selected gates even after a failure.
@@ -92,6 +93,10 @@ while [ $# -gt 0 ]; do
         esac
       fi
       ;;
+    --changed-stdin0)
+      changed=1
+      changed_stdin=2
+      ;;
     --changed-stdin)
       changed=1
       changed_stdin=1
@@ -134,7 +139,9 @@ ci=true
 changed_count=1
 
 if [ "$changed" = 1 ]; then
-  if [ "$changed_stdin" = 1 ]; then
+  if [ "$changed_stdin" = 2 ]; then
+    changes_env=$("$ROOT/bin/ci-changes" --stdin0 --format=env) || exit $?
+  elif [ "$changed_stdin" = 1 ]; then
     changes_env=$("$ROOT/bin/ci-changes" --stdin --format=env) || exit $?
   elif [ -n "$changed_base" ]; then
     changes_env=$("$ROOT/bin/ci-changes" --base "$changed_base" --format=env) || exit $?

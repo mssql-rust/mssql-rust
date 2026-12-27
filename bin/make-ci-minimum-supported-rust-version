@@ -66,6 +66,7 @@ for tc in "$msrv" "$n_minus_1"; do
         */fuzz) ;;
         */mssql)
           if [ -n "${MSSQL_TEST_CONNECTION_STRING:-}${MSSQL_TEST_URL:-}" ]; then
+            export MSSQL_TEST_CONNECTION_STRING="${MSSQL_TEST_CONNECTION_STRING:-$MSSQL_TEST_URL}"
             cargo test --workspace
           else
             echo "Note: no MSSQL_TEST_CONNECTION_STRING/MSSQL_TEST_URL set; running offline unit and DB-free integration tests"

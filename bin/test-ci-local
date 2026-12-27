@@ -209,7 +209,7 @@ git -C "$repo" commit -m "docs: second update" >/dev/null 2>&1
 call_count=$(wc -l <"$push_log" | tr -d ' ')
 assert_eq "3" "$call_count" "new commit push across 4 mirrors must run runner once"
 last_arg=$(tail -n 1 "$push_log")
-assert_eq "--changed-stdin" "$last_arg" "CI_PRE_PUSH_MODE=changed must pass --changed-stdin"
+assert_eq "--changed-stdin0" "$last_arg" "CI_PRE_PUSH_MODE=changed must pass --changed-stdin0"
 
 # Different bases for one tip must not share a changed-mode stamp.
 cd "$repo"
@@ -232,11 +232,58 @@ if bin/ci-local --changed missing-audit-ref >"$TMP/log" 2>&1; then
   fail "unknown base skipped all checks"
 fi
 
+# A rename to documentation still removes compiled code. Both the
+# worktree and pushed-commit paths must inspect both sides.
+(
+  git mv mssql/src/lib.rs spec/moved.md
+  bin/ci-changes --format=env >"$TMP/rename"
+  grep -qx rust=true "$TMP/rename" || fail "rename skipped Rust"
+  git commit -m "move source to docs" >/dev/null
+  hook_input() { printf 'refs/heads/main %s refs/heads/main %s\n' "$(git rev-parse HEAD)" "$tip"; }
+  dry_hook() {
+    hook_input | CI_PRE_PUSH_DRY_RUN=1 CI_PRE_PUSH_MODE=changed .githooks/pre-push origin
+  }
+  dry_hook >"$TMP/hook"
+  grep -qx rust=true "$TMP/hook" || fail "hook skipped renamed Rust source"
+  mkdir -p mssql/src
+  for name in 'café.rs' 'a
+b.rs'; do
+    file="mssql/src/$name"
+    printf a >"$file"
+    bin/ci-changes --format=env >"$TMP/unusual"
+    grep -qx rust=true "$TMP/unusual" || fail "lost unusual Rust path"
+    before=$(dry_hook)
+    printf b >"$file"
+    after=$(dry_hook)
+    [ "$before" != "$after" ] || fail "stamp ignored untracked content"
+    rm "$file"
+  done
+  mkdir "$TMP/badgit"
+  cat >"$TMP/badgit/git" <<'SH'
+#!/bin/sh
+if [ "$1" = diff ]; then exit 19; fi
+exec "$REAL_GIT" "$@"
+SH
+  chmod +x "$TMP/badgit/git"
+  REAL_GIT=$(command -v git)
+  export REAL_GIT PATH="$TMP/badgit:$PATH"
+  if bin/ci-changes >/dev/null; then fail "ignored diff failure"; fi
+  if dry_hook >/dev/null; then fail "hook ignored diff failure"; fi
+  if hook_input | CI_PRE_PUSH_DRY_RUN=1 .githooks/pre-push origin >/dev/null; then
+    fail "smoke hook ignored diff failure"
+  fi
+)
+git mv spec/moved.md mssql/src/lib.rs
+git commit -m "restore source" >/dev/null
+
 # Every gate must preserve an intermediate failure. Exercise both
 # continuation policies with a recording Cargo and no actual network.
 cat >"$TMP/fakebin/cargo" <<'SH'
 #!/bin/sh
 echo "$*" >>"$CALLS"
+if [ "$*" = "test --workspace" ]; then
+  echo "live=$MSSQL_TEST_CONNECTION_STRING" >>"$CALLS"
+fi
 if [ "$*" = "$FAIL_CMD" ]; then exit 23; fi
 SH
 export PATH="$TMP/fakebin:$PATH" CARGO_NEXTEST=0 CALLS="$TMP/calls"
@@ -378,7 +425,11 @@ assert_eq 2 "$(grep -Fxc 'test --test main -- tls_trust_native:: test_server_scr
 assert_eq 2 "$(grep -Fxc 'test --test tls_trust_native_system_roots' "$CALLS")" "MSRV offline must run system-roots test for both toolchains"
 assert_eq 0 "$(grep -Fxc 'test --workspace' "$CALLS")" "MSRV offline must not run live workspace tests"
 : >"$CALLS"
-MSSQL_TEST_CONNECTION_STRING=fixture bash "$msrv_repo/bin/make-ci-minimum-supported-rust-version" >/dev/null
+MSSQL_TEST_URL=url bash "$msrv_repo/bin/make-ci-minimum-supported-rust-version" >/dev/null
+assert_eq 2 "$(grep -Fxc 'live=url' "$CALLS")" "MSRV must forward URL on both toolchains"
+: >"$CALLS"
+MSSQL_TEST_URL=url MSSQL_TEST_CONNECTION_STRING=fixture bash "$msrv_repo/bin/make-ci-minimum-supported-rust-version" >/dev/null
+assert_eq 2 "$(grep -Fxc 'live=fixture' "$CALLS")" "MSRV must prefer the explicit connection string"
 assert_eq 2 "$(grep -Fxc 'test --workspace' "$CALLS")" "MSRV with live env must run full workspace tests for both toolchains"
 
 echo "OK: all bin/test-ci-local checks passed"
