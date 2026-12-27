@@ -14,6 +14,38 @@ forward.
 
 ## Unreleased
 
+### Changed (breaking)
+
+These changes require the next major release (5.0).
+
+- Replace `i128::from(n)` and `u128::from(n)` for a `Numeric` with
+  `i128::try_from(n)?` and `u128::try_from(n)?`. Replace integer `.into()`
+  calls with `.try_into()?`. Both return `mssql::error::Error::Conversion` for
+  nonzero fractional parts. The unsigned conversion also rejects negative
+  values. For intentional truncation toward zero,
+  use `n.int_part()` and check the sign with `u128::try_from` if needed.
+- ADO.NET and JDBC strings requesting integrated security now fail to
+  parse without a supported backend. For SQL logins remove
+  `IntegratedSecurity=true` or set it to `false`. For explicit Windows
+  authentication enable `winauth` on Windows or `sspi-rs` on Unix and
+  supply both a nonempty username and password. For the
+  current user's credentials omit both and enable `winauth` on Windows
+  or `integrated-auth-gssapi` on Unix.
+
+### Fixed
+
+- An interrupted bulk write leaves the connection broken. Both `send`
+  and `finalize` reject reuse of that request.
+- An encoding error before the first packet no longer sends an Attention
+  on the next request.
+- The `time` and `jiff` adapters retain nanoseconds until column conversion.
+  Sub-tick inputs can have scale 9 in memory and in serde. Bulk and TVP
+  values round once to the target scale. RPC and `sql_variant` round
+  nanosecond inputs to scale 7.
+- `f64::from(Numeric)` rounds the entire decimal once, including for 1.14.
+- Local SQL Server helpers and Compose bind the test login to IPv4
+  loopback. Recreate old test containers that publish on other addresses.
+
 ## Version 4.3.1
 
 Released 2026-12-26.

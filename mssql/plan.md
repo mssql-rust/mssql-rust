@@ -165,15 +165,19 @@ as noted here.
   `.github/workflows/pr-code-security.yml`. Live `Strict` CI remains open
   pending a TLS 1.3 container config separate from `2017`/`2019`'s shared
   `docker-mssql.conf`.
-- [ ] **A-11, `IntegratedSecurity=true` on Unix without a backend.** It uses
-  SQL authentication silently. An error would break connection strings that
-  work today, so decide it for the next breaking window, with A-6's unknown
-  keywords.
+- [x] **A-11, integrated security without a backend.** Done in `4f76c86`
+  for 5.0 (C-4). ADO.NET and JDBC now reject the request. SQL logins
+  must omit the setting or set it to false. Verified on Unix.
 - [ ] **A-11, empty SSPI reply.** The Unix Kerberos path never sends one.
   Changing it needs a KDC to verify.
 
 ## Next breaking window
 
+- [x] **C-6, exact integer conversions in 5.0.** Done in `8f21e5b`.
+  Use `i128::try_from(n)?` or `u128::try_from(n)?` for a `Numeric`.
+  See the [migration notes](CHANGELOG.md#unreleased) for explicit truncation.
+- [ ] **A-6, unknown ADO.NET keywords.** Decide whether to reject these
+  in 5.0. The integrated security decision above is independent.
 - [ ] **#464 — update sspi.** The public error conversion ties callers
   to the same incompatible 0.x line. Re-evaluate alongside the public
   `bigdecimal` 0.3 → 0.4 transition.
