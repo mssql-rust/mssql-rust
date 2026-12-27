@@ -34,7 +34,7 @@ The offline script uses the same exclusions. Under `mssql/` they are:
 | --- | --- |
 | `src/client/tls_stream/native_tls_stream.rs` | `cargo-test-linux` with `--features=all` |
 | `src/client/tls_stream/opentls_tls_stream.rs` | `cargo-test-linux` with `vendored-openssl` |
-| `src/sql_browser/smol.rs` and `src/sql_browser/tokio.rs` | `cargo-test-linux` with `--features=all` and `cargo-test-macos` with both transports |
+| `src/sql_browser/smol.rs` and `src/sql_browser/tokio.rs` | `cargo-test-windows` with `--features=all` runs `named_instance_smol::connect_to_named_instance` and `named_instance_tokio::connect_to_named_instance`. Linux and macOS compile the transports only. |
 | `src/tds/codec/token/token_sspi.rs` | `cargo-test-windows` with `winauth` |
 | `src/macros.rs` | Macro expansions run in the library and integration suites in `cargo-test-linux` |
 | `tests/` and `runtimes-macro/` | `cargo-test-linux` runs the integration tests with the runtime macros. `rustls-provider-contract` runs the standalone provider tests. |
@@ -43,6 +43,18 @@ The offline script uses the same exclusions. Under `mssql/` they are:
 
 The gate also omits test-only items inside production files, including
 helper methods and modules guarded by multiline `cfg(all(test, ...))`.
+
+## LLVM profile diagnostics
+
+On 2026-12-27 a clean SQL Server 2022 run on macOS with Rust 1.101.0
+and Tokio 1.55.0 reported missing hash-zero records for
+`tokio::sync::mpsc::block::start_index` and `tokio::sync::mpsc::block::offset`.
+Neither function is in the production source set. This identifies the
+local warnings only. Earlier CI logs did not print function names.
+
+Both coverage scripts save a serial LLVM dump in `llvm-report.log` beside
+the LCOV file and check the mismatch count and names. Investigate new
+warnings before accepting a report. Keep the production gate at 99%.
 
 ## Verification on 2026-12-26
 

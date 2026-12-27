@@ -1,18 +1,17 @@
 //! A real TDS 8.0 Strict login, against a server that supports it (SQL
 //! Server 2025, or 2022 / Azure SQL with a strict-capable certificate).
 //! Opt-in: set MSSQL_TEST_STRICT_CONNECTION_STRING to a connection string
-//! with `encrypt=strict`; otherwise the test does nothing. Azure SQL Edge,
+//! with `encrypt=strict`; then run with `--ignored strict::`. Azure SQL Edge,
 //! the default test server, doesn't speak TDS 8.0.
 
 use mssql::Config;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 #[tokio::test]
+#[ignore = "requires MSSQL_TEST_STRICT_CONNECTION_STRING and TDS 8.0"]
 async fn strict_login_uses_tds_8() -> mssql::Result<()> {
-    let Ok(conn_str) = std::env::var("MSSQL_TEST_STRICT_CONNECTION_STRING") else {
-        eprintln!("skipping: MSSQL_TEST_STRICT_CONNECTION_STRING is not set");
-        return Ok(());
-    };
+    let conn_str = std::env::var("MSSQL_TEST_STRICT_CONNECTION_STRING")
+        .expect("set MSSQL_TEST_STRICT_CONNECTION_STRING to run the Strict test");
 
     let config = Config::from_ado_string(&conn_str)?;
     let tcp = tokio::net::TcpStream::connect(config.get_addr()).await?;

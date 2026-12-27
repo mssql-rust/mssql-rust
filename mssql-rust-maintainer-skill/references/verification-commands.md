@@ -92,6 +92,10 @@ provisioned Windows VM or x86-64 CI for 2025. Record the CU from
 `SELECT @@VERSION` for each live run. See
 [the SQL Server 2025 spec](../../mssql/spec/sql-server-2025-testing/index.md).
 
+Run `cargo test --test main -- --ignored json_vector::` on 2025 and
+`cargo test --test main -- --ignored strict::` with a Strict connection
+string. Both groups are ignored with a reason on ordinary runs.
+
 A real TDS 8.0 Strict login (`tests/strict.rs`, opt-in through
 `MSSQL_TEST_STRICT_CONNECTION_STRING=...;encrypt=strict;TrustServerCertificateCA=<cert>`)
 needs the server started with `--hostname localhost`, plus an `mssql.conf` with

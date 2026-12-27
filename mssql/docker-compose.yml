@@ -1,6 +1,7 @@
 version: "3"
 services:
   mssql-2025:
+    hostname: localhost
     platform: linux/amd64
     build:
       context: docker/

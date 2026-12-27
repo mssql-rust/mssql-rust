@@ -170,9 +170,9 @@ Beyond host/port/credentials, `Config` also covers:
   other than the connection address (proxies, load balancers).
 - `packet_size` — request a non-default TDS packet size (512–32767), which
   can reduce round-trips for large queries or bulk inserts.
-- `multi_subnet_failover` — race a connection attempt against every address
-  a SQL Server Always On availability group listener resolves to,
-  concurrently, instead of trying them one at a time.
+- `multi_subnet_failover` — `SqlBrowser::connect_named` on Tokio or smol
+  races the addresses of an Always On listener. `Client::connect` takes an
+  already connected stream. Callers opening their own sockets handle failover.
 - `readonly` — sets the LOGIN7 `ReadOnlyIntent` flag (equivalent to
   `ApplicationIntent=ReadOnly` in an ADO.NET/JDBC connection string), so a
   connection to an Always On availability group listener gets routed to a

@@ -402,6 +402,12 @@ gate_rust_live_db() {
     cd "$ROOT/mssql"
     export MSSQL_TEST_CONNECTION_STRING="$conn"
     cargo test --features=all
+    if [ -n "${MSSQL_TEST_STRICT_CONNECTION_STRING:-}" ]; then
+      cargo test --features=all --test main -- --ignored strict::
+    fi
+    if [ "${MSSQL_REQUIRE_NATIVE_TYPES:-0}" = 1 ]; then
+      cargo test --features=all --test main -- --ignored json_vector::
+    fi
     cargo test --doc --features=all
   )
 }

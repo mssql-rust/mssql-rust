@@ -25,8 +25,9 @@ Requirements are cited by ID (for example `SS25-2`).
   the full live suite.
 - **SS25-3. It fits the existing test-server layout.** The image MUST be
   built by `docker/docker-mssql-2025.dockerfile`, written like the 2022
-  one: the same `certs/` and `docker-mssql.conf`, so the TLS tests see the
-  same server certificate. `docker-compose.yml` MUST have an `mssql-2025`
+  one with the same test CA in `certs/`. Its own `docker-mssql-2025.conf`
+  MUST enable TLS 1.2 and 1.3 for Strict. Compose MUST set the hostname
+  to localhost. The Strict CI job uses a localhost server certificate. `docker-compose.yml` MUST have an `mssql-2025`
   service with `platform: linux/amd64` on port 1433, like the others.
   `docker/test-server.sh` then starts it with `IMAGE=mssql-2025`.
 - **SS25-4. Docker or Podman.** Either engine MAY run it; both run the
@@ -66,8 +67,9 @@ Requirements are cited by ID (for example `SS25-2`).
   "verified live on SQL Server 2025" MUST name the CU, taken from
   `SELECT @@VERSION` on the server used (for example "SQL Server 2025
   CU11"). Tests that need 2025-only features MUST check the server
-  version and skip, with a message, on earlier servers, so the rest of
-  the matrix stays green.
+  version. They MUST be ignored with a reason by default. CI MUST select
+  them explicitly on 2025. Running them explicitly on an earlier server
+  MUST fail so an unsupported server cannot count as coverage.
 - **SS25-10. Test credentials only.** The SA password is the fixed test
   value used everywhere else in this repo. A real password, connection
   string or license key MUST NOT be committed.
@@ -114,7 +116,9 @@ Requirements are cited by ID (for example `SS25-2`).
 
 - Conforms: SS25-9. The live runs name their build: SQL Server 2025
   CU11 (17.0.5065.9). `tests/json_vector.rs` checks
-  `ProductMajorVersion` and skips, with a message, below 17.
+  `ProductMajorVersion`. As of 2026-12-27, select these tests with
+  `cargo test --test main -- --ignored json_vector::`. A server below
+  version 17 fails that explicit run.
 - SS25-7: met another way. The Linux image still can't run under Rosetta
   here, so local runs use SQL Server 2025 CU11 for Windows in a Windows
   Server 2025 VM under QEMU, provisioned by

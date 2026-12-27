@@ -174,6 +174,10 @@ jobs:
           shared-key: ${{ env.RUST_CACHE_KEY }}
           workspaces: "mssql -> target"
 
+      - name: Prepare the Strict localhost certificate in this disposable checkout
+        if: matrix.database == 2025
+        run: sh docker/strict-test-certificate.sh >docker/certs/server.crt
+
       - name: Start SQL Server ${{matrix.database}}
         run: DOCKER_BUILDKIT=1 docker compose -f docker-compose.yml up -d mssql-${{matrix.database}}
 
@@ -208,6 +212,18 @@ jobs:
 
       - name: Run tests
         run: cargo test ${{matrix.features}}
+
+      - name: Exercise native JSON and vector types
+        if: matrix.database == 2025
+        run: |
+          cargo test ${{matrix.features}} --test main -- --ignored json_vector::
+
+      - name: Verify encrypted TDS 8.0 on TLS-capable builds
+        if: matrix.database == 2025 && (matrix.features == '--features=all' || contains(matrix.features, 'rustls') || contains(matrix.features, 'openssl'))
+        env:
+          MSSQL_TEST_STRICT_CONNECTION_STRING: "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;encrypt=strict;TrustServerCertificateCA=docker/certs/customCA.crt"
+        run: |
+          cargo test ${{matrix.features}} --test main -- --ignored strict::
 
   # Gate both runs independently so changes to the 2025 denominator
   # cannot hide regressions on 2022.
@@ -279,6 +295,7 @@ jobs:
           path: |
             mssql/target/llvm-cov-live/html/
             mssql/target/llvm-cov-live/lcov.info
+            mssql/target/llvm-cov-live/llvm-report.log
           if-no-files-found: warn
 
   cargo-test-windows:

@@ -4,8 +4,9 @@
 #
 #   MSSQL_TEST_CONNECTION_STRING=... sh scripts/llvm-cov-live.sh
 #
-# Everything: unit tests and every integration test, against a live server
-# (e.g. `./docker/test-server.sh up`). See scripts/llvm-cov.sh for offline coverage.
+# Unit tests and live integration tests. Set MSSQL_REQUIRE_NATIVE_TYPES=1
+# to include the SQL Server 2025 cases. Strict is a separate opt-in test.
+# Start a server first (e.g. `./docker/test-server.sh up`). See scripts/llvm-cov.sh for offline coverage.
 #
 # Reports land in target/llvm-cov-live/ (html/index.html, lcov.info).
 # Gate afterwards with: sh scripts/check-coverage.sh target/llvm-cov-live/lcov.info
@@ -13,17 +14,14 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/llvm-cov-prepare.sh
 
-# This profile deliberately selects rustls and direct TCP. Source for the two
-# mutually-exclusive TLS backends and SQL Browser transports is verified in
-# their own feature-matrix jobs and cannot execute in this build.
-# (The old tarpaulin feature-matrix merge for cfg-disabled lines is not needed:
-# LLVM source-based coverage does not count cfg-disabled code.)
-IGNORE='/\.cargo/registry/|/rustc/|(^|/)(benches|examples|runtimes-macro|tests|target)/|src/client/tls_stream/(native_tls_stream|opentls_tls_stream)\.rs|src/sql_browser/(smol|tokio)\.rs|src/tds/codec/token/token_sspi\.rs|src/macros\.rs'
 OUT=target/llvm-cov-live
 
 cargo llvm-cov --no-report --no-default-features \
   --features "rustls tds73 rust_decimal bigdecimal time jiff sql-browser-tokio sql-browser-smol serde" \
   --lib --tests
-cargo llvm-cov report --ignore-filename-regex "$IGNORE" --html --output-dir "$OUT"
-cargo llvm-cov report --ignore-filename-regex "$IGNORE" --lcov --output-path "$OUT/lcov.info"
-cargo llvm-cov report --ignore-filename-regex "$IGNORE"
+if [ "${MSSQL_REQUIRE_NATIVE_TYPES:-0}" = 1 ]; then
+  cargo llvm-cov --no-report --no-default-features \
+    --features "rustls tds73 rust_decimal bigdecimal time jiff sql-browser-tokio sql-browser-smol serde" \
+    --test main -- --ignored json_vector::
+fi
+sh scripts/llvm-cov-report.sh "$OUT"

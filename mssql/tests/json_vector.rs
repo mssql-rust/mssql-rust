@@ -3,8 +3,8 @@
 //! features negotiated and without, and with UTF8_SUPPORT on and off, since
 //! that decides the encoding the server uses for `json`.
 //!
-//! Each test skips itself on a server older than SQL Server 2025 (major
-//! version 17), so the rest of the CI matrix stays green.
+//! Run on SQL Server 2025 with `cargo test --test main -- --ignored json_vector::`.
+//! Explicit selection requires a capable server.
 
 use futures_util::TryStreamExt;
 use mssql::{vector::Vector, ColumnType, Config, IntoSql, ProcParam, TokenRow};
@@ -43,8 +43,7 @@ const EVERY: [Features; 8] = {
     all
 };
 
-/// `None`, after saying so, on a server older than SQL Server 2025.
-async fn connect(f: Features) -> mssql::Result<Option<Client>> {
+async fn connect(f: Features) -> mssql::Result<Client> {
     let mut config = Config::from_ado_string(&CONN_STR)?;
     config.utf8_support(f.utf8);
     config.json_support(f.json);
@@ -58,17 +57,12 @@ async fn connect(f: Features) -> mssql::Result<Option<Client>> {
         .into_row()
         .await?
         .and_then(|row| row.get::<i32, _>(0))
-        .unwrap_or(0);
-    if major < 17 {
-        assert_ne!(
-            env::var("MSSQL_REQUIRE_NATIVE_TYPES").as_deref(),
-            Ok("1"),
-            "native JSON and vector coverage needs SQL Server 2025, got major version {major}"
-        );
-        eprintln!("skipping: json and vector need SQL Server 2025; this is major version {major}");
-        return Ok(None);
-    }
-    Ok(Some(conn))
+        .expect("missing SQL Server major version");
+    assert!(
+        major >= 17,
+        "native JSON and vector tests require SQL Server 2025, got major version {major}"
+    );
+    Ok(conn)
 }
 
 /// A comment that makes each session's query text unique. SQL Server
@@ -95,11 +89,10 @@ fn json_type(f: Features) -> ColumnType {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn json_reads_as_a_string_with_every_setting() -> mssql::Result<()> {
     for f in EVERY {
-        let Some(mut conn) = connect(f).await? else {
-            return Ok(());
-        };
+        let mut conn = connect(f).await?;
         conn.simple_query("CREATE TABLE #j (id int IDENTITY PRIMARY KEY, doc json NULL)")
             .await?
             .into_results()
@@ -130,6 +123,7 @@ async fn json_reads_as_a_string_with_every_setting() -> mssql::Result<()> {
 
 /// ~300 KB: many packets and PLP chunks.
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn a_large_json_value_reads_back_whole() -> mssql::Result<()> {
     let items: Vec<String> = (0..20_000).map(|i| format!("\"é{i}\"")).collect();
     let doc = format!("[{}]", items.join(","));
@@ -139,9 +133,7 @@ async fn a_large_json_value_reads_back_whole() -> mssql::Result<()> {
             json: true,
             vector: false,
         };
-        let Some(mut conn) = connect(f).await? else {
-            return Ok(());
-        };
+        let mut conn = connect(f).await?;
         let row = conn
             .query(
                 format!("SELECT CAST(@P1 AS json){}", tag(f)),
@@ -158,11 +150,10 @@ async fn a_large_json_value_reads_back_whole() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn vectors_round_trip_with_every_setting() -> mssql::Result<()> {
     for f in EVERY {
-        let Some(mut conn) = connect(f).await? else {
-            return Ok(());
-        };
+        let mut conn = connect(f).await?;
         conn.simple_query("CREATE TABLE #v (id int IDENTITY PRIMARY KEY, emb vector(3) NULL)")
             .await?
             .into_results()
@@ -242,6 +233,7 @@ async fn vectors_round_trip_with_every_setting() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn the_largest_vector_sql_server_allows() -> mssql::Result<()> {
     let big: Vec<f32> = (0..1998).map(|i| i as f32 / 7.0).collect();
     for vector in [false, true] {
@@ -250,9 +242,7 @@ async fn the_largest_vector_sql_server_allows() -> mssql::Result<()> {
             json: false,
             vector,
         };
-        let Some(mut conn) = connect(f).await? else {
-            return Ok(());
-        };
+        let mut conn = connect(f).await?;
         let row = conn
             .query(
                 format!("SELECT CAST(@P1 AS vector(1998)){}", tag(f)),
@@ -280,11 +270,10 @@ async fn the_largest_vector_sql_server_allows() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn bulk_insert_json_and_vector_with_every_setting() -> mssql::Result<()> {
     for f in EVERY {
-        let Some(mut conn) = connect(f).await? else {
-            return Ok(());
-        };
+        let mut conn = connect(f).await?;
         conn.simple_query(
             "CREATE TABLE #bulk_jv (id int IDENTITY PRIMARY KEY, doc json NULL, emb vector(2) NULL)",
         )
@@ -332,6 +321,7 @@ async fn bulk_insert_json_and_vector_with_every_setting() -> mssql::Result<()> {
 /// 244". The types each session saw are printed rather than asserted, since
 /// the reuse is the server's to change.
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn types_from_another_sessions_cached_plan_are_read() -> mssql::Result<()> {
     let off = Features {
         utf8: false,
@@ -356,9 +346,7 @@ async fn types_from_another_sessions_cached_plan_are_read() -> mssql::Result<()>
         );
         let mut seen = Vec::new();
         for f in [on, off, Features { utf8: true, ..off }] {
-            let Some(mut conn) = connect(f).await? else {
-                return Ok(());
-            };
+            let mut conn = connect(f).await?;
             conn.simple_query(format!(
                 "CREATE TABLE #cached (id int, {column}); INSERT #cached VALUES (1, {value})"
             ))
@@ -379,15 +367,14 @@ async fn types_from_another_sessions_cached_plan_are_read() -> mssql::Result<()>
 }
 
 #[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn bulk_insert_rejects_a_vector_of_other_dimensions() -> mssql::Result<()> {
     let f = Features {
         utf8: false,
         json: false,
         vector: true,
     };
-    let Some(mut conn) = connect(f).await? else {
-        return Ok(());
-    };
+    let mut conn = connect(f).await?;
     conn.simple_query("CREATE TABLE #bulk_dims (emb vector(2))")
         .await?
         .into_results()

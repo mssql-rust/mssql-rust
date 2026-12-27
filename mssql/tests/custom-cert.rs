@@ -273,55 +273,24 @@ fn connect_to_custom_cert_instance_via_webpki_roots_rejects_self_signed_cert() -
     })
 }
 
-// Regression test for prisma/tiberius#413 (TDS 8.0 Strict encryption). This
-// fork's test infrastructure can't positively verify a successful Strict
-// connection: TDS 8.0 needs SQL Server 2022+ or Azure SQL Database, and the
-// only such image runnable here (mcr.microsoft.com/mssql/server:2022-latest,
-// linux/amd64 only) crashes on this arm64 host under QEMU emulation
-// ("Invalid mapping of address ... in reserved address space", a known
-// QEMU/SQL-Server-CLR interaction) - confirmed by actually trying it, not
-// assumed. This test instead confirms the client-side half behaves
-// correctly against a server that does *not* speak TDS 8.0 (this fork's
-// usual Azure SQL Edge test server): attempting the pre-PRELOGIN TLS
-// handshake Strict mode requires fails cleanly with a TLS-level error
-// rather than hanging or panicking, since the server just closes the
-// connection on receiving a raw TLS ClientHello where it expects a
-// cleartext PRELOGIN packet instead.
-#[test]
-#[cfg(any(
-    feature = "rustls-no-provider",
-    feature = "native-tls",
-    feature = "vendored-openssl"
-))]
-fn connect_with_strict_encryption_fails_cleanly_against_a_non_tds80_server() -> Result<()> {
-    LOGGER_SETUP.call_once(|| {
-        let _ = env_logger::try_init();
-    });
-
-    let rt = Runtime::new()?;
-
-    rt.block_on(async {
-        let mut config = Config::new();
-        let (host, port) = server();
-        config.host(host);
-        config.port(port);
-        config.encryption(EncryptionLevel::Strict);
-        config.trust_cert();
-        config.authentication(sql_login());
-        // A pre-TDS-8.0 server waits for a PRELOGIN that a raw-TLS Strict
-        // client never sends, so this fails by handshake timeout. Keep it short.
-        config.handshake_timeout(Some(std::time::Duration::from_secs(3)));
-
-        let tcp = TcpStream::connect(config.get_addr()).await?;
-
-        let client = Client::connect(config, tcp.compat_write()).await;
-
-        // SQL Server 2025 speaks TDS 8.0, so there Strict simply works. A
-        // success can't hide the bug this guards against: a server that
-        // doesn't speak raw TLS can't complete a Strict handshake.
-        if client.is_ok() {
-            eprintln!("skipping: this server accepts TDS 8.0 Strict encryption");
-        }
-        Ok(())
-    })
+// A server waiting for cleartext PRELOGIN leaves a Strict client waiting
+// for a TLS reply. Hold the socket open without answering on every host.
+#[tokio::test]
+async fn strict_handshake_times_out_when_the_peer_never_replies() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let tcp = TcpStream::connect(listener.local_addr()?).await?;
+    let (_silent_peer, _) = listener.accept().await?;
+    let mut config = Config::new();
+    config.encryption(EncryptionLevel::Strict);
+    config.trust_cert();
+    config.handshake_timeout(Some(std::time::Duration::from_millis(300)));
+    let result = Client::connect(config, tcp.compat_write()).await;
+    assert!(matches!(
+        result,
+        Err(mssql::error::Error::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            ..
+        })
+    ));
+    Ok(())
 }
