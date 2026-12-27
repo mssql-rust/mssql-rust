@@ -136,10 +136,12 @@ fn connector(config: &Config) -> crate::Result<SslConnector> {
                 CaCertEncoding::Der => X509::from_der(block),
             }
             .map_err(|e| tls_error("could not read a CA certificate", e))?;
-            // A duplicate of a root already in the store is not an error.
-            if let Err(e) = builder.cert_store_mut().add_cert(cert) {
-                event!(Level::DEBUG, "Skipping a CA certificate: {e}");
-            }
+            // Vendored OpenSSL accepts an existing certificate. Any error
+            // here means the requested trust store could not be configured.
+            builder
+                .cert_store_mut()
+                .add_cert(cert)
+                .map_err(|e| tls_error("could not add a CA certificate", e))?;
         }
     }
 
@@ -377,6 +379,14 @@ mod identity_tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("docker/certs/mtls")
             .join(name)
+    }
+
+    #[test]
+    fn vendored_store_accepts_duplicate_roots() {
+        let cert = X509::from_pem(&std::fs::read(fixture("ca.pem")).unwrap()).unwrap();
+        let mut store = X509StoreBuilder::new().unwrap();
+        store.add_cert(cert.clone()).unwrap();
+        store.add_cert(cert).unwrap();
     }
 
     #[test]
