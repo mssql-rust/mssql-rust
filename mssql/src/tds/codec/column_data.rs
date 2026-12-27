@@ -360,6 +360,9 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
     fn encode(self, dst: &mut BytesMutWithTypeInfo<'a>) -> crate::Result<()> {
         let value = match dst.type_info() {
             Some(ty) => self.into_column_type(ty)?,
+            #[cfg(feature = "tds73")]
+            None => self.into_wire_precision()?,
+            #[cfg(not(feature = "tds73"))]
             None => self,
         };
 
@@ -1523,10 +1526,49 @@ mod tests {
 
     #[cfg(feature = "tds73")]
     #[test]
+    fn nanoseconds_round_once_for_rpc_and_sql_variant() {
+        let last = Time::new(86_400_000_000_000 - 50, 9);
+        let midnight = Time::new(0, 7);
+        let dt = DateTime2::new(Date::new(1), last);
+        let next = DateTime2::new(Date::new(2), midnight);
+        let rpc = |value: ColumnData<'_>| {
+            let mut bytes = BytesMut::new();
+            value.encode(&mut BytesMutWithTypeInfo::new(&mut bytes))?;
+            crate::Result::Ok(bytes)
+        };
+        let variant = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::SSVariant, 8016, None));
+        for (input, expected) in [
+            (
+                ColumnData::Time(Some(Time::new(50, 9))),
+                ColumnData::Time(Some(Time::new(1, 7))),
+            ),
+            (
+                ColumnData::DateTime2(Some(dt)),
+                ColumnData::DateTime2(Some(next)),
+            ),
+            (
+                ColumnData::DateTimeOffset(Some(DateTimeOffset::new(dt, 60))),
+                ColumnData::DateTimeOffset(Some(DateTimeOffset::new(next, 60))),
+            ),
+        ] {
+            assert_eq!(rpc(input.clone()).unwrap(), rpc(expected.clone()).unwrap());
+            assert_eq!(
+                encode_with(input, &variant).unwrap(),
+                encode_with(expected, &variant).unwrap()
+            );
+        }
+        assert!(rpc(ColumnData::Time(Some(last))).is_err());
+        let overflow = DateTime2::new(Date::new(3_652_058), last);
+        assert!(rpc(ColumnData::DateTime2(Some(overflow))).is_err());
+    }
+
+    #[cfg(feature = "tds73")]
+    #[test]
     fn bulk_time_rejects_invalid_scales_before_writing_the_value() {
         for (source, target, error) in [
             (8, 7, Error::Protocol("timen: invalid scale 8".into())),
             (7, 8, Error::Protocol("timen: invalid scale 8".into())),
+            (9, 9, Error::Protocol("timen: invalid scale 9".into())),
             (
                 7,
                 256,
@@ -2892,8 +2934,7 @@ mod tests {
     #[cfg(feature = "tds73")]
     #[tokio::test]
     async fn datetime2_encodes_as_datetimen_for_bulk_insert() {
-        // 2024-01-15, scale 7 (100ns increments), matching what the jiff
-        // and time interop conversions always produce.
+        // 2024-01-15, scale 7 (100ns increments).
         let date = Date::new(738_901); // days since 0001-01-01
         let time = Time::new(453_780_000_000, 7); // 12:36:18 as 100ns increments
         let dt2 = ColumnData::DateTime2(Some(DateTime2::new(date, time)));

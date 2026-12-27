@@ -80,6 +80,22 @@ impl Target {
 }
 
 impl<'a> ColumnData<'a> {
+    /// RPC and sql_variant supply their own metadata. Round adapter
+    /// nanoseconds here only when there is no typed destination column.
+    #[cfg(feature = "tds73")]
+    pub(super) fn into_wire_precision(self) -> crate::Result<Self> {
+        Ok(match self {
+            Self::Time(Some(t)) if t.scale() == 9 => Self::Time(Some(time_at_column_scale(t, 7)?)),
+            Self::DateTime2(Some(dt)) if dt.time().scale() == 9 => {
+                Self::DateTime2(Some(datetime2_at_column_scale(dt, 7)?))
+            }
+            Self::DateTimeOffset(Some(dto)) if dto.datetime2().time().scale() == 9 => {
+                Self::DateTimeOffset(Some(datetimeoffset_at_column_scale(dto, 7)?))
+            }
+            other => other,
+        })
+    }
+
     /// This value as the variant whose wire format is exactly `ty`'s. A value
     /// of an unrelated type is returned as it is, for the encoder to refuse.
     pub(super) fn into_column_type(self, ty: &TypeInfo) -> crate::Result<Self> {
@@ -217,23 +233,10 @@ fn datetime_to_small(dt: DateTime) -> crate::Result<SmallDateTime> {
     small_datetime(dt.days().into(), minutes)
 }
 
-/// Increments per second at `scale`, which must be one SQL Server has.
-#[cfg(feature = "tds73")]
-fn increments_per_second(scale: u8) -> crate::Result<u64> {
-    if scale > 7 {
-        return Err(crate::Error::Protocol(
-            format!("timen: invalid scale {scale}").into(),
-        ));
-    }
-    10u64
-        .checked_pow(u32::from(scale))
-        .ok_or_else(crate::num::overflow_for("time_increments"))
-}
-
 /// Increments per day at `scale`.
 #[cfg(feature = "tds73")]
 fn increments_per_day(scale: u8) -> crate::Result<u64> {
-    increments_per_second(scale)?
+    Time::source_units_per_second(scale)?
         .checked_mul(SECONDS_PER_DAY)
         .ok_or_else(crate::num::overflow_for("time_increments"))
 }
@@ -254,16 +257,22 @@ fn check_time_of_day(time: Time) -> crate::Result<()> {
 fn round_time(time: Time, column_scale: usize) -> crate::Result<(Time, bool)> {
     check_time_of_day(time)?;
     let scale: u8 = convert(column_scale, "time_scale")?;
+    // A nanosecond source is valid, but TDS metadata can only declare 0..=7.
+    if scale > 7 {
+        return Err(crate::Error::Protocol(
+            format!("timen: invalid scale {scale}").into(),
+        ));
+    }
     let per_day = increments_per_day(scale)?;
 
     // increments / 10^from * 10^to, multiplying first: at most
-    // 86_400 * 10^14, far inside u128.
+    // 86_400 * 10^16, far inside u128.
     let increments = u128::from(time.increments())
-        .checked_mul(increments_per_second(scale)?.into())
+        .checked_mul(Time::source_units_per_second(scale)?.into())
         .ok_or_else(crate::num::overflow_for("time_increments"))?;
     let increments = divide_rounding(
         increments,
-        increments_per_second(time.scale())?.into(),
+        Time::source_units_per_second(time.scale())?.into(),
         "time_increments",
     )?;
     let increments: u64 = convert(increments, "time_increments")?;
@@ -322,7 +331,7 @@ pub(super) fn datetimeoffset_at_column_scale(
 
 #[cfg(feature = "tds73")]
 fn check_local_date(dt: DateTime2, offset: i16) -> crate::Result<()> {
-    let per_second = increments_per_second(dt.time().scale())?;
+    let per_second = Time::source_units_per_second(dt.time().scale())?;
     let seconds = dt
         .time()
         .increments()
@@ -353,7 +362,7 @@ fn rounded_units(time: Time, per_second: u32, seconds_per_unit: u32) -> crate::R
     let scaled = u128::from(time.increments())
         .checked_mul(per_second.into())
         .ok_or_else(crate::num::overflow_for("time_increments"))?;
-    let unit = u128::from(increments_per_second(time.scale())?)
+    let unit = u128::from(Time::source_units_per_second(time.scale())?)
         .checked_mul(seconds_per_unit.into())
         .ok_or_else(crate::num::overflow_for("time_increments"))?;
     divide_rounding(scaled, unit, "time_increments")

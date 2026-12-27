@@ -43,6 +43,16 @@ Requirements are cited by ID (for example `BULK-1`).
   whole minutes in -840..=840. Return Error::BulkInput for violations.
   BULK-8 and BULK-9 also apply to table-valued parameters.
 
+## Verification on 2026-12-27
+
+The earlier BULK-4 and BULK-6 assessment missed precision loss before
+column conversion ([December 26 audit](../../../docs/audits/2026-12-26.md), C-3).
+On SQL Server 2022 (16.0.4335.5), `adapter_nanoseconds_round_once_in_bulk_and_tvp`
+read back 0 ns for 50 ns at scale 7 before the fix and 100 ns after.
+It checks both adapters, both nullabilities and scales 6 and 7 through
+bulk insert and table-valued parameters. At scale 6, 499 ns rounds to 0
+and 500 ns to 1 microsecond. BULK-7 remains partial.
+
 ## Conformance on 2026-12-22
 
 - BULK-1 to BULK-6: conform. The conversions are in

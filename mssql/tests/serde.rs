@@ -133,6 +133,8 @@ fn column_data_datetime_round_trip() {
 #[cfg(feature = "tds73")]
 #[test]
 fn time_types_round_trip() {
+    let nanos = Time::new(151, 9);
+    assert_eq!(json_round_trip(&nanos), nanos);
     let date = Date::new(123);
     let time = Time::new(7, 7);
     let dt2 = DateTime2::new(date, time);
@@ -223,6 +225,7 @@ fn out_of_range_values_are_refused() {
         refused::<Time>(&[
             r#"{"increments":86400,"scale":0}"#,
             r#"{"increments":0,"scale":8}"#,
+            r#"{"increments":86400000000000,"scale":9}"#,
             r#"{"increments":18446744073709551615,"scale":255}"#,
         ]);
         refused::<DateTime2>(&[r#"{"date":4294967295,"time":{"increments":0,"scale":0}}"#]);

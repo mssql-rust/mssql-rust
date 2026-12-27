@@ -100,10 +100,7 @@ fn dt2_to_civil(dt2: &DateTime2) -> crate::Result<civil::DateTime> {
 #[cfg(feature = "tds73")]
 fn civil_to_dt2(dt: civil::DateTime) -> crate::Result<DateTime2> {
     let date = super::try_date_from_days(to_days(dt.date(), 1))?;
-    let time = Time {
-        increments: to_nanos(dt.time()) / 100,
-        scale: 7,
-    };
+    let time = Time::from_nanoseconds(to_nanos(dt.time()));
     Ok(DateTime2::new(date, time))
 }
 
@@ -210,7 +207,7 @@ from_sql!(
 #[cfg(feature = "tds73")]
 to_sql!(self_,
         civil::Date: (super::fallible(ColumnData::Date), super::try_date_from_days(to_days(*self_, 1)));
-        civil::Time: (ColumnData::Time, Time { increments: to_nanos(*self_) / 100, scale: 7 });
+        civil::Time: (ColumnData::Time, Time::from_nanoseconds(to_nanos(*self_)));
         civil::DateTime: (super::fallible(ColumnData::DateTime2), civil_to_dt2(*self_));
         Timestamp: (super::fallible(ColumnData::DateTime2), timestamp_to_dt2(self_));
         ZonedDateTime: (super::fallible(ColumnData::DateTimeOffset), zoned_to_dto(self_));
@@ -219,7 +216,7 @@ to_sql!(self_,
 #[cfg(feature = "tds73")]
 into_sql!(self_,
         civil::Date: (super::fallible(ColumnData::Date), super::try_date_from_days(to_days(self_, 1)));
-        civil::Time: (ColumnData::Time, Time { increments: to_nanos(self_) / 100, scale: 7 });
+        civil::Time: (ColumnData::Time, Time::from_nanoseconds(to_nanos(self_)));
         civil::DateTime: (super::fallible(ColumnData::DateTime2), civil_to_dt2(self_));
         Timestamp: (super::fallible(ColumnData::DateTime2), timestamp_to_dt2(&self_));
         ZonedDateTime: (super::fallible(ColumnData::DateTimeOffset), zoned_to_dto(&self_));

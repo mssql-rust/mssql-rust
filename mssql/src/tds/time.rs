@@ -289,7 +289,9 @@ impl Encode<BytesMut> for Date {
     }
 }
 
-/// A presentation of `time` type in the server.
+/// SQL Server time of day. Wire scales are 0 through 7. Rust adapters
+/// also use scale 9 for nanoseconds until the destination is known.
+/// Sending a parameter without column metadata rounds it to scale 7.
 ///
 /// # Warning
 ///
@@ -323,10 +325,8 @@ impl TryFrom<UncheckedTime> for Time {
 
     fn try_from(unchecked: UncheckedTime) -> crate::Result<Self> {
         let UncheckedTime { increments, scale } = unchecked;
-        // At most 7 decimals of a second, and before midnight.
-        let per_day = Some(scale)
-            .filter(|scale| *scale <= 7)
-            .and_then(|scale| 10u64.checked_pow(u32::from(scale)))
+        let per_day = Time::source_units_per_second(scale)
+            .ok()
             .and_then(|per_second| per_second.checked_mul(86_400));
         if per_day.is_none_or(|per_day| increments >= per_day) {
             return Err(crate::Error::Conversion("time out of range".into()));
@@ -487,6 +487,27 @@ impl Time {
             .and_then(|digits| 10u64.checked_pow(u32::from(digits)))
             .and_then(|factor| self.increments.checked_mul(factor))
             .ok_or_else(crate::num::overflow_for("time_increments"))
+    }
+
+    /// Preserve sub-tick precision until a bulk column, TVP or RPC selects
+    /// its scale. Keep the existing representation for exact 100 ns ticks.
+    #[cfg(any(feature = "time", feature = "jiff"))]
+    pub(crate) fn from_nanoseconds(ns: u64) -> Self {
+        if ns.is_multiple_of(100) {
+            Self::new(ns / 100, 7)
+        } else {
+            Self::new(ns, 9)
+        }
+    }
+
+    pub(crate) fn source_units_per_second(scale: u8) -> crate::Result<u64> {
+        match scale {
+            9 => Ok(1_000_000_000),
+            0..=7 => Ok(10u64.pow(u32::from(scale))), // RCA-EXC-2: at most 10^7.
+            _ => Err(crate::Error::Protocol(
+                format!("timen: invalid scale {scale}").into(),
+            )),
+        }
     }
 
     /// Construct a new `Time`

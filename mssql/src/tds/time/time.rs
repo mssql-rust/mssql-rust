@@ -120,10 +120,7 @@ fn to_nanos(time: Time) -> u64 {
 
 #[cfg(feature = "tds73")]
 fn time_to_wire(time: Time) -> super::Time {
-    super::Time {
-        increments: to_nanos(time) / 100,
-        scale: 7,
-    }
+    super::Time::from_nanoseconds(to_nanos(time))
 }
 
 #[cfg(feature = "tds73")]

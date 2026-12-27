@@ -263,6 +263,87 @@ mod date_and_time {
     const LEAP_DAY: u32 = 738_944;
     const LEAP_DAY_1900: u16 = 45_349;
 
+    #[cfg(any(feature = "time", feature = "jiff"))]
+    #[tokio::test]
+    async fn adapter_nanoseconds_round_once_in_bulk_and_tvp() -> mssql::Result<()> {
+        use mssql::{ProcParam, ToSql};
+        let mut conn = connect().await?;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let ty = format!("dbo.time_type_{suffix}");
+        let proc = format!("dbo.time_proc_{suffix}");
+        let columns = "(a time(7) NULL, b time(7) NOT NULL, c time(6) NULL, d time(6) NOT NULL)";
+        let select = "SELECT DATEPART(ns,a), DATEPART(ns,b), DATEPART(ns,c), DATEPART(ns,d)";
+        for sql in [
+            format!("CREATE TABLE #times {columns}"),
+            format!("CREATE TYPE {ty} AS TABLE {columns}"),
+            format!("CREATE PROCEDURE {proc} (@t {ty} READONLY) AS {select} FROM @t"),
+        ] {
+            conn.simple_query(sql).await?.into_results().await?;
+        }
+        let result = async {
+            let mut results = Vec::new();
+            for (ns, tick, micro) in [
+                (49_u32, 0, 0),
+                (50, 100, 0),
+                (99, 100, 0),
+                (100, 100, 0),
+                (151, 200, 0),
+                (499, 500, 0),
+                (500, 500, 1000),
+            ] {
+                #[cfg(feature = "time")]
+                let t = time::Time::from_hms_nano(0, 0, 0, ns).unwrap();
+                #[cfg(feature = "jiff")]
+                let j = jiff::civil::Time::new(0, 0, 0, i32::try_from(ns).unwrap()).unwrap();
+                for value in [
+                    #[cfg(feature = "time")]
+                    t.to_sql(),
+                    #[cfg(feature = "jiff")]
+                    j.to_sql(),
+                ] {
+                    let row = || {
+                        let mut row = TokenRow::new();
+                        for _ in 0..4 {
+                            row.push(value.clone());
+                        }
+                        row
+                    };
+                    let mut bulk = conn.bulk_insert("#times").await?;
+                    bulk.send(row()).await?;
+                    assert_eq!(bulk.finalize().await?.total()?, 1);
+                    let stored = conn
+                        .simple_query(format!("{select} FROM #times; DELETE FROM #times"))
+                        .await?
+                        .into_row()
+                        .await?
+                        .unwrap();
+                    let params = [ProcParam::table("@t", ty.as_str(), vec![row()])];
+                    let tvp = conn
+                        .call_procedure(proc.as_str(), &params)
+                        .await?
+                        .into_row()
+                        .await?
+                        .unwrap();
+                    for actual in [stored, tvp] {
+                        for (i, expected) in [tick, tick, micro, micro].into_iter().enumerate() {
+                            results.push((ns, i, actual.get::<i32, _>(i), expected));
+                        }
+                    }
+                }
+            }
+            Ok::<_, mssql::error::Error>(results)
+        }
+        .await;
+        conn.simple_query(format!("DROP PROCEDURE {proc}; DROP TYPE {ty}"))
+            .await?
+            .into_results()
+            .await?;
+        for (ns, i, actual, expected) in result? {
+            assert_eq!(actual, Some(expected), "{ns} ns, column {i}");
+        }
+        Ok(())
+    }
+
     fn at(hms: (u64, u64, u64), fraction: u64) -> Time {
         let (h, m, s) = hms;
         Time::new((h * 3600 + m * 60 + s) * 10_000_000 + fraction, 7)

@@ -261,6 +261,8 @@ pub(crate) fn encode(dst: &mut bytes::BytesMut, value: ColumnData<'_>) -> crate:
         )
     };
 
+    #[cfg(feature = "tds73")]
+    let value = value.into_wire_precision()?;
     let mut body = bytes::BytesMut::new();
     let fixed = |body: &mut bytes::BytesMut, ty: FixedLenType| {
         body.put_u8(u8::from(ty));
