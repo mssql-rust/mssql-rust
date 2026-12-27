@@ -92,6 +92,7 @@ impl<'a> ColumnData<'a> {
             Self::DateTimeOffset(Some(dto)) if dto.datetime2().time().scale() == 9 => {
                 Self::DateTimeOffset(Some(datetimeoffset_at_column_scale(dto, 7)?))
             }
+            Self::DateTimeOffset(Some(dto)) => Self::DateTimeOffset(Some(dto.checked()?)),
             other => other,
         })
     }
@@ -318,32 +319,12 @@ pub(super) fn datetimeoffset_at_column_scale(
     dto: DateTimeOffset,
     column_scale: usize,
 ) -> crate::Result<DateTimeOffset> {
-    let offset = dto.offset();
-    if !(-840..=840).contains(&offset) {
-        return Err(out_of_range("datetimeoffset"));
-    }
-    // BULK-9: a UTC instant can fit while its displayed date does not.
-    check_local_date(dto.datetime2(), offset)?;
+    let invalid = |_| out_of_range("datetimeoffset");
+    dto.checked().map_err(invalid)?;
     let rounded = datetime2_at_column_scale(dto.datetime2(), column_scale)?;
-    check_local_date(rounded, offset)?;
-    Ok(DateTimeOffset::new(rounded, offset))
-}
-
-#[cfg(feature = "tds73")]
-fn check_local_date(dt: DateTime2, offset: i16) -> crate::Result<()> {
-    let per_second = Time::source_units_per_second(dt.time().scale())?;
-    let seconds = dt
-        .time()
-        .increments()
-        .checked_div(per_second)
-        .and_then(|s| i64::try_from(s).ok())
-        .and_then(|s| s.checked_add(i64::from(offset).checked_mul(60)?))
-        .ok_or_else(|| out_of_range("datetimeoffset"))?;
-    match dt.date().days() {
-        0 if seconds < 0 => Err(out_of_range("datetimeoffset")),
-        LAST_DAY if seconds >= 86_400 => Err(out_of_range("datetimeoffset")),
-        _ => Ok(()),
-    }
+    DateTimeOffset::new(rounded, dto.offset())
+        .checked()
+        .map_err(invalid)
 }
 
 /// Days since 1900-01-01.

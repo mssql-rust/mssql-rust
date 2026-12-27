@@ -138,10 +138,11 @@ fn offset_to_dto(odt: OffsetDateTime) -> crate::Result<super::DateTimeOffset> {
                 .into(),
         )
     })?;
-    Ok(super::DateTimeOffset::new(
+    super::DateTimeOffset::new(
         datetime_to_dt2(PrimitiveDateTime::new(utc.date(), utc.time()))?,
         offset,
-    ))
+    )
+    .checked()
 }
 
 // A value that cannot be represented (a date before 0001-01-01, or a UTC
@@ -314,6 +315,16 @@ mod tests {
             PrimitiveDateTime::new(day(1, Month::January, 1), Time::from_hms(0, 30, 0).unwrap())
                 .assume_offset(UtcOffset::from_hms(1, 0, 0).unwrap());
         assert!(matches!(odt.to_sql(), ColumnData::Invalid(_)));
+    }
+
+    #[test]
+    fn local_date_outside_sql_range_is_invalid_even_when_utc_fits() {
+        let local = PrimitiveDateTime::new(
+            day(0, Month::December, 31),
+            Time::from_hms(23, 30, 0).unwrap(),
+        )
+        .assume_offset(UtcOffset::from_hms(-1, 0, 0).unwrap());
+        assert!(matches!(local.to_sql(), ColumnData::Invalid(_)));
     }
 
     #[test]

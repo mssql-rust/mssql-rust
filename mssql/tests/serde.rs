@@ -230,6 +230,8 @@ fn out_of_range_values_are_refused() {
         ]);
         refused::<DateTime2>(&[r#"{"date":4294967295,"time":{"increments":0,"scale":0}}"#]);
         refused::<DateTimeOffset>(&[
+            r#"{"datetime2":{"date":0,"time":{"increments":1800,"scale":0}},"offset":-60}"#,
+            r#"{"datetime2":{"date":3652058,"time":{"increments":84600,"scale":0}},"offset":60}"#,
             r#"{"datetime2":{"date":1,"time":{"increments":0,"scale":0}},"offset":841}"#,
             r#"{"datetime2":{"date":1,"time":{"increments":0,"scale":0}},"offset":-841}"#,
         ]);
@@ -272,7 +274,7 @@ fn values_at_their_limits_round_trip() {
     #[cfg(feature = "tds73")]
     {
         let time = Time::new(863_999_999_999, 7);
-        let value = DateTimeOffset::new(DateTime2::new(Date::new(3_652_058), time), 840);
+        let value = DateTimeOffset::new(DateTime2::new(Date::new(3_652_058), time), -840);
         assert_eq!(value, json_round_trip(&value));
     }
 }

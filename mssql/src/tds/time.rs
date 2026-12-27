@@ -715,13 +715,7 @@ impl TryFrom<UncheckedDateTimeOffset> for DateTimeOffset {
 
     fn try_from(unchecked: UncheckedDateTimeOffset) -> crate::Result<Self> {
         let UncheckedDateTimeOffset { datetime2, offset } = unchecked;
-        // -14:00..=+14:00, in minutes.
-        if !(-840..=840).contains(&offset) {
-            return Err(crate::Error::Conversion(
-                "datetimeoffset offset out of range".into(),
-            ));
-        }
-        Ok(Self::new(datetime2, offset))
+        Self::new(datetime2, offset).checked()
     }
 }
 
@@ -732,6 +726,33 @@ impl DateTimeOffset {
     /// number of minutes from UTC.
     pub fn new(datetime2: DateTime2, offset: i16) -> Self {
         Self { datetime2, offset }
+    }
+
+    /// SQL Server checks the date in both UTC and local time. Offsets
+    /// have whole-minute precision, so whole seconds suffice at midnight.
+    pub(crate) fn checked(self) -> crate::Result<Self> {
+        let invalid = || crate::Error::Conversion("datetimeoffset out of range".into());
+        let time = self.datetime2.time();
+        let day = self.datetime2.date().days();
+        let units = Time::source_units_per_second(time.scale())?;
+        let utc = time
+            .increments()
+            .checked_div(units)
+            .and_then(|s| i64::try_from(s).ok())
+            .ok_or_else(invalid)?;
+        let local = i64::from(self.offset)
+            .checked_mul(60)
+            .and_then(|offset| utc.checked_add(offset))
+            .ok_or_else(invalid)?;
+        if !(-840..=840).contains(&self.offset)
+            || day > 3_652_058
+            || utc >= 86_400
+            || (day == 0 && local < 0)
+            || (day == 3_652_058 && local >= 86_400)
+        {
+            return Err(invalid());
+        }
+        Ok(self)
     }
 
     /// The date and time part.
@@ -751,7 +772,9 @@ impl DateTimeOffset {
         let datetime2 = DateTime2::decode(src, n, usize::from(rlen)).await?;
         let offset = src.read_i16_le().await?;
 
-        Ok(Self { datetime2, offset })
+        Self::new(datetime2, offset)
+            .checked()
+            .map_err(|_| crate::Error::Protocol("datetimeoffset out of range".into()))
     }
 }
 
@@ -917,6 +940,27 @@ mod coverage_tests {
             let dto = DateTimeOffset::new(DateTime2::new(Date::new(3), Time::new(4, 0)), -60);
             assert_eq!(dto.offset(), -60);
             assert_eq!(dto.datetime2().date().days(), 3);
+        }
+    }
+
+    #[cfg(feature = "tds73")]
+    #[tokio::test]
+    async fn offset_decode_checks_utc_and_local_dates() {
+        for (day, secs, offset, valid) in [
+            (0u32, 3599u32, -60i16, false),
+            (0, 3600, -60, true),
+            (3_652_058, 82799, 60, true),
+            (3_652_058, 82800, 60, false),
+            (3_652_059, 0, 0, false),
+            (1, 86400, 0, false),
+            (1, 0, 841, false),
+        ] {
+            let mut buf = BytesMut::new();
+            buf.extend_from_slice(&secs.to_le_bytes()[..3]);
+            buf.extend_from_slice(&day.to_le_bytes()[..3]);
+            buf.extend_from_slice(&offset.to_le_bytes());
+            let result = DateTimeOffset::decode(&mut buf.into_sql_read_bytes(), 0, 3).await;
+            assert_eq!(result.is_ok(), valid);
         }
     }
 

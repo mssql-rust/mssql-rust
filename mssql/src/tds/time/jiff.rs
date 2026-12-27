@@ -121,10 +121,7 @@ fn timestamp_to_dt2(ts: &Timestamp) -> crate::Result<DateTime2> {
 #[cfg(feature = "tds73")]
 fn zoned_to_dto(z: &ZonedDateTime) -> crate::Result<DateTimeOffset> {
     let offset = super::try_offset_minutes(z.offset().seconds())?;
-    Ok(DateTimeOffset::new(
-        timestamp_to_dt2(&z.timestamp())?,
-        offset,
-    ))
+    DateTimeOffset::new(timestamp_to_dt2(&z.timestamp())?, offset).checked()
 }
 
 #[cfg(feature = "tds73")]

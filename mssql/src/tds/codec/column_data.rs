@@ -1526,6 +1526,22 @@ mod tests {
 
     #[cfg(feature = "tds73")]
     #[test]
+    fn local_date_must_fit_before_rpc_writes_any_bytes() {
+        for (day, seconds, offset) in [(0, 1800, -60), (3_652_058, 84600, 60)] {
+            let dto = DateTimeOffset::new(
+                DateTime2::new(Date::new(day), Time::new(seconds, 0)),
+                offset,
+            );
+            let mut bytes = BytesMut::new();
+            assert!(ColumnData::DateTimeOffset(Some(dto))
+                .encode(&mut BytesMutWithTypeInfo::new(&mut bytes))
+                .is_err());
+            assert!(bytes.is_empty());
+        }
+    }
+
+    #[cfg(feature = "tds73")]
+    #[test]
     fn nanoseconds_round_once_for_rpc_and_sql_variant() {
         let last = Time::new(86_400_000_000_000 - 50, 9);
         let midnight = Time::new(0, 7);
