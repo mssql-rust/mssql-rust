@@ -250,6 +250,14 @@ The encryption levels can be set when connecting to the database — see
 `Strict`, which pairs well with `host_name_in_certificate` since
 `trust_cert()` would otherwise defeat the protection Strict mode is for.
 
+With rustls, a completed handshake emits the tracing counter
+`monotonic_counter.mssql.tls.handshakes` at INFO. The
+`tls.key_exchange_group` field distinguishes hybrid and classical groups.
+It is `None` when rustls reports no group. The event omits peer addresses
+and credentials. Collect it with a tracing subscriber that supports metrics.
+Run `sh scripts/check-dependencies.sh` to compare the resolved all-target
+production graph with the [dependency inventory](scripts/dependency-inventory.txt).
+
 ## Authentication
 
 In ADO.NET and JDBC strings, omit `IntegratedSecurity` or set it to

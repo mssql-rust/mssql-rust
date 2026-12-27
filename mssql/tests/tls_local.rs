@@ -135,6 +135,46 @@ async fn strict_handshake_is_raw_tls_with_tds8_alpn() {
 /// spec/post-quantum-cryptography.
 #[tokio::test]
 async fn default_provider_negotiates_the_post_quantum_hybrid() {
+    use tracing::{span, Event, Metadata, Subscriber};
+
+    #[derive(Default)]
+    struct Metrics(std::sync::Mutex<Vec<(String, String)>>);
+
+    impl Subscriber for Metrics {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            meta.is_event()
+        }
+        fn event(&self, event: &Event<'_>) {
+            if event
+                .metadata()
+                .fields()
+                .field("monotonic_counter.mssql.tls.handshakes")
+                .is_some()
+            {
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        if field.name() != "message" {
+                            self.0
+                                .lock()
+                                .unwrap()
+                                .push((field.name().to_owned(), format!("{value:?}")));
+                        }
+                    },
+                );
+            }
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            unreachable!()
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let metrics = Arc::new(Metrics::default());
+    let _guard = tracing::subscriber::set_default(metrics.clone());
     let (port, seen) = serve_once(false).await;
     let _ = connect_strict(port, false).await;
     let seen = seen.await.unwrap();
@@ -144,6 +184,10 @@ async fn default_provider_negotiates_the_post_quantum_hybrid() {
         Some(rustls::NamedGroup::X25519MLKEM768),
         "{seen:?}"
     );
+    let fields = metrics.0.lock().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert!(fields.contains(&("monotonic_counter.mssql.tls.handshakes".into(), "1".into())));
+    assert!(fields.contains(&("tls.key_exchange_group".into(), format!("{:?}", seen.group))));
 }
 
 #[tokio::test]

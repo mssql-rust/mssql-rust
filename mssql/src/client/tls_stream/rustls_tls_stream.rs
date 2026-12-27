@@ -454,6 +454,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
             .await
             .map_err(|e| map_handshake_error(e, &config.trust))?;
 
+        // One measurement per completed handshake, including classical
+        // fallback and resumptions where no fresh group is available.
+        let group = tls_stream
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name());
+        event!(
+            Level::INFO,
+            monotonic_counter.mssql.tls.handshakes = 1_u64,
+            tls.key_exchange_group = ?group,
+            "TLS handshake complete"
+        );
         Ok(TlsStream(tls_stream.compat()))
     }
 
