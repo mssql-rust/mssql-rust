@@ -102,7 +102,7 @@ features = [
 
 [target.'cfg(unix)'.dependencies]
 libgssapi = { version = "0.11.0", optional = true, default-features = false }
-sspi = { version = "0.23.1", optional = true }
+sspi = { version = "0.24.0", optional = true }
 
 [dependencies.async-native-tls]
 version = "0.6"
@@ -163,7 +163,7 @@ version = "1.43"
 optional = true
 
 [dependencies.bigdecimal_]
-version = "0.3"
+version = "0.4.11"
 optional = true
 package = "bigdecimal"
 

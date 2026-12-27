@@ -21,6 +21,7 @@ rustls-native-certs
 rustls-pki-types
 rustls-webpki
 schannel
+secrecy
 security-framework
 security-framework-sys
 sspi
@@ -175,6 +176,7 @@ jobserver
 js-sys
 libc
 libloading
+libm
 linux-raw-sys
 litemap
 log
