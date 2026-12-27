@@ -275,36 +275,37 @@ impl Display for Numeric {
 
 impl Eq for Numeric {}
 
-/// Rounds `value` to the nearest `f64`. `From<Numeric> for f64` is a public,
-/// infallible conversion whose documented meaning is "the nearest float", so
-/// the rounding of magnitudes above 2^53 is that API's contract, not a
-/// silent loss (the caller opts into a float by asking for one).
-fn i128_to_f64(value: i128) -> f64 {
-    #[expect(
-        clippy::as_conversions,
-        reason = "RCA-EXC-2: infallible public `From<Numeric> for f64`; rounding to the nearest f64 is its documented meaning"
-    )]
-    let float = value as f64;
-    float
-}
-
+/// Round once to the nearest binary64 value, including ties to even.
 impl From<Numeric> for f64 {
-    fn from(n: Numeric) -> f64 {
-        i128_to_f64(n.dec_part()) / i128_to_f64(n.pow_scale()) + i128_to_f64(n.int_part())
+    fn from(n: Numeric) -> Self {
+        // Rust's decimal parser rounds the entire significand. Converting the
+        // parts separately introduces a second rounding step even for 1.14.
+        // RCA-EXC-2: an i128 followed by e- and a scale in 0..=38 always
+        // forms a valid finite decimal in the range of f64.
+        format!("{}e-{}", n.value, n.scale)
+            .parse()
+            .expect("integer significand and decimal scale form a valid float")
     }
 }
 
-impl From<Numeric> for i128 {
-    fn from(n: Numeric) -> i128 {
-        n.int_part()
+/// Exact conversion. Use [`Numeric::int_part`] to explicitly discard a fraction.
+impl TryFrom<Numeric> for i128 {
+    type Error = Error;
+
+    fn try_from(n: Numeric) -> crate::Result<Self> {
+        n.try_rescale(0).map(|whole| whole.value).ok_or_else(|| {
+            Error::Conversion("cannot convert fractional Numeric to an integer".into())
+        })
     }
 }
 
-impl From<Numeric> for u128 {
-    fn from(n: Numeric) -> u128 {
-        // Two's-complement reinterpretation, as the former `as u128` did:
-        // a negative integer part yields the same bit pattern as before.
-        u128::from_le_bytes(n.int_part().to_le_bytes())
+/// Exact conversion. Negative and fractional values are rejected.
+impl TryFrom<Numeric> for u128 {
+    type Error = Error;
+
+    fn try_from(n: Numeric) -> crate::Result<Self> {
+        Self::try_from(i128::try_from(n)?)
+            .map_err(|_| Error::Conversion("cannot convert negative Numeric to u128".into()))
     }
 }
 
@@ -531,11 +532,30 @@ mod tests {
     }
 
     #[test]
-    fn integer_part_of_a_negative_numeric_keeps_its_bit_pattern() {
-        let n = Numeric::new_with_scale(-5, 0);
-        assert_eq!(u128::from(n), u128::MAX - 4);
-        assert_eq!(i128::from(n), -5);
-        assert_eq!(f64::from(Numeric::new_with_scale(-125, 2)), -1.25);
+    fn numeric_integer_conversions_are_exact() {
+        for n in [
+            Numeric::new_with_scale(-5, 0),
+            Numeric::new_with_scale(-500, 2),
+        ] {
+            assert!(u128::try_from(n).is_err());
+            assert_eq!(i128::try_from(n).unwrap(), -5);
+        }
+        for n in [
+            Numeric::new_with_scale(125, 2),
+            Numeric::new_with_scale(-1, 38),
+        ] {
+            assert!(i128::try_from(n).is_err());
+            assert!(u128::try_from(n).is_err());
+        }
+        assert_eq!(
+            i128::try_from(Numeric::new_with_scale(i128::MIN, 0)).unwrap(),
+            i128::MIN
+        );
+        assert_eq!(u128::try_from(Numeric::new_with_scale(0, 38)).unwrap(), 0);
+        assert_eq!(
+            u128::try_from(Numeric::new_with_scale(1200, 2)).unwrap(),
+            12
+        );
     }
 
     #[test]
@@ -650,7 +670,19 @@ mod tests {
 
     #[test]
     fn numeric_to_f64() {
-        assert_eq!(f64::from(Numeric::new_with_scale(57705, 2)), 577.05);
+        for (value, scale, expected) in [
+            (114, 2, 1.14_f64),
+            (-114, 2, -1.14),
+            (57705, 2, 577.05),
+            (-125, 2, -1.25),
+            (1, 38, 1e-38),
+            (9_007_199_254_740_993, 0, 9_007_199_254_740_992.0),
+        ] {
+            assert_eq!(
+                f64::from(Numeric::new_with_scale(value, scale)).to_bits(),
+                expected.to_bits()
+            );
+        }
     }
 
     #[test]
@@ -895,8 +927,8 @@ mod tests {
     #[test]
     fn integer_conversions_and_decimal_type_errors_are_explicit() {
         let value = Numeric::new_with_scale(1234, 2);
-        assert_eq!(i128::from(value), 12);
-        assert_eq!(u128::from(value), 12);
+        assert!(i128::try_from(value).is_err());
+        assert!(u128::try_from(value).is_err());
 
         #[cfg(all(feature = "rust_decimal", feature = "tds73"))]
         {
