@@ -307,9 +307,12 @@ mod tests {
     #[test]
     fn borrowed_vectors_convert_without_a_copy() {
         let vector = Vector::new(vec![1.0, 2.0]).unwrap();
-        let expected = ColumnData::Vector(Some(Cow::Borrowed(&vector)));
-        assert_eq!((&vector).into_sql(), expected);
-        assert_eq!(Some(&vector).into_sql(), expected);
+        for value in [(&vector).into_sql(), Some(&vector).into_sql()] {
+            let ColumnData::Vector(Some(Cow::Borrowed(actual))) = value else {
+                panic!("expected a borrowed vector");
+            };
+            assert!(std::ptr::eq(actual, &vector));
+        }
         assert_eq!(None::<&Vector>.into_sql(), ColumnData::Vector(None));
     }
 }
