@@ -22,6 +22,26 @@ async fn connect(conn_str: &str) -> Conn {
     Client::connect(config, tcp.compat_write()).await.unwrap()
 }
 
+async fn select_one(conn: &mut Conn) -> mssql::Row {
+    conn.simple_query("SELECT 1")
+        .await
+        .unwrap()
+        .into_row()
+        .await
+        .unwrap()
+        .expect("benchmark query returned no row")
+}
+
+async fn parameterized(conn: &mut Conn) -> mssql::Row {
+    conn.query("SELECT @P1 + @P2, @P3", &[&1i32, &2i32, &"text"])
+        .await
+        .unwrap()
+        .into_row()
+        .await
+        .unwrap()
+        .expect("benchmark query returned no row")
+}
+
 const STREAM_SQL: &str = "SELECT TOP 10000 a.object_id, a.name, \
      CAST(a.create_date AS DATETIME2), CAST(a.object_id AS DECIMAL(18,2)) \
      FROM sys.all_objects a CROSS JOIN sys.all_objects b";
@@ -46,6 +66,13 @@ fn live(c: &mut Criterion) {
     let rt = Runtime::new().unwrap();
     let mut conn = rt.block_on(connect(&conn_str));
 
+    rt.block_on(async {
+        assert_eq!(select_one(&mut conn).await.get::<i32, _>(0), Some(1));
+        let row = parameterized(&mut conn).await;
+        assert_eq!(row.get::<i32, _>(0), Some(3));
+        assert_eq!(row.get::<&str, _>(1), Some("text"));
+    });
+
     c.bench_function("live/connect_and_login", |b| {
         b.iter_custom(|iters| {
             rt.block_on(async {
@@ -63,12 +90,7 @@ fn live(c: &mut Criterion) {
             rt.block_on(async {
                 let start = Instant::now();
                 for _ in 0..iters {
-                    conn.simple_query("SELECT 1")
-                        .await
-                        .unwrap()
-                        .into_row()
-                        .await
-                        .unwrap();
+                    select_one(&mut conn).await;
                 }
                 start.elapsed()
             })
@@ -80,12 +102,7 @@ fn live(c: &mut Criterion) {
             rt.block_on(async {
                 let start = Instant::now();
                 for _ in 0..iters {
-                    conn.query("SELECT @P1 + @P2, @P3", &[&1i32, &2i32, &"text"])
-                        .await
-                        .unwrap()
-                        .into_row()
-                        .await
-                        .unwrap();
+                    parameterized(&mut conn).await;
                 }
                 start.elapsed()
             })
