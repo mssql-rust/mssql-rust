@@ -5,9 +5,7 @@ use futures_util::io::{AsyncRead, AsyncWrite};
 /// ("strict" encryption) connection during the TLS handshake. Requesting
 /// it is optional - SQL Server infers TDS 8.0 purely from receiving a TLS
 /// ClientHello before any TDS bytes at all (see
-/// [`crate::EncryptionLevel::Strict`]) - but the rustls and native-tls
-/// backends request it anyway, as documented practice; vendored-openssl
-/// just logs that it can't.
+/// [`crate::EncryptionLevel::Strict`]). All three backends request it.
 ///
 /// Gated so it's only compiled where a backend that uses it is the active
 /// one: rustls wins the backend priority order (`rustls` /
