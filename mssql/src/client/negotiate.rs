@@ -83,7 +83,12 @@ fn wide(s: &str) -> Vec<u16> {
 /// which is what `SEC_WINNT_AUTH_IDENTITY_W` counts.
 fn wide_with_len(s: &str, what: &str) -> crate::Result<(Vec<u16>, u32)> {
     let buf = wide(s);
-    let len = to_u32(buf.len().saturating_sub(1), what)?;
+    let len = to_u32(
+        buf.len()
+            .checked_sub(1)
+            .ok_or_else(crate::num::overflow_for("sspi_identity_length"))?,
+        what,
+    )?;
     Ok((buf, len))
 }
 
@@ -173,7 +178,10 @@ impl Negotiate {
     /// The next token: the first with `None`, then one for each token the
     /// server sent.
     pub(crate) fn step(&mut self, input: Option<&[u8]>) -> crate::Result<Step> {
-        self.rounds = self.rounds.saturating_add(1);
+        self.rounds = self
+            .rounds
+            .checked_add(1)
+            .ok_or_else(crate::num::overflow_for("sspi_rounds"))?;
         if self.rounds > MAX_ROUNDS {
             return Err(crate::Error::Protocol(
                 format!("SSPI Negotiate did not complete in {MAX_ROUNDS} rounds").into(),

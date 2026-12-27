@@ -64,6 +64,10 @@ jobs:
           workspaces: "mssql -> target"
       - name: Install dependencies
         run: "$GITHUB_WORKSPACE/.github/scripts/install-linux-deps.sh"
+      - name: Check production arithmetic and dependency inventory
+        run: |
+          python3 scripts/check-arithmetic.py
+          sh scripts/check-dependencies.sh
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
