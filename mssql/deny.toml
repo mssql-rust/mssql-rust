@@ -6,10 +6,8 @@
 all-features = true
 
 [advisories]
-# Every ignore is a documented, accepted risk; see .cargo/audit.toml for the
-# RSA justification. Remove an entry as soon as it no longer applies.
+# Remove an exception as soon as it no longer applies.
 ignore = [
-  { id = "RUSTSEC-2023-0071", reason = "rsa via sspi/picky; sspi-rs only uses NTLM, which never touches RSA" },
   { id = "RUSTSEC-2026-0441", reason = "pin-utils (unmaintained, not vulnerable) via sspi's async-dnssd; no maintained release drops it" },
 ]
 
