@@ -33,6 +33,17 @@ exactly one acknowledgement.
   at each await point of the drain. A live test MUST cancel two or more
   requests in a row and check that later queries get their own results.
 
+## Verification on 2026-12-27
+
+The earlier assessment missed two cases in the [December 26 audit](../../../docs/audits/2026-12-26.md).
+For C-1, `interrupted_bulk_send_cannot_be_resumed_or_finalized` interrupts
+a packet after its first byte. Both ways to reuse the request now fail
+without further writes and the connection stays broken. This test uses
+a scripted transport. For C-2, a rejected savepoint or RPC name leaves
+zero bytes on the in-memory transport, including after the next drain.
+Live SQL Server 2022 (16.0.4335.5) passed the follow-up queries,
+between-row abandonment and repeated-cancellation tests.
+
 ## Conformance on 2026-12-22
 
 - CANCEL-1 to CANCEL-6: conform. `Connection::attention_due` holds the

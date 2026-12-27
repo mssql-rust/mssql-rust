@@ -377,14 +377,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         E: Sized + Encode<BytesMut>,
     {
         self.ensure_not_poisoned()?;
-        self.flushed = false;
         let packet_size = self.context.payload_size()?;
 
         let mut payload = BytesMut::new();
         item.encode(&mut payload)?;
 
-        // Encoding happened before anything was written, so an encode error
-        // above leaves the connection clean.
+        // Only write_to_wire marks a response pending. A local encoding
+        // error must leave the next drain with nothing to cancel.
         self.poisoned = true;
 
         let mut first_packet = true;
@@ -1544,6 +1543,70 @@ mod timeout_tests {
         }
         fn poll_close(self: Pin<&mut Self>, _: &mut task::Context<'_>) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_bulk_send_cannot_be_resumed_or_finalized() {
+        use crate::{BulkLoadRequest, ColumnData, TokenRow};
+        use futures_util::FutureExt;
+
+        for finalize in [false, true] {
+            let mut connection = Connection {
+                transport: Framed::new(
+                    MaybeTlsStream::Raw(StutteringIo {
+                        script: packet(true, &done(0)).into(),
+                        written: Vec::new(),
+                        ready: false,
+                    }),
+                    PacketCodec,
+                ),
+                flushed: true,
+                context: Context::new(),
+                buf: BytesMut::new(),
+                poisoned: false,
+                command_desync: Arc::new(AtomicBool::new(false)),
+                attention_due: None,
+            };
+            connection.context.set_packet_size(512);
+            let column = MetaDataColumn {
+                col_name: "v".into(),
+                base: BaseMetaDataColumn {
+                    flags: BitFlags::empty(),
+                    ty: TypeInfo::FixedLen(FixedLenType::Int4),
+                },
+            };
+            let mut req = BulkLoadRequest::new(&mut connection, vec![column], "t").unwrap();
+            let row = || {
+                let mut row = TokenRow::new();
+                row.push(ColumnData::I32(Some(1)));
+                row
+            };
+            // The first packet writes one byte then stalls. Drop only the future.
+            assert!((0..128).any(|_| match req.send(row()).now_or_never() {
+                None => true,
+                Some(result) => {
+                    result.unwrap();
+                    false
+                }
+            }));
+            let result = if finalize {
+                req.finalize().await.map(|_| ())
+            } else {
+                let result = req.send(row()).await;
+                drop(req);
+                result
+            };
+            assert!(
+                matches!(result, Err(crate::Error::Protocol(_))),
+                "{result:?}"
+            );
+            assert!(connection.is_broken());
+            #[allow(irrefutable_let_patterns)]
+            let MaybeTlsStream::Raw(io) = std::ops::Deref::deref(&connection.transport) else {
+                unreachable!()
+            };
+            assert_eq!(io.written.len(), 1);
         }
     }
 

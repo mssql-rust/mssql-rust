@@ -52,6 +52,9 @@ where
 
     /// Adds a new row to the bulk insert, flushing only when having a full packet of data.
     ///
+    /// If a send is cancelled mid-write, discard the request and connection.
+    /// A partially sent packet cannot be resumed.
+    ///
     /// # Warning
     ///
     /// After the last row, [`finalize`] must be called to flush the buffered
@@ -59,6 +62,7 @@ where
     ///
     /// [`finalize`]: #method.finalize
     pub async fn send(&mut self, row: TokenRow<'a>) -> crate::Result<()> {
+        self.connection.ensure_not_poisoned()?;
         // A row that fails to encode partway (e.g. a smallmoney out of range,
         // or a Numeric that can't be rescaled) used to leave its partial
         // bytes in the buffer, to be flushed later and desync the bulk-load
@@ -87,6 +91,7 @@ where
     /// pending data and to get the server actually to store the rows to the
     /// table.
     pub async fn finalize(mut self) -> crate::Result<ExecuteResult> {
+        self.connection.ensure_not_poisoned()?;
         TokenDone::default().encode(&mut self.buf)?;
         self.write_packets().await?;
 

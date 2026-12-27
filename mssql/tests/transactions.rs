@@ -35,6 +35,25 @@ async fn new_table(conn: &mut Client) -> mssql::Result<String> {
 }
 
 #[tokio::test]
+async fn local_encoding_errors_allow_the_next_query() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    conn.begin_transaction().await?;
+    assert!(matches!(
+        conn.save_transaction("a".repeat(128)).await,
+        Err(mssql::error::Error::Conversion(_))
+    ));
+    assert_eq!(scalar(&mut conn, "SELECT @@TRANCOUNT").await?, 1);
+    conn.rollback_transaction().await?;
+    let params = [mssql::ProcParam::input("a".repeat(256), &1i32)];
+    assert!(matches!(
+        conn.call_procedure("p", &params).await,
+        Err(mssql::error::Error::Conversion(_))
+    ));
+    assert_eq!(scalar(&mut conn, "SELECT 42").await?, 42);
+    Ok(())
+}
+
+#[tokio::test]
 async fn commit_keeps_and_rollback_discards() -> mssql::Result<()> {
     let mut conn = connect().await?;
     let table = new_table(&mut conn).await?;

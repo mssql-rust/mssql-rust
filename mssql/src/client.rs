@@ -1894,6 +1894,24 @@ mod invalid_value_tests {
     }
 
     #[tokio::test]
+    async fn local_encoding_errors_leave_no_response_to_cancel() {
+        let mut client = client();
+        assert!(matches!(
+            client.save_transaction("a".repeat(128)).await,
+            Err(crate::Error::Conversion(_))
+        ));
+        client.connection.flush_stream().await.unwrap();
+        let params = [ProcParam::input("a".repeat(256), &1i32)];
+        assert!(matches!(
+            client.call_procedure("p", &params).await,
+            Err(crate::Error::Conversion(_))
+        ));
+        client.connection.flush_stream().await.unwrap();
+        assert_eq!(client.connection.bytes_written(), 0);
+        assert!(!client.is_broken());
+    }
+
+    #[tokio::test]
     async fn execute_rejects_an_invalid_parameter() {
         let mut client = client();
         let bad = invalid();
