@@ -29,40 +29,43 @@ where
         _ => {
             let len = src.read_u64_le().await?;
 
-            let mut data = match len {
-                // NULL
-                0xffffffffffffffff => return Ok(None),
-                // Unknown size
-                0xfffffffffffffffe => Vec::new(),
-                // Known size. `len` is an untrusted 64-bit wire value: cap the
-                // up-front reservation (a value near u64::MAX used to be a
-                // capacity-overflow panic, and anything large an OOM abort).
-                _ => Vec::with_capacity(
-                    // Fallback: MAX_PREALLOC - the reservation is capped at
-                    // MAX_PREALLOC by design, so a length that does not even
-                    // fit `usize` is simply "more than the cap".
-                    usize::try_from(len).map_or(crate::sql_read_bytes::MAX_PREALLOC, |len| {
-                        len.min(crate::sql_read_bytes::MAX_PREALLOC)
-                    }),
-                ),
+            let declared: Option<usize> = match len {
+                u64::MAX => return Ok(None),
+                0xffff_ffff_ffff_fffe => None,
+                _ => Some(crate::num::convert_wire(len, "plp_length")?),
             };
+            let mut data = Vec::with_capacity(
+                declared
+                    .unwrap_or(0)
+                    .min(crate::sql_read_bytes::MAX_PREALLOC),
+            );
 
             loop {
                 let chunk_size: usize =
                     crate::num::convert_wire(src.read_u32_le().await?, "plp_chunk_size")?;
 
                 if chunk_size == 0 {
-                    break; // found a sentinel, we're done
+                    if declared.is_some_and(|total| total != data.len()) {
+                        return Err(crate::Error::Protocol(
+                            "PLP value shorter than declared length".into(),
+                        ));
+                    }
+                    break;
                 }
 
                 // The chunk count of an "unknown length" PLP value is unbounded
                 // on the wire, so cap the running total.
                 // A total that overflows `usize` is also over the cap.
-                let over_cap = data
+                let next = data
                     .len()
                     .checked_add(chunk_size)
-                    .is_none_or(|total| total > super::MAX_PLP_SIZE);
-                if over_cap {
+                    .ok_or_else(|| crate::Error::Protocol("PLP length overflow".into()))?;
+                if declared.is_some_and(|total| next > total) {
+                    return Err(crate::Error::Protocol(
+                        "PLP chunk exceeds declared length".into(),
+                    ));
+                }
+                if next > super::MAX_PLP_SIZE {
                     return Err(crate::Error::Protocol(
                         format!(
                             "PLP value exceeds the maximum supported size of {} bytes",
@@ -89,6 +92,25 @@ mod tests {
     use super::decode;
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
     use bytes::{BufMut, BytesMut};
+
+    #[tokio::test]
+    async fn declared_total_must_match_all_chunks() {
+        for total in [2, 3, 4, u64::MAX - 1, u64::MAX] {
+            let mut buf = BytesMut::new();
+            buf.put_u64_le(total);
+            buf.put_u32_le(1);
+            buf.put_slice(b"a");
+            buf.put_u32_le(2);
+            buf.put_slice(b"bc");
+            buf.put_u32_le(0);
+            let result = decode(&mut buf.into_sql_read_bytes(), 0xffff).await;
+            match total {
+                2 | 4 => assert!(matches!(result, Err(crate::Error::Protocol(_)))),
+                u64::MAX => assert_eq!(result.unwrap(), None),
+                _ => assert_eq!(result.unwrap().unwrap(), b"abc"),
+            }
+        }
+    }
 
     // A known-length PLP header claiming ~u64::MAX bytes used to hit a
     // `Vec::with_capacity` capacity-overflow panic (or an OOM abort); a
