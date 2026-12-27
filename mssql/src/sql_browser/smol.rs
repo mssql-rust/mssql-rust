@@ -17,6 +17,7 @@ impl SqlBrowser for TcpStream {
     /// when on a Windows paltform with the `sql-browser-tokio` feature
     /// enabled. Please see the crate examples for more detailed examples.
     async fn connect_named(builder: &Config) -> crate::Result<Self> {
+        builder.validate_port()?;
         let addrs = resolve(builder.get_addr()).await?;
         let mut first_error = None;
 

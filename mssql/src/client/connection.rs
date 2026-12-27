@@ -109,6 +109,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// Creates a new connection. The handshake (PRELOGIN, TLS and login) is
     /// bounded by [`Config::handshake_timeout`].
     pub(crate) async fn connect(config: Config, tcp_stream: S) -> crate::Result<Connection<S>> {
+        config.validate_port()?;
         let handshake_timeout = config.handshake_timeout;
         with_optional_timeout(handshake_timeout, Self::establish(config, tcp_stream)).await
     }

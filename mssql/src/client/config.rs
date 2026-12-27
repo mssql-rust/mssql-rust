@@ -219,11 +219,20 @@ impl Config {
         self.host = Some(host.to_string());
     }
 
-    /// The server port.
+    /// The server port. Port zero is rejected before connection setup.
     ///
     /// - Defaults to `1433`.
     pub fn port(&mut self, port: u16) {
         self.port = Some(port);
+    }
+
+    pub(crate) fn validate_port(&self) -> crate::Result<()> {
+        if self.port == Some(0) {
+            return Err(crate::Error::Conversion(
+                "Server port must be in 1..=65535".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// The database to connect to.
@@ -934,6 +943,7 @@ impl Config {
 
         if let Some(port) = server.port {
             builder.port(port);
+            builder.validate_port()?;
         }
 
         if let Some(instance) = server.instance {
@@ -978,7 +988,7 @@ impl Config {
 
         builder.encryption(s.encrypt()?);
 
-        builder.readonly(s.readonly());
+        builder.readonly(s.readonly()?);
 
         builder.multi_subnet_failover(s.multi_subnet_failover()?);
 
@@ -1282,35 +1292,58 @@ pub(crate) struct ServerDefinition {
     instance: Option<String>,
 }
 
+// Aliases in lookup order. The ADO warning uses these same slices so
+// spelling and precedence stay in sync with parsing.
+const USER: &[&str] = &["uid", "username", "user", "user id"];
+const PASSWORD: &[&str] = &["password", "pwd"];
+const INTEGRATED_SECURITY: &[&str] = &["integratedsecurity", "integrated security"];
+const DATABASE: &[&str] = &["database", "initial catalog", "databasename"];
+const APPLICATION_NAME: &[&str] = &["application name", "applicationname"];
+const TRUST_CERT: &[&str] = &["trustservercertificate", "trust server certificate"];
+const TRUST_CERT_CA: &[&str] = &["trustservercertificateca"];
+const CERTIFICATE_NAME: &[&str] = &[
+    "hostnameincertificate",
+    "hostname in certificate",
+    "host name in certificate",
+];
+const WORKSTATION: &[&str] = &["workstationid", "workstation id"];
+const ENCRYPT: &[&str] = &["encrypt"];
+const APPLICATION_INTENT: &[&str] = &["applicationintent", "application intent"];
+const MULTI_SUBNET: &[&str] = &["multisubnetfailover", "multi subnet failover"];
+const KEYWORD_GROUPS: &[&[&str]] = &[
+    USER,
+    PASSWORD,
+    INTEGRATED_SECURITY,
+    DATABASE,
+    APPLICATION_NAME,
+    TRUST_CERT,
+    TRUST_CERT_CA,
+    CERTIFICATE_NAME,
+    WORKSTATION,
+    ENCRYPT,
+    APPLICATION_INTENT,
+    MULTI_SUBNET,
+];
+
 pub(crate) trait ConfigString {
     fn dict(&self) -> &HashMap<String, String>;
 
     fn server(&self) -> crate::Result<ServerDefinition>;
 
-    fn authentication(&self) -> crate::Result<AuthMethod> {
-        let user = self
-            .dict()
-            .get("uid")
-            .or_else(|| self.dict().get("username"))
-            .or_else(|| self.dict().get("user"))
-            .or_else(|| self.dict().get("user id"))
-            .map(|s| s.as_str());
+    fn keyword(&self, names: &[&str]) -> Option<&String> {
+        names.iter().find_map(|name| self.dict().get(*name))
+    }
 
-        let pw = self
-            .dict()
-            .get("password")
-            .or_else(|| self.dict().get("pwd"))
-            .map(|s| s.as_str());
+    fn authentication(&self) -> crate::Result<AuthMethod> {
+        let user = self.keyword(USER).map(|s| s.as_str());
+
+        let pw = self.keyword(PASSWORD).map(|s| s.as_str());
 
         // Checked once here rather than repeated in a `#[cfg(...)]`-gated
         // match arm per backend (winauth/sspi-rs/integrated-auth-gssapi),
         // which would otherwise duplicate this same guard condition up to
         // three times.
-        let integrated_security_requested = match self
-            .dict()
-            .get("integratedsecurity")
-            .or_else(|| self.dict().get("integrated security"))
-        {
+        let integrated_security_requested = match self.keyword(INTEGRATED_SECURITY) {
             Some(val) => val.to_lowercase() == "sspi" || Self::parse_bool(val)?,
             None => false,
         };
@@ -1343,47 +1376,29 @@ pub(crate) trait ConfigString {
     }
 
     fn database(&self) -> Option<String> {
-        self.dict()
-            .get("database")
-            .or_else(|| self.dict().get("initial catalog"))
-            .or_else(|| self.dict().get("databasename"))
-            .map(|db| db.to_string())
+        self.keyword(DATABASE).map(|db| db.to_string())
     }
 
     fn application_name(&self) -> Option<String> {
-        self.dict()
-            .get("application name")
-            .or_else(|| self.dict().get("applicationname"))
-            .map(|name| name.to_string())
+        self.keyword(APPLICATION_NAME).map(|name| name.to_string())
     }
 
     fn trust_cert(&self) -> crate::Result<bool> {
-        self.dict()
-            .get("trustservercertificate")
-            .or_else(|| self.dict().get("trust server certificate"))
+        self.keyword(TRUST_CERT)
             .map(Self::parse_bool)
             .unwrap_or(Ok(false))
     }
 
     fn trust_cert_ca(&self) -> Option<String> {
-        self.dict()
-            .get("trustservercertificateca")
-            .map(|ca| ca.to_string())
+        self.keyword(TRUST_CERT_CA).map(|ca| ca.to_string())
     }
 
     fn host_name_in_certificate(&self) -> Option<String> {
-        self.dict()
-            .get("hostnameincertificate")
-            .or_else(|| self.dict().get("hostname in certificate"))
-            .or_else(|| self.dict().get("host name in certificate"))
-            .map(|name| name.to_string())
+        self.keyword(CERTIFICATE_NAME).map(|name| name.to_string())
     }
 
     fn client_name(&self) -> Option<String> {
-        self.dict()
-            .get("workstationid")
-            .or_else(|| self.dict().get("workstation id"))
-            .map(|name| name.to_string())
+        self.keyword(WORKSTATION).map(|name| name.to_string())
     }
 
     #[cfg(any(
@@ -1392,8 +1407,7 @@ pub(crate) trait ConfigString {
         feature = "vendored-openssl"
     ))]
     fn encrypt(&self) -> crate::Result<EncryptionLevel> {
-        self.dict()
-            .get("encrypt")
+        self.keyword(ENCRYPT)
             .map(|val| match Self::parse_encrypt(val) {
                 Ok(true) => Ok(EncryptionLevel::Required),
                 Ok(false) => Ok(EncryptionLevel::Off),
@@ -1422,7 +1436,7 @@ pub(crate) trait ConfigString {
         // (`false`/`no`/`DANGER_PLAINTEXT`) and an omitted keyword still
         // resolve to `NotSupported`. Unrecognized tokens keep the bad-boolean
         // error.
-        let Some(val) = self.dict().get("encrypt") else {
+        let Some(val) = self.keyword(ENCRYPT) else {
             return Ok(EncryptionLevel::NotSupported);
         };
 
@@ -1469,20 +1483,19 @@ pub(crate) trait ConfigString {
         }
     }
 
-    fn readonly(&self) -> bool {
-        self.dict()
-            .get("applicationintent")
-            .or_else(|| self.dict().get("application intent"))
-            // ADO.NET treats the value case-insensitively (upstream Tiberius
-            // 97bbbfd); `applicationintent=readonly` used to be ignored.
-            .filter(|val| val.trim().eq_ignore_ascii_case("ReadOnly"))
-            .is_some()
+    fn readonly(&self) -> crate::Result<bool> {
+        match self.keyword(APPLICATION_INTENT).map(|s| s.trim()) {
+            None => Ok(false),
+            Some(s) if s.eq_ignore_ascii_case("ReadWrite") => Ok(false),
+            Some(s) if s.eq_ignore_ascii_case("ReadOnly") => Ok(true),
+            _ => Err(crate::Error::Conversion(
+                "ApplicationIntent must be ReadOnly or ReadWrite".into(),
+            )),
+        }
     }
 
     fn multi_subnet_failover(&self) -> crate::Result<bool> {
-        self.dict()
-            .get("multisubnetfailover")
-            .or_else(|| self.dict().get("multi subnet failover"))
+        self.keyword(MULTI_SUBNET)
             .map(Self::parse_bool)
             .unwrap_or(Ok(false))
     }
@@ -1491,6 +1504,31 @@ pub(crate) trait ConfigString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_rejects_ambiguous_settings() {
+        let mut config = Config::new();
+        config.port(0);
+        assert!(config.validate_port().is_err());
+        for intent in ["ReadOnyl", "unknown"] {
+            assert!(Config::from_ado_string(&format!("Application Intent={intent}")).is_err());
+            assert!(Config::from_jdbc_string(&format!(
+                "jdbc:sqlserver://db;applicationIntent={intent}"
+            ))
+            .is_err());
+        }
+        assert!(Config::from_jdbc_string("jdbc:sqlserver://db:0").is_err());
+        assert!(
+            Config::from_jdbc_string("jdbc:sqlserver://db:1;applicationIntent=rEaDoNlY")
+                .unwrap()
+                .readonly
+        );
+        assert!(
+            !Config::from_jdbc_string("jdbc:sqlserver://db:65535;applicationIntent=rEaDwRiTe")
+                .unwrap()
+                .readonly
+        );
+    }
 
     #[test]
     fn the_spn_defaults_to_host_and_port_and_can_be_overridden() {

@@ -35,36 +35,6 @@ const SERVER_KEYWORDS: [&str; 5] = [
     "network address",
 ];
 
-/// Every other keyword `Config` reads.
-const OTHER_KEYWORDS: [&str; 26] = [
-    "uid",
-    "username",
-    "user",
-    "user id",
-    "password",
-    "pwd",
-    "integratedsecurity",
-    "integrated security",
-    "database",
-    "initial catalog",
-    "databasename",
-    "application name",
-    "applicationname",
-    "trustservercertificate",
-    "trust server certificate",
-    "trustservercertificateca",
-    "hostnameincertificate",
-    "hostname in certificate",
-    "host name in certificate",
-    "workstationid",
-    "workstation id",
-    "encrypt",
-    "applicationintent",
-    "application intent",
-    "multisubnetfailover",
-    "multi subnet failover",
-];
-
 impl AdoNetConfig {
     /// How many keywords in the string have no effect. A count, not the
     /// names: an unquoted `;` in a password makes the rest of the password
@@ -73,7 +43,10 @@ impl AdoNetConfig {
         self.dict()
             .keys()
             .filter(|key| {
-                !SERVER_KEYWORDS.contains(&key.as_str()) && !OTHER_KEYWORDS.contains(&key.as_str())
+                !SERVER_KEYWORDS.contains(&key.as_str())
+                    && !super::KEYWORD_GROUPS
+                        .iter()
+                        .any(|group| group.contains(&key.as_str()))
             })
             .count()
     }
@@ -744,7 +717,7 @@ mod tests {
             ("server=x", false),
         ] {
             let ado: AdoNetConfig = s.parse()?;
-            assert_eq!(expected, ado.readonly(), "{s}");
+            assert_eq!(expected, ado.readonly()?, "{s}");
         }
         Ok(())
     }
@@ -821,7 +794,7 @@ mod tests {
                                  Multi Subnet Failover=true;Host Name In Certificate=cn"
             .parse()?;
         assert!(ado.trust_cert()?);
-        assert!(ado.readonly());
+        assert!(ado.readonly()?);
         assert!(ado.multi_subnet_failover()?);
         assert_eq!(Some("cn".into()), ado.host_name_in_certificate());
         assert_eq!(0, ado.ignored_keywords());
