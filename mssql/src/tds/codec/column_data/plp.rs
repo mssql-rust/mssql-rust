@@ -1,7 +1,7 @@
 use crate::sql_read_bytes::SqlReadBytes;
 
 // Byte lengths are exact. Short values must fit the column, PLP values
-// must fit MAX_PLP_SIZE even if the total is unknown. Reject overflow
+// must fit MAX_LOB_SIZE even if the total is unknown. Reject overflow
 // or an inconsistent length before reading the offending payload.
 pub(crate) async fn decode<R>(src: &mut R, len: usize) -> crate::Result<Option<Vec<u8>>>
 where
@@ -39,7 +39,7 @@ where
                 0xffff_ffff_ffff_fffe => None,
                 _ => Some(crate::num::convert_wire(len, "plp_length")?),
             };
-            if declared.is_some_and(|total| total > super::MAX_PLP_SIZE) {
+            if declared.is_some_and(|total| total > super::MAX_LOB_SIZE) {
                 return Err(too_large());
             }
             // read_bytes_into grows in MAX_PREALLOC windows as chunks arrive.
@@ -70,7 +70,7 @@ where
                         "PLP chunk exceeds declared length".into(),
                     ));
                 }
-                if next > super::MAX_PLP_SIZE {
+                if next > super::MAX_LOB_SIZE {
                     return Err(too_large());
                 }
 
@@ -90,7 +90,7 @@ fn too_large() -> crate::Error {
     crate::Error::Protocol(
         format!(
             "PLP value exceeds the maximum supported size of {} bytes",
-            super::MAX_PLP_SIZE
+            super::MAX_LOB_SIZE
         )
         .into(),
     )

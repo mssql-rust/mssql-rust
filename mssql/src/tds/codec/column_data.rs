@@ -12,16 +12,15 @@ mod datetimeoffsetn;
 mod fixed_len;
 mod float;
 mod guid;
-mod image;
 mod int;
 mod json;
+mod legacy_lob;
 mod money;
 pub(crate) use money::{scaled_to_f64, scaled_to_numeric};
 mod plp;
 mod sql_variant;
 mod string;
 pub(crate) use string::Utf16ToUtf8;
-mod text;
 #[cfg(feature = "tds73")]
 mod time;
 mod var_len;
@@ -43,12 +42,12 @@ use uuid::Uuid;
 
 const MAX_NVARCHAR_SIZE: usize = 1 << 30;
 
-/// Upper bound on one PLP (`(max)`) value. SQL Server's own limit for
+/// Upper bound on one PLP (`(max)`) or legacy LOB value. SQL Server's limit for
 /// `varchar(max)`/`varbinary(max)` is 2^31 - 1 bytes; an "unknown length" PLP
 /// value has no chunk-count limit on the wire, so without this cap a hostile
 /// server could stream chunks until the client runs out of memory. Ported
 /// from upstream Tiberius 3e6afc3.
-pub(crate) const MAX_PLP_SIZE: usize = 0x7fff_ffff; // i32::MAX
+const MAX_LOB_SIZE: usize = 0x7fff_ffff; // i32::MAX
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -317,7 +316,7 @@ impl<'a> ColumnData<'a> {
     {
         let ctx = Self::check_raw_copy_type(ty)?;
         match ctx.r#type() {
-            VarLenType::NText => text::decode_raw(src).await,
+            VarLenType::NText => legacy_lob::read_bytes(src, ctx).await,
             _ => plp::decode(src, ctx.len()).await,
         }
     }
@@ -1726,13 +1725,18 @@ mod tests {
         wire
     }
 
-    fn ntext_wire(payload: &[u8]) -> BytesMut {
+    fn legacy_lob_header(len: u32) -> BytesMut {
         let mut wire = BytesMut::new();
         wire.put_u8(1);
         wire.put_u8(0);
         wire.put_i32_le(0);
         wire.put_u32_le(0);
-        wire.put_u32_le(payload.len() as u32);
+        wire.put_u32_le(len);
+        wire
+    }
+
+    fn ntext_wire(payload: &[u8]) -> BytesMut {
+        let mut wire = legacy_lob_header(u32::try_from(payload.len()).unwrap());
         wire.extend_from_slice(payload);
         wire
     }
@@ -1853,15 +1857,13 @@ mod tests {
             .await
             .is_err());
 
-        let mut input = BytesMut::from(&[0][..]).into_sql_read_bytes();
         assert!(matches!(
-            image::decode(&mut input).await.unwrap(),
+            decode_wire(VarLenType::Image, 3, None, &[0]).await.unwrap(),
             ColumnData::Binary(None)
         ));
 
-        let mut input = BytesMut::from(&[0][..]).into_sql_read_bytes();
         assert!(matches!(
-            text::decode(&mut input, None).await.unwrap(),
+            decode_wire(VarLenType::NText, 4, None, &[0]).await.unwrap(),
             ColumnData::String(None)
         ));
     }
@@ -1945,9 +1947,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn image_values_decode_with_and_without_a_text_pointer() {
+        assert_eq!(
+            decode_wire(VarLenType::Image, 3, None, &[0]).await.unwrap(),
+            ColumnData::Binary(None)
+        );
+
+        let mut wire = BytesMut::new();
+        wire.put_u8(2); // text pointer length
+        wire.extend_from_slice(&[9, 9]); // text pointer
+        wire.put_u64_le(0); // timestamp
+        wire.put_u32_le(3);
+        wire.extend_from_slice(&[1, 2, 3]);
+        assert_eq!(
+            decode_wire(VarLenType::Image, 3, None, &wire)
+                .await
+                .unwrap(),
+            ColumnData::Binary(Some(vec![1, 2, 3].into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_lob_lengths_are_checked_before_reading_the_payload() {
+        for ty in [VarLenType::Text, VarLenType::NText, VarLenType::Image] {
+            let collation = (ty != VarLenType::Image).then(|| Collation::new(0x0409, 0));
+            for (max, length) in [(2, 4_u32), (0, 2), (0xffff_ffff, 0x8000_0000)] {
+                let header = legacy_lob_header(length);
+                let result = decode_wire(ty, max, collation, &header).await;
+                assert!(
+                    matches!(result, Err(Error::Protocol(_))),
+                    "{ty:?} {length}: {result:?}"
+                );
+                if ty == VarLenType::NText {
+                    let info = TypeInfo::VarLenSized(VarLenContext::new(ty, max, collation));
+                    let result =
+                        ColumnData::decode_raw(&mut header.into_sql_read_bytes(), &info).await;
+                    assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn ntext_rejects_lone_surrogates_by_default() {
         for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
-            let err = decode_wire(VarLenType::NText, 0, None, &ntext_wire(&payload))
+            let err = decode_wire(VarLenType::NText, 40, None, &ntext_wire(&payload))
                 .await
                 .expect_err("strict decoding must reject an unpaired surrogate");
             assert!(
@@ -1960,7 +2004,7 @@ mod tests {
     #[tokio::test]
     async fn ntext_replaces_lone_surrogates_when_lossy() {
         for payload in [[0x00, 0xd8], [0x00, 0xdc]] {
-            let value = decode_wire_with(VarLenType::NText, 0, None, &ntext_wire(&payload), true)
+            let value = decode_wire_with(VarLenType::NText, 40, None, &ntext_wire(&payload), true)
                 .await
                 .expect("lossy decoding keeps malformed row values readable");
 
@@ -1984,7 +2028,7 @@ mod tests {
             )
             .await
             .expect("valid UTF-16 must decode");
-            let ntext = decode_wire(VarLenType::NText, 0, None, &ntext_wire(payload))
+            let ntext = decode_wire(VarLenType::NText, 40, None, &ntext_wire(payload))
                 .await
                 .expect("valid NTEXT UTF-16 must decode");
 
@@ -2021,9 +2065,14 @@ mod tests {
         )
         .await
         .expect_err("odd nvarchar length must be a protocol error");
-        let ntext = decode_wire(VarLenType::NText, 0, None, &ntext_wire(&[0x41, 0x00, 0x42]))
-            .await
-            .expect_err("odd ntext length must be a protocol error");
+        let ntext = decode_wire(
+            VarLenType::NText,
+            40,
+            None,
+            &ntext_wire(&[0x41, 0x00, 0x42]),
+        )
+        .await
+        .expect_err("odd ntext length must be a protocol error");
 
         assert!(matches!(nvarchar, Error::Protocol(_)));
         assert!(matches!(ntext, Error::Protocol(_)));
@@ -2131,12 +2180,16 @@ mod tests {
 
     #[tokio::test]
     async fn ntext_raw_handles_null_and_odd_byte_counts() {
+        let info = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::NText, 40, None));
         let mut reader = BytesMut::from(&[0][..]).into_sql_read_bytes();
-        assert_eq!(text::decode_raw(&mut reader).await.unwrap(), None);
+        assert_eq!(
+            ColumnData::decode_raw(&mut reader, &info).await.unwrap(),
+            None
+        );
         let mut reader =
             BytesMut::from(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0][..]).into_sql_read_bytes();
         assert!(matches!(
-            text::decode_raw(&mut reader).await,
+            ColumnData::decode_raw(&mut reader, &info).await,
             Err(Error::Protocol(_))
         ));
     }
@@ -3250,18 +3303,15 @@ mod tests {
         wire.put_u32_le(0);
         wire.put_u32_le(3);
         wire.extend_from_slice(b"abc");
-        let value = text::decode(&mut wire.into_sql_read_bytes(), collation)
+        let value = decode_wire(VarLenType::Text, 3, collation, &wire)
             .await
             .unwrap();
         assert_eq!(decoded_string(value).as_deref(), Some("abc"));
 
         // A NULL text pointer.
-        let value = text::decode(
-            &mut BytesMut::from(&[0u8][..]).into_sql_read_bytes(),
-            collation,
-        )
-        .await
-        .unwrap();
+        let value = decode_wire(VarLenType::Text, 3, collation, &[0])
+            .await
+            .unwrap();
         assert_eq!(value, ColumnData::String(None));
     }
 }

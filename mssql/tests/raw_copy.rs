@@ -157,6 +157,25 @@ async fn text_and_binary_payloads_are_unchanged() -> mssql::Result<()> {
     still_usable(&mut conn).await
 }
 
+#[tokio::test]
+async fn ntext_copy_preserves_large_values_and_empty_rows() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let sql = "SELECT CAST(value AS ntext) FROM (VALUES
+               (1, REPLICATE(CAST(N'😀' AS nvarchar(max)), 32768)),
+               (2, N''), (3, N'end')) AS chunks(position, value) ORDER BY position";
+    let expected = "😀".repeat(32768) + "end";
+    assert_eq!(copy(&mut conn, sql).await?, utf16le(&expected));
+    let mut output = Vec::new();
+    let written = conn
+        .simple_query(sql)
+        .await?
+        .copy_utf8_into(&mut output)
+        .await?;
+    assert_eq!(output, expected.as_bytes());
+    assert_eq!(written, u64::try_from(expected.len()).unwrap());
+    still_usable(&mut conn).await
+}
+
 /// Each unsupported shape is an error, and the connection works afterwards.
 #[tokio::test]
 async fn unsupported_results_are_errors_and_the_connection_recovers() -> mssql::Result<()> {

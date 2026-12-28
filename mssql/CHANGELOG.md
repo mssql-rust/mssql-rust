@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Check `text`, `ntext` and `image` byte counts against the declared
+  column size and the driver's limit before reading data. This also
+  covers raw and UTF-8 copies of `ntext`.
 - Reject invalid scalar column widths, out-of-range time scales and
   integer, float, money or legacy datetime values whose widths disagree
   with the column metadata.

@@ -48,9 +48,7 @@ where
         #[cfg(feature = "tds73")]
         DatetimeOffsetn => super::datetimeoffsetn::decode(src, len).await?,
         BigBinary | BigVarBin => super::binary::decode(src, len).await?,
-        Text => super::text::decode(src, collation).await?,
-        NText => super::text::decode(src, None).await?,
-        Image => super::image::decode(src).await?,
+        Text | NText | Image => super::legacy_lob::decode(src, ctx).await?,
         SSVariant => super::sql_variant::decode(src, len).await?,
         // CLR UDT values always use the PLP format (MS-TDS 2.2.5.5.4),
         // whatever the declared max size, and are surfaced as their raw
