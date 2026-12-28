@@ -38,11 +38,22 @@ esac
 
 inspect_container() {
   "$ENGINE" container inspect \
-    --format '{{index .Config.Labels "io.mssql-rust.test-server"}}|{{index .Config.Labels "io.mssql-rust.image"}}|{{index .Config.Labels "io.mssql-rust.port"}}|{{.State.Running}}' \
+    --format '{{index .Config.Labels "io.mssql-rust.test-server"}}|{{index .Config.Labels "io.mssql-rust.image"}}|{{index .Config.Labels "io.mssql-rust.port"}}|{{.State.Running}}|{{.Id}}' \
     "$NAME" 2>/dev/null
 }
 
+cleanup_startup() {
+  # Only this run can have created this ID. A name collision, even after
+  # inspection, must never cause us to remove somebody else's server.
+  if [ "$?" -ne 0 ] && [ -s "$cidfile" ]; then
+    "$ENGINE" rm -f -v "$(cat "$cidfile")" >/dev/null || true
+  fi
+  rm -f "$cidfile"
+  rmdir "$startup_dir"
+}
+
 wait_until_ready() {
+  local id="$1"
   # The port opens well before the server will answer, so poll the log
   # rather than the socket.
   #
@@ -53,7 +64,7 @@ wait_until_ready() {
   # ends.
   echo -n "waiting for SQL Server"
   for _ in $(seq 1 120); do
-    logs="$("$ENGINE" logs "$NAME" 2>&1 || true)"
+    logs="$("$ENGINE" logs "$id" 2>&1 || true)"
 
     case "$logs" in
       *"SQL Server is now ready for client connections"*)
@@ -62,12 +73,12 @@ wait_until_ready() {
         ;;
     esac
 
-    running="$("$ENGINE" container inspect --format '{{.State.Running}}' "$NAME" 2>/dev/null || true)"
+    running="$("$ENGINE" container inspect --format '{{.State.Running}}' "$id" 2>/dev/null || true)"
     case "$running" in
       true) ;;
       *)
         echo " — container exited:"
-        "$ENGINE" logs --tail 30 "$NAME" || true
+        "$ENGINE" logs --tail 30 "$id" || true
         exit 1
         ;;
     esac
@@ -76,14 +87,14 @@ wait_until_ready() {
     sleep 2
   done
   echo " — gave up; last lines:"
-  "$ENGINE" logs --tail 30 "$NAME"
+  "$ENGINE" logs --tail 30 "$id"
   exit 1
 }
 
 case "${1:-up}" in
   up)
     if existing="$(inspect_container)"; then
-      IFS='|' read -r owned existing_image existing_port is_running <<<"$existing"
+      IFS='|' read -r owned existing_image existing_port is_running id <<<"$existing"
       if [ "$owned" != "true" ]; then
         echo "error: container '$NAME' already exists and is not owned by test-server.sh (SS25-5); set NAME and PORT to run beside it" >&2
         exit 1
@@ -97,16 +108,20 @@ case "${1:-up}" in
         exit 1
       fi
       # Older fixtures may expose the test login beyond this host.
-      if [ "$("$ENGINE" port "$NAME" 1433/tcp)" != "127.0.0.1:$PORT" ]; then
+      if [ "$("$ENGINE" port "$id" 1433/tcp)" != "127.0.0.1:$PORT" ]; then
         echo "error: refusing to reuse '$NAME' without an exclusive loopback binding. Pick another NAME and PORT." >&2
         exit 1
       fi
       echo "reusing healthy test-server container '$NAME' (engine: $ENGINE   image: $IMAGE   port: $PORT)"
-      wait_until_ready
+      wait_until_ready "$id"
     fi
     echo "engine: $ENGINE   image: $IMAGE   port: $PORT"
     "$ENGINE" build -q ${PLATFORM[@]+"${PLATFORM[@]}"} -f "$HERE/docker-$IMAGE.dockerfile" -t "$NAME:local" "$HERE"
-    "$ENGINE" run -d ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
+    startup_dir="$(mktemp -d "${TMPDIR:-/tmp}/mssql-start.XXXXXXXX")"
+    cidfile="$startup_dir/cid"
+    trap cleanup_startup EXIT
+    trap 'exit 1' HUP INT TERM
+    "$ENGINE" run -d --rm --cidfile "$cidfile" ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
       --label io.mssql-rust.test-server=true \
       --label "io.mssql-rust.image=$IMAGE" \
       --label "io.mssql-rust.port=$PORT" \
@@ -115,14 +130,14 @@ case "${1:-up}" in
       -e "SA_PASSWORD=$PASSWORD" \
       -p "127.0.0.1:$PORT:1433" \
       "$NAME:local" >/dev/null
-    wait_until_ready
+    wait_until_ready "$(cat "$cidfile")"
     ;;
   down)
     if ! existing="$(inspect_container)"; then
       echo "$NAME is not running"
       exit 0
     fi
-    IFS='|' read -r owned existing_image existing_port _is_running <<<"$existing"
+    IFS='|' read -r owned existing_image existing_port _is_running id <<<"$existing"
     if [ "$owned" != "true" ]; then
       echo "error: refusing to remove '$NAME' because it is not owned by test-server.sh (SS25-5)" >&2
       exit 1
@@ -131,7 +146,7 @@ case "${1:-up}" in
       echo "error: refusing to remove owned test-server container '$NAME' (image '$existing_image', port '$existing_port' does not match requested '$IMAGE' / '$PORT')" >&2
       exit 1
     fi
-    "$ENGINE" rm -f "$NAME" >/dev/null
+    "$ENGINE" rm -f -v "$id" >/dev/null
     echo "removed $NAME"
     ;;
   logs)

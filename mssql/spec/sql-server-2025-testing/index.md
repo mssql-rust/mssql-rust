@@ -43,7 +43,10 @@ Requirements are cited by ID (for example `SS25-2`).
 
 - **SS25-5. Never disturb another server.** A developer machine may
   already run other SQL Server containers. Tests MUST NOT stop, remove or
-  reconfigure a container they didn't start. To run 2025 next to one,
+  reconfigure a container they didn't start. If startup fails,
+  `docker/test-server.sh` MUST clean up only the container ID created by
+  that invocation and its anonymous volumes. An explicit `down` MUST use
+  the ID whose ownership was checked. To run 2025 next to one,
   map a free host port (1435 above) and point
   `MSSQL_TEST_CONNECTION_STRING` at it, for example
   `server=tcp:localhost,1435;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true`.

@@ -32,7 +32,7 @@ impl FakeEngine {
         let log = dir.join("calls.log");
         let inspect_file = dir.join("inspect.txt");
         if let Some(line) = inspect_line {
-            fs::write(&inspect_file, format!("{line}\n")).unwrap();
+            fs::write(&inspect_file, format!("{line}|existing-id\n")).unwrap();
         }
         let running_file = dir.join("running.txt");
         fs::write(&running_file, format!("{running_line}\n")).unwrap();
@@ -59,10 +59,20 @@ case "${1:-}" in
     echo "${FAKE_BINDING:-127.0.0.1:1433}"
     ;;
   logs)
-    echo "SQL Server is now ready for client connections"
+    if [ "${FAKE_FAILURE:-}" != readiness ]; then
+      echo "SQL Server is now ready for client connections"
+    fi
     exit 0
     ;;
-  build|run|rm)
+  run)
+    if [ "${FAKE_FAILURE:-}" = collision ]; then exit 125; fi
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --cidfile ]; then printf 'new-id' > "$2"; break; fi
+      shift
+    done
+    if [ "${FAKE_FAILURE:-}" = start ]; then exit 125; fi
+    ;;
+  build|rm)
     exit 0
     ;;
 esac
@@ -85,6 +95,7 @@ exit 0
         cmd.env_remove("IMAGE");
         cmd.env_remove("PORT");
         cmd.env_remove("FAKE_BINDING");
+        cmd.env_remove("FAKE_FAILURE");
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -148,10 +159,39 @@ fn unoccupied_name_creates_labeled_container_without_rm() {
     assert!(!calls.iter().any(|c| c.starts_with("rm ")), "{calls:?}");
     assert!(calls.iter().any(|c| c.starts_with("build ")), "{calls:?}");
     let run_call = calls.iter().find(|c| c.starts_with("run ")).unwrap();
+    assert!(run_call.contains(" --rm "), "{run_call}");
     assert!(run_call.contains("--label io.mssql-rust.test-server=true"));
     assert!(run_call.contains("--label io.mssql-rust.image=mssql-2025"));
     assert!(run_call.contains("--label io.mssql-rust.port=1435"));
     assert!(run_call.contains("-p 127.0.0.1:1435:1433 "), "{run_call}");
+}
+
+#[test]
+fn failed_startup_only_removes_the_container_created_by_this_run() {
+    for failure in ["start", "readiness", "collision"] {
+        let fake = FakeEngine::new(None, "false");
+        assert!(!fake
+            .run("up", &[("FAKE_FAILURE", failure)])
+            .status
+            .success());
+        let calls = fake.calls();
+        let removals: Vec<_> = calls.iter().filter(|c| c.starts_with("rm ")).collect();
+        if failure == "collision" {
+            assert!(removals.is_empty(), "{calls:?}");
+        } else {
+            assert_eq!(removals, ["rm -f -v new-id"], "{calls:?}");
+        }
+    }
+}
+
+#[test]
+fn failed_readiness_of_reused_container_leaves_it_alone() {
+    let fake = FakeEngine::new(Some("true|azure-sql-edge|1433|true"), "false");
+    assert!(!fake
+        .run("up", &[("FAKE_FAILURE", "readiness")])
+        .status
+        .success());
+    assert!(!fake.calls().iter().any(|c| c.starts_with("rm ")));
 }
 
 #[test]
@@ -213,5 +253,5 @@ fn owned_container_with_mismatched_image_or_port_is_protected_and_matching_down_
         "stderr: {}",
         String::from_utf8_lossy(&down_match.stderr)
     );
-    assert!(fake.calls().iter().any(|c| c == "rm -f audit-existing"));
+    assert!(fake.calls().iter().any(|c| c == "rm -f -v existing-id"));
 }
