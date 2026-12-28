@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Reject `sql_variant` values that exceed the column's declared size or
+  the text or binary limit of the underlying type.
 - Fix bulk inserts into `xml` columns and prevent empty XML values from
   shifting the next field in a request.
 - Preserve `text`, `ntext` and `image` values and subsequent columns in

@@ -74,7 +74,17 @@ fn fixed_size(ty: FixedLenType) -> Option<usize> {
     })
 }
 
-pub(crate) async fn decode<R>(src: &mut R) -> crate::Result<ColumnData<'static>>
+// The maximum in the base-type properties is in bytes, including for
+// Unicode strings. A variant cannot declare a MAX base type.
+fn check_base_length(max_len: u16, data_len: usize) -> crate::Result<()> {
+    let max_len = usize::from(max_len);
+    if max_len > MAX_VARIANT_PAYLOAD || data_len > max_len {
+        return Err(protocol("invalid base type length".into()));
+    }
+    Ok(())
+}
+
+pub(crate) async fn decode<R>(src: &mut R, column_len: usize) -> crate::Result<ColumnData<'static>>
 where
     R: SqlReadBytes + Unpin,
 {
@@ -85,7 +95,7 @@ where
         return Ok(ColumnData::String(None));
     }
 
-    if total_len < 2 {
+    if total_len < 2 || total_len > column_len {
         return Err(protocol(format!("invalid total length {total_len}")));
     }
 
@@ -141,7 +151,7 @@ where
         VarLenType::BigChar | VarLenType::BigVarChar => {
             expect("property bytes", prop_bytes, 7)?;
             let collation = read_collation(src).await?;
-            let _max_len = src.read_u16_le().await?;
+            check_base_length(src.read_u16_le().await?, data_len)?;
             let buf = read_bytes(src, data_len).await?;
             let lossy = src.context().lossy_codepage_decoding();
             ColumnData::String(Some(collation.codec()?.decode_with(&buf, lossy)?.into()))
@@ -149,9 +159,10 @@ where
         VarLenType::NChar | VarLenType::NVarchar => {
             expect("property bytes", prop_bytes, 7)?;
             let _collation = read_collation(src).await?;
-            let _max_len = src.read_u16_le().await?;
-            if data_len % 2 != 0 {
-                return Err(protocol(format!("odd nvarchar length {data_len}")));
+            let max_len = src.read_u16_le().await?;
+            check_base_length(max_len, data_len)?;
+            if !max_len.is_multiple_of(2) || !data_len.is_multiple_of(2) {
+                return Err(protocol("odd Unicode byte length".into()));
             }
             let buf = read_bytes(src, data_len).await?;
             let lossy = src.context().lossy_utf16_decoding();
@@ -160,7 +171,7 @@ where
         }
         VarLenType::BigBinary | VarLenType::BigVarBin => {
             expect("property bytes", prop_bytes, 2)?;
-            let _max_len = src.read_u16_le().await?;
+            check_base_length(src.read_u16_le().await?, data_len)?;
             ColumnData::Binary(Some(read_bytes(src, data_len).await?.into()))
         }
         #[cfg(feature = "tds73")]
@@ -411,7 +422,7 @@ mod tests {
     use bytes::{BufMut, BytesMut};
 
     async fn run(bytes: &[u8]) -> crate::Result<ColumnData<'static>> {
-        decode(&mut BytesMut::from(bytes).into_sql_read_bytes()).await
+        decode(&mut BytesMut::from(bytes).into_sql_read_bytes(), 8016).await
     }
 
     fn variant(base: u8, props: &[u8], value: &[u8]) -> Vec<u8> {
@@ -422,6 +433,33 @@ mod tests {
         b.put_slice(props);
         b.put_slice(value);
         b.to_vec()
+    }
+
+    #[tokio::test]
+    async fn variant_lengths_are_checked_before_reading_the_payload() {
+        let text = [0x09, 0x04, 0xd0, 0x00, 0x34, 2, 0];
+        for (ty, properties) in [
+            (VarLenType::BigChar, &text[..]),
+            (VarLenType::BigVarChar, &text[..]),
+            (VarLenType::NChar, &text[..]),
+            (VarLenType::NVarchar, &text[..]),
+            (VarLenType::BigBinary, &[2, 0][..]),
+            (VarLenType::BigVarBin, &[2, 0][..]),
+        ] {
+            let base = u8::from(ty);
+            let valid = variant(base, properties, b"ab");
+            run(&valid).await.unwrap();
+
+            let oversized = variant(base, properties, b"abcd");
+            let header = &oversized[..oversized.len() - 4];
+            for wire in [&oversized[..], header] {
+                let result = run(wire).await;
+                assert!(
+                    matches!(result, Err(crate::Error::Protocol(_))),
+                    "{ty:?}: {result:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -452,7 +490,7 @@ mod tests {
         let mut src = BytesMut::from(&bytes[..]).into_sql_read_bytes();
         src.context_mut().set_lossy_utf16_decoding(true);
         assert_eq!(
-            decode(&mut src).await.unwrap(),
+            decode(&mut src, 8016).await.unwrap(),
             ColumnData::String(Some("\u{fffd}".into()))
         );
     }
@@ -552,7 +590,10 @@ mod tests {
                 ],
             ), // > i128::MAX
             variant(0x24, &[], &[0; 4]),                // guid with 4 bytes
-            variant(VarLenType::NVarchar as u8, &[0; 7], &[0]), // odd UTF-16 byte count
+            variant(0xa5, &[0x41, 0x1f], &[]),          // 8001-byte limit
+            variant(0xa5, &[0xff, 0xff], &[]),          // varbinary(max)
+            variant(0xe7, &[0, 0, 0, 0, 0, 2, 0], &[0]), // odd UTF-16 byte count
+            variant(0xe7, &[0, 0, 0, 0, 0, 3, 0], &[]), // odd UTF-16 limit
             #[cfg(feature = "tds73")]
             variant(VarLenType::Datetime2 as u8, &[7], &[0, 0]), // missing date bytes
             #[cfg(feature = "tds73")]

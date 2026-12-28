@@ -1745,6 +1745,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn variant_length_cannot_exceed_the_column_declaration() {
+        let ty = VarLenType::SSVariant;
+        let wire = [6, 0, 0, 0, 0x38, 0, 7, 0, 0, 0];
+        assert_eq!(
+            decode_wire(ty, 6, None, &wire).await.unwrap(),
+            ColumnData::I32(Some(7))
+        );
+        for bytes in [&wire[..4], &wire[..]] {
+            let result = decode_wire(ty, 5, None, bytes).await;
+            assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn scalar_decoders_reject_invalid_wire_lengths() {
         fn reader(bytes: &[u8]) -> impl crate::SqlReadBytes {
             BytesMut::from(bytes).into_sql_read_bytes()

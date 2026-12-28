@@ -3561,6 +3561,36 @@ where
     Ok(())
 }
 
+#[test_on_runtimes]
+async fn sql_variant_text_and_binary_widths<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let row = conn
+        .simple_query(
+            "SELECT CAST(CAST('a' AS char(2)) AS sql_variant), \
+                    CAST(CAST('ab' AS varchar(2)) AS sql_variant), \
+                    CAST(CAST(N'é' AS nchar(2)) AS sql_variant), \
+                    CAST(CAST(N'😀' AS nvarchar(2)) AS sql_variant), \
+                    CAST(CAST(0x01 AS binary(2)) AS sql_variant), \
+                    CAST(CAST(0x00FF AS varbinary(2)) AS sql_variant), \
+                    CAST('' AS sql_variant), CAST(N'' AS sql_variant), \
+                    CAST(0x AS sql_variant), 42",
+        )
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    for (i, expected) in [(0, "a "), (1, "ab"), (2, "é "), (3, "😀"), (6, ""), (7, "")] {
+        assert_eq!(row.try_get::<&str, _>(i)?, Some(expected));
+    }
+    for (i, expected) in [(4, &[1, 0][..]), (5, &[0, 255][..]), (8, &[][..])] {
+        assert_eq!(row.try_get::<&[u8], _>(i)?, Some(expected));
+    }
+    assert_eq!(row.try_get::<i32, _>(9)?, Some(42));
+    Ok(())
+}
+
 // sql_variant columns used to fail the whole query with "unsupported column
 // type: SSVariant", even for `SERVERPROPERTY(..)`. Ported from upstream
 // Tiberius (ee4450b). Needs tds73 for the date/datetime2 base types.
