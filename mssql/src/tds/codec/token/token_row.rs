@@ -320,6 +320,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nullable_legacy_datetime_widths_match_in_row_and_nbcrow() {
+        use crate::{VarLenContext, VarLenType};
+
+        let datetime = |name, len| MetaDataColumn {
+            base: BaseMetaDataColumn {
+                flags: ColumnFlag::Nullable.into(),
+                ty: TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Datetimen, len, None)),
+            },
+            col_name: name,
+        };
+        let meta = Arc::new(TokenColMetaData {
+            columns: vec![
+                datetime("s".into(), 4),
+                datetime("d".into(), 8),
+                int_column("marker"),
+            ],
+        });
+        let mut row = BytesMut::from(&[0, 0, 42, 0, 0, 0][..]).into_sql_read_bytes();
+        let mut nbc = BytesMut::from(&[0b11, 42, 0, 0, 0][..]).into_sql_read_bytes();
+        row.context_mut().set_last_meta(meta.clone());
+        nbc.context_mut().set_last_meta(meta);
+        let expected = vec![
+            ColumnData::SmallDateTime(None),
+            ColumnData::DateTime(None),
+            ColumnData::I32(Some(42)),
+        ];
+        assert_eq!(TokenRow::decode(&mut row).await.unwrap().data, expected);
+        assert_eq!(TokenRow::decode_nbc(&mut nbc).await.unwrap().data, expected);
+    }
+
+    #[tokio::test]
     async fn null_bitmap_rows_skip_the_columns_the_bitmap_marks() {
         // Bit 0 set: column `a` is NULL and absent from the wire.
         let mut reader = reader_with_two_int_columns(&[0b01, 9, 0, 0, 0]);

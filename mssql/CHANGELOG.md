@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Report nullable `smalldatetime` as `ColumnType::Datetime4` and preserve
+  `ColumnData::SmallDateTime(None)` for nulls in bitmap-compressed rows.
 - Reject `sql_variant` values that exceed the column's declared size or
   the text or binary limit of the underlying type.
 - Fix bulk inserts into `xml` columns and prevent empty XML values from

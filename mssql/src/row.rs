@@ -47,7 +47,7 @@ pub enum ColumnType {
     Int4,
     /// A 64-bit integer value.
     Int8,
-    /// A 32-bit datetime value.
+    /// A `smalldatetime` column, nullable or not.
     Datetime4,
     /// A 32-bit floating point value.
     Float4,
@@ -71,7 +71,7 @@ pub enum ColumnType {
     Numericn,
     /// A n-bit floating point value.
     Floatn,
-    /// A n-bit datetime value (TDS 7.2).
+    /// A nullable `datetime` column.
     Datetimen,
     /// A n-bit date value (TDS 7.3).
     Daten,
@@ -150,6 +150,7 @@ impl From<&TypeInfo> for ColumnType {
                 // Both nullable money types use MONEYN (upstream #481).
                 VarLenType::Money if cx.len() == 4 => Self::Money4,
                 VarLenType::Money => Self::Money,
+                VarLenType::Datetimen if cx.len() == 4 => Self::Datetime4,
                 VarLenType::Datetimen => Self::Datetimen,
                 #[cfg(feature = "tds73")]
                 VarLenType::Daten => Self::Daten,

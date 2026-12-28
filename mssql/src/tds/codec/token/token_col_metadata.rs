@@ -192,6 +192,7 @@ impl BaseMetaDataColumn {
                     _ => ColumnData::F64(None),
                 },
                 VarLenType::Money => ColumnData::Money(None),
+                VarLenType::Datetimen if cx.len() == 4 => ColumnData::SmallDateTime(None),
                 VarLenType::Datetimen => ColumnData::DateTime(None),
                 #[cfg(feature = "tds73")]
                 VarLenType::Daten => ColumnData::Date(None),

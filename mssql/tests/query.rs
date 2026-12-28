@@ -3782,6 +3782,38 @@ where
     Ok(())
 }
 
+#[test_on_runtimes]
+async fn nullable_legacy_datetime_widths<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    use mssql::ColumnData;
+
+    let rows = conn
+        .simple_query(
+            "CREATE TABLE #dates (s smalldatetime NULL, d datetime NULL, marker int NOT NULL);
+             INSERT INTO #dates VALUES (NULL, NULL, 1), ('20261207', '20261207', 2);
+             SELECT s, d, marker FROM #dates ORDER BY marker",
+        )
+        .await?
+        .into_first_result()
+        .await?;
+    assert_eq!(rows.len(), 2);
+    for (row, marker) in rows.iter().zip([1, 2]) {
+        assert_eq!(row.columns()[0].column_type(), ColumnType::Datetime4);
+        assert_eq!(row.columns()[1].column_type(), ColumnType::Datetimen);
+        assert_eq!(row.get::<i32, _>(2), Some(marker));
+        let present = marker == 2;
+        assert!(
+            matches!(row.get::<ColumnData<'_>, _>(0), Some(ColumnData::SmallDateTime(v)) if v.is_some() == present)
+        );
+        assert!(
+            matches!(row.get::<ColumnData<'_>, _>(1), Some(ColumnData::DateTime(v)) if v.is_some() == present)
+        );
+    }
+    Ok(())
+}
+
 #[cfg(all(not(feature = "tds73"), feature = "time"))]
 #[test_on_runtimes]
 async fn legacy_time_round_trips_datetime_and_reads_smalldatetime<S>(
