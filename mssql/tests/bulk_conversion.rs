@@ -254,6 +254,103 @@ async fn numeric_precision_is_checked_after_rescaling() -> mssql::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::{error::Error, numeric::Numeric, ProcParam};
+
+    let mut conn = connect().await?;
+    let suffix = uuid::Uuid::new_v4().simple();
+    let ty = format!("dbo.numeric_type_{suffix}");
+    let proc = format!("dbo.numeric_proc_{suffix}");
+    let columns = "(a decimal(38,38) NULL, b decimal(38,38) NOT NULL, \
+                    c numeric(38,0) NULL, d numeric(38,0) NOT NULL)";
+    conn.simple_query(format!("CREATE TABLE #numbers {columns}"))
+        .await?
+        .into_results()
+        .await?;
+
+    let scales = [38, 38, 0, 0];
+    let row = |coefficients: [i128; 4]| {
+        let mut row = TokenRow::new();
+        for (value, scale) in coefficients.into_iter().zip(scales) {
+            row.push(ColumnData::Numeric(Some(Numeric::new_with_scale(
+                value, scale,
+            ))));
+        }
+        row
+    };
+    let limit = 10_i128.pow(38);
+    let values = [1 - limit, -1, 0, 1, limit - 1];
+    let valid = values.map(|value| row([value; 4]));
+    let mut invalid = Vec::new();
+    for i in 0..4 {
+        for value in [-limit, limit] {
+            let mut coefficients = [0; 4];
+            coefficients[i] = value;
+            invalid.push(row(coefficients));
+        }
+    }
+    let mut bulk = conn.bulk_insert("#numbers").await?;
+    for bad in &invalid {
+        assert!(matches!(
+            bulk.send(bad.clone()).await,
+            Err(Error::BulkInput(_))
+        ));
+    }
+    for good in &valid {
+        bulk.send(good.clone()).await?;
+    }
+    assert_eq!(bulk.finalize().await?.total()?, 5);
+    let stored = conn
+        .simple_query("SELECT * FROM #numbers ORDER BY b")
+        .await?
+        .into_first_result()
+        .await?;
+    conn.simple_query(format!("CREATE TYPE {ty} AS TABLE {columns}"))
+        .await?
+        .into_results()
+        .await?;
+    let result = async {
+        conn.simple_query(format!(
+            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT * FROM @t ORDER BY b"
+        ))
+        .await?
+        .into_results()
+        .await?;
+        let mut rejected = Vec::new();
+        for bad in invalid {
+            let params = [ProcParam::table("@t", ty.as_str(), vec![bad])];
+            rejected.push(conn.call_procedure(proc.as_str(), &params).await.err());
+        }
+        let params = [ProcParam::table("@t", ty.as_str(), Vec::from(valid))];
+        let tvp = conn
+            .call_procedure(proc.as_str(), &params)
+            .await?
+            .into_first_result()
+            .await?;
+        Ok::<_, Error>((tvp, rejected))
+    }
+    .await;
+    conn.simple_query(format!("DROP PROCEDURE IF EXISTS {proc}; DROP TYPE {ty}"))
+        .await?
+        .into_results()
+        .await?;
+    let (tvp, rejected) = result?;
+    for err in rejected {
+        assert!(matches!(err, Some(Error::BulkInput(_))), "{err:?}");
+    }
+    for rows in [stored, tvp] {
+        assert_eq!(rows.len(), values.len());
+        for (result, expected) in rows.iter().zip(values) {
+            for (i, scale) in scales.into_iter().enumerate() {
+                let actual = result.get::<Numeric, _>(i).unwrap();
+                assert_eq!((actual.value(), actual.scale()), (expected, scale));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "tds73")]
 mod date_and_time {
     use super::*;

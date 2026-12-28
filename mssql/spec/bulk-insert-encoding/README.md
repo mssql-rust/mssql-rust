@@ -43,6 +43,15 @@ Requirements are cited by ID (for example `BULK-1`).
   whole minutes in -840..=840. Return Error::BulkInput for violations.
   BULK-8 and BULK-9 also apply to table-valued parameters.
 
+## Verification on 2026-12-28
+
+On SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9),
+`numeric_limits_in_bulk_and_tvp` checked BULK-6 to BULK-8 for `Numeric`
+with `decimal(38,38)` and `numeric(38,0)`. Both paths read back the exact
+coefficient and scale for zero, ±1 and both 38-digit limits in nullable
+and required columns. Both rejected ±10^38 in each column and accepted
+the next valid rows. BULK-7 remains partial for other type pairs.
+
 ## Verification on 2026-12-27
 
 The earlier BULK-4 and BULK-6 assessment missed precision loss before
