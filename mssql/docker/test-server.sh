@@ -53,7 +53,8 @@ cleanup_startup() {
 }
 
 wait_until_ready() {
-  local id="$1"
+  local id="$1" probe
+  probe="$(cat "$HERE/check-login.sh")"
   # The port opens well before the server will answer, so poll the log
   # rather than the socket.
   #
@@ -68,8 +69,10 @@ wait_until_ready() {
 
     case "$logs" in
       *"SQL Server is now ready for client connections"*)
-        echo " — ready"
-        exit 0
+        if "$ENGINE" exec "$id" sh -c "$probe"; then
+          echo " — ready"
+          exit 0
+        fi
         ;;
     esac
 

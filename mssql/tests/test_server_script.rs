@@ -1,6 +1,6 @@
 #![cfg(unix)]
 //! Offline lifecycle tests for `docker/test-server.sh` using a recording fake
-//! container engine (`SS25-5` container ownership and collision safety).
+//! container engine (`SS25-5` ownership and `SS25-6` readiness).
 
 use std::{
     fs,
@@ -63,6 +63,12 @@ case "${1:-}" in
       echo "SQL Server is now ready for client connections"
     fi
     exit 0
+    ;;
+  exec)
+    if [ "${FAKE_FAILURE:-}" = login ] && [ ! -f "$dir/tried" ]; then
+      touch "$dir/tried"
+      exit 1
+    fi
     ;;
   run)
     if [ "${FAKE_FAILURE:-}" = collision ]; then exit 125; fi
@@ -167,6 +173,23 @@ fn unoccupied_name_creates_labeled_container_without_rm() {
 }
 
 #[test]
+fn readiness_retries_a_failed_query_after_the_log_message() {
+    let fake = FakeEngine::new(None, "true");
+    let up = fake.run("up", &[("FAKE_FAILURE", "login")]);
+    assert!(up.status.success());
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("exec new-id "))
+            .count(),
+        2,
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c.starts_with("rm ")));
+}
+
+#[test]
 fn failed_startup_only_removes_the_container_created_by_this_run() {
     for failure in ["start", "readiness", "collision"] {
         let fake = FakeEngine::new(None, "false");
@@ -231,6 +254,7 @@ fn healthy_matching_owned_container_is_reused_without_build_run_or_rm() {
         "{calls:?}"
     );
     assert!(calls.iter().any(|c| c.starts_with("logs ")), "{calls:?}");
+    assert!(calls.iter().any(|c| c.starts_with("exec existing-id ")));
 }
 
 #[test]

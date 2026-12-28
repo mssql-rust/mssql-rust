@@ -52,8 +52,10 @@ Requirements are cited by ID (for example `SS25-2`).
   `server=tcp:localhost,1435;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true`.
 - **SS25-6. Wait for readiness.** The port opens before the server
   accepts logins. Tests MUST wait for the log line
-  `SQL Server is now ready for client connections`, as the CI jobs and
-  `docker/test-server.sh` already do.
+  `SQL Server is now ready for client connections`. On images with
+  `sqlcmd`, the CI jobs and `docker/test-server.sh` MUST then wait for
+  `SELECT 1` to succeed with the test login. See
+  [check-login.sh](../../docker/check-login.sh).
 - **SS25-7. x86_64 only; emulate with Rosetta, not QEMU.** The image is
   `linux/amd64` only. On an arm64 host (Apple silicon), it SHOULD run
   under Rosetta (Podman: `podman machine init --rosetta` on the
@@ -145,3 +147,12 @@ Requirements are cited by ID (for example `SS25-2`).
     (error 4816).
   - Sent as text, a `vector` parameter needs a `CAST` in vector
     functions (error 8116).
+
+## Verification on 2026-12-28
+
+SQL Server 2022 CU28-GDR (16.0.4335.5) refused a login with error 18456
+after the readiness message on a fresh Podman start. With the SS25-6
+query check, both reuse and a fresh start succeeded and an immediate
+`SELECT @@VERSION` worked. The recording engine exercised a failed
+first query and a successful retry. The three CI wait loops passed the
+same simulation locally.

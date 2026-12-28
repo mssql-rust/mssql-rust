@@ -183,10 +183,8 @@ jobs:
 
       # A started container is not a ready server: SQL Server binds 1433
       # before it finishes recovering its databases, so tests started at once
-      # race it and hit sporadic login failures. Wait for its own "ready"
-      # log line, as the macOS job and docker/test-server.sh already do.
-      # Idea from upstream Tiberius 169091d, which gates on a sqlcmd SELECT 1
-      # from the legacy mssql-tools image instead.
+      # race it and hit sporadic login failures. After the "ready" line
+      # also check the login where sqlcmd is installed (upstream 169091d).
       # Captures the logs and matches with `case` rather than piping into
       # `grep -q`: under `pipefail` (which `shell: bash` turns on), `grep -q`
       # exiting on the first match makes the writer die of SIGPIPE and the
@@ -194,11 +192,14 @@ jobs:
       # docker/test-server.sh document.
       - name: Wait for SQL Server ${{matrix.database}}
         run: |
+          probe="$(cat docker/check-login.sh)"
           for _ in $(seq 1 90); do
             logs="$(docker compose -f docker-compose.yml logs mssql-${{matrix.database}} 2>&1 || true)"
             case "$logs" in
               *"SQL Server is now ready for client connections"*)
-                echo "SQL Server ready"; exit 0
+                if docker compose -f docker-compose.yml exec -T mssql-${{matrix.database}} sh -c "$probe"; then
+                  echo "SQL Server ready"; exit 0
+                fi
                 ;;
             esac
             sleep 2
@@ -262,11 +263,14 @@ jobs:
       # Same capture-and-match wait as cargo-test-linux (see the comment there).
       - name: Wait for SQL Server ${{ matrix.database }}
         run: |
+          probe="$(cat docker/check-login.sh)"
           for _ in $(seq 1 90); do
             logs="$(docker compose -f docker-compose.yml logs mssql-${{ matrix.database }} 2>&1 || true)"
             case "$logs" in
               *"SQL Server is now ready for client connections"*)
-                echo "SQL Server ready"; exit 0
+                if docker compose -f docker-compose.yml exec -T mssql-${{ matrix.database }} sh -c "$probe"; then
+                  echo "SQL Server ready"; exit 0
+                fi
                 ;;
             esac
             sleep 2
@@ -541,6 +545,7 @@ jobs:
           compose() {
             limactl shell --workdir "$PWD" mssql-ci docker compose -f docker-compose.yml "$@"
           }
+          probe="$(cat docker/check-login.sh)"
           for attempt in 1 2 3; do
             compose up -d mssql-${{matrix.database}} || true
 
@@ -549,8 +554,10 @@ jobs:
               logs="$(compose logs mssql-${{matrix.database}} 2>&1 || true)"
               case "$logs" in
                 *"SQL Server is now ready for client connections"*)
-                  ready=1
-                  break
+                  if compose exec -T mssql-${{matrix.database}} sh -c "$probe"; then
+                    ready=1
+                    break
+                  fi
                   ;;
               esac
               sleep 2
