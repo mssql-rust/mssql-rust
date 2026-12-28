@@ -368,6 +368,67 @@ async fn types_from_another_sessions_cached_plan_are_read() -> mssql::Result<()>
 
 #[tokio::test]
 #[ignore = "requires SQL Server 2025 with native JSON and vector support"]
+async fn json_and_vector_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    // Keep the same input on each side of the nullability boundary.
+    // The large document crosses the short length limit in UTF-8 and UTF-16.
+    let large = format!(r#"{{"s":"{}"}}"#, "中😀".repeat(2_000));
+    let mut elements = vec![0.0; 1998];
+    elements[0] = -1.5;
+    elements[1997] = 2.25;
+    let full = Vector::new(elements)?;
+    let cases = [
+        ("{}", Vector::new(vec![0.0; 1998])?),
+        (DOC, Vector::new(vec![-0.5; 1998])?),
+        (large.as_str(), full.clone()),
+    ];
+    for f in EVERY {
+        let mut conn = connect(f).await?;
+        let columns = "(id int NOT NULL, optional_doc json NULL, required_doc json NOT NULL, \
+                        optional_vec vector(1998) NULL, required_vec vector(1998) NOT NULL)";
+        let row = |id: i32, doc: &str, a: &Vector, b: &Vector| {
+            let mut row = TokenRow::new();
+            row.push(id.into_sql());
+            row.push(doc.to_owned().into_sql());
+            row.push(doc.to_owned().into_sql());
+            row.push(a.clone().into_sql());
+            row.push(b.clone().into_sql());
+            row
+        };
+        let valid = cases
+            .iter()
+            .enumerate()
+            .map(|(i, (doc, vector))| row(i32::try_from(i).unwrap(), doc, vector, vector))
+            .collect();
+        // Only native metadata gives the driver a dimension to check.
+        let invalid = if f.vector {
+            let short = v(&[1.0]);
+            vec![row(-1, "{}", &short, &full), row(-1, "{}", &full, &short)]
+        } else {
+            Vec::new()
+        };
+        for rows in
+            crate::bulk_conversion::bulk_and_tvp(&mut conn, columns, "id", valid, invalid).await?
+        {
+            assert_eq!(rows.len(), cases.len(), "{f:?}");
+            for (stored, (doc, vector)) in rows.iter().zip(&cases) {
+                for i in [1, 2] {
+                    assert_eq!(stored.try_get::<&str, _>(i)?, Some(*doc), "{f:?}");
+                }
+                for i in [3, 4] {
+                    assert_eq!(
+                        stored.try_get::<Vector, _>(i)?.as_ref(),
+                        Some(vector),
+                        "{f:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SQL Server 2025 with native JSON and vector support"]
 async fn bulk_insert_rejects_a_vector_of_other_dimensions() -> mssql::Result<()> {
     let f = Features {
         utf8: false,

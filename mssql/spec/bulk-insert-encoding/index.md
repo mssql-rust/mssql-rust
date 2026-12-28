@@ -59,6 +59,15 @@ Requirements are cited by ID (for example `BULK-1`).
 
 ## Verification on 2026-12-28
 
+On SQL Server 2025 CU11 (17.0.5065.9, Windows), the
+[JSON and vector test](../../tests/json_vector.rs)
+`json_and_vector_limits_in_bulk_and_tvp` checked both nullabilities
+through both write paths for all eight combinations of UTF-8, JSON
+and vector support. It read back documents larger than 8,000 bytes
+in both encodings and vectors at the 1,998-element limit. With native
+vector metadata, each path rejected a one-element vector in each
+column and then accepted valid rows on the same connection.
+
 On SQL Server 2022 CU28-GDR (16.0.4335.5), XML bulk metadata originally
 failed with error 4816. The first `text` TVP row caused the following
 required integer to arrive as NULL (515). After the BULK-11 fixes,
