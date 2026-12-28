@@ -387,6 +387,98 @@ async fn check_column(
 }
 
 #[tokio::test]
+async fn text_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    // The euro sign is one byte in Windows-1252. A supplementary
+    // character occupies two UTF-16 code units.
+    for (fixed, variable, full, over) in [
+        (
+            "char(2) COLLATE Latin1_General_100_BIN2",
+            "varchar(2) COLLATE Latin1_General_100_BIN2",
+            "€x",
+            "€xy",
+        ),
+        ("nchar(2)", "nvarchar(2)", "😀", "😀x"),
+    ] {
+        for (column, empty, short) in [(fixed, "  ", "x "), (variable, "", "x")] {
+            check_column(
+                column,
+                &[
+                    (text(""), text(empty)),
+                    (text("x"), text(short)),
+                    (text(full), text(full)),
+                ],
+                &[text(over)],
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn binary_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    let bytes = |s: &'static [u8]| ColumnData::Binary(Some(s.into()));
+    for (ty, empty, short) in [
+        ("binary(2)", bytes(&[0, 0]), bytes(&[255, 0])),
+        ("varbinary(2)", bytes(&[]), bytes(&[255])),
+    ] {
+        check_column(
+            ty,
+            &[
+                (bytes(&[]), empty),
+                (bytes(&[255]), short),
+                (bytes(&[0, 255]), bytes(&[0, 255])),
+            ],
+            &[bytes(&[0, 255, 0])],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn check_round_trip(
+    ty: &str,
+    values: impl IntoIterator<Item = ColumnData<'static>>,
+) -> mssql::Result<()> {
+    let cases: Vec<_> = values.into_iter().map(|v| (v.clone(), v)).collect();
+    check_column(ty, &cases, &[]).await
+}
+
+#[tokio::test]
+async fn bit_and_guid_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    check_round_trip("bit", [false, true].map(|v| ColumnData::Bit(Some(v)))).await?;
+    // Include a non-symmetric value to catch byte-order errors.
+    check_round_trip(
+        "uniqueidentifier",
+        [0, 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff, u128::MAX]
+            .map(|v| ColumnData::Guid(Some(uuid::Uuid::from_u128(v)))),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn max_length_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    // MAX columns use PLP even for empty values. Cross both the short
+    // column limit and the 0xffff metadata sentinel in bytes.
+    for (ty, width) in [
+        ("varchar(max)", 1),
+        ("nvarchar(max)", 2),
+        ("varbinary(max)", 1),
+    ] {
+        let values = [0, 8000, 8002, 65_536].map(|bytes| {
+            if ty == "varbinary(max)" {
+                ColumnData::Binary(Some(vec![0xff; bytes].into()))
+            } else {
+                ColumnData::String(Some("a".repeat(bytes / width).into()))
+            }
+        });
+        check_round_trip(ty, values).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn integer_limits_in_bulk_and_tvp() -> mssql::Result<()> {
     let types = [
         ("tinyint", 0, 255),

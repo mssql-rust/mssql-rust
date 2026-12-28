@@ -79,7 +79,19 @@ On SQL Server 2022 (16.0.4335.5), `money_input_limits_in_bulk_and_tvp`
 also checked exact `Money` counts and legacy `f64` inputs for both widths.
 It read back the endpoints, rejected out-of-range and inexact inputs,
 and checked that non-finite values fail during parameter validation.
-BULK-7 remains partial for other type pairs.
+
+On the same 2022 build, both paths also read back the following values
+in nullable and required columns.
+
+- `char`, `varchar`, `nchar`, `nvarchar`, `binary` and `varbinary` at
+  zero, one and two units of a two-unit limit. The tests check padding
+  and reject three units. A euro sign takes one byte in Windows-1252
+  and a supplementary character takes two UTF-16 code units.
+- The three `MAX` types at 0, 8,000, 8,002 and 65,536 bytes.
+- Both bit values, the smallest and largest GUID bit patterns and a
+  GUID with distinct bytes.
+
+BULK-7 remains partial for other type pairs, including `sql_variant`.
 
 ## Verification on 2026-12-27
 
