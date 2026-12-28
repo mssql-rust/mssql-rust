@@ -213,6 +213,15 @@ as noted here.
   large JSON documents and 1,998-element vectors in nullable and required
   bulk and TVP columns on SQL Server 2025 CU11 with all eight combinations
   of UTF-8, JSON and vector support.
+- [x] **RCA-IN-6, `sql_variant` lengths.** Done in `e214a45`. Checked
+  the column and base type limits before reading values. Verified empty,
+  padded and full-width strings and binary data on SQL Server 2022.
+- [x] **Nullable `smalldatetime`.** Done in `ae0c7d9`. Verified the same
+  typed null in ROW and NBCROW and distinct public column types for
+  nullable `datetime` and `smalldatetime` on SQL Server 2022.
+- [x] **RCA-IN-6, scalar metadata and row widths.** Done in `49da07c`.
+  Checked all 256 possible width and scale bytes offline and verified
+  valid results with the SQL Server 2022 suite.
 
 ## Waiting on a condition (re-check each pass)
 

@@ -2,6 +2,18 @@
 
 ## Review and backlog, 2026-12-28
 
+- [x] **RCA-IN-6, received lengths.** Done in `e214a45` and `49da07c`.
+  Reproduced oversized `sql_variant` values and inconsistent scalar
+  metadata. Checked invalid headers without supplying payload bytes.
+- [x] **Nullable `smalldatetime`.** Done in `ae0c7d9`. Reproduced the
+  typed null mismatch between ROW and NBCROW. Verified both widths
+  with Tokio and smol on SQL Server 2022 (16.0.4335.5).
+- [x] **Decoder verification at `49da07c`.** SQL Server 2022 passed
+  648 library and 381 integration tests by default, and 700 library
+  and 507 integration tests with `--features all`. Both runs passed
+  38 doctests and skipped nine integration tests and one doctest.
+  Without default features 593 library tests passed. All three Clippy
+  configurations and Rust 1.99 passed.
 - [x] **BULK-7, SQL Server 2025 types.** Done in `64dd853`. Verified
   large JSON documents, maximum-width vectors and native dimension
   errors on SQL Server 2025 CU11 (17.0.5065.9, Windows).
