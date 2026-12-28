@@ -50,7 +50,14 @@ On SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9),
 with `decimal(38,38)` and `numeric(38,0)`. Both paths read back the exact
 coefficient and scale for zero, ±1 and both 38-digit limits in nullable
 and required columns. Both rejected ±10^38 in each column and accepted
-the next valid rows. BULK-7 remains partial for other type pairs.
+the next valid rows.
+
+On the same builds, `money_rounding_limits_in_bulk_and_tvp` checked
+half-away-from-zero rounding, including carries past both endpoints of
+`money` and `smallmoney`. `float_limits_in_bulk_and_tvp` checked finite
+`f32` and `f64` extremes, exact widening and narrowing, and rejection of
+inexact or out-of-range `real` values. BULK-7 remains partial for other
+type pairs.
 
 ## Verification on 2026-12-27
 

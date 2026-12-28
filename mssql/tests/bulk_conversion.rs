@@ -254,21 +254,84 @@ async fn numeric_precision_is_checked_after_rescaling() -> mssql::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
-    use mssql::{error::Error, numeric::Numeric, ProcParam};
+/// Both paths must reject each invalid row and then return every valid
+/// row in order of columns b and d. The caller checks the actual stored values.
+async fn bulk_and_tvp(
+    columns: &str,
+    valid: Vec<TokenRow<'static>>,
+    invalid: Vec<TokenRow<'static>>,
+) -> mssql::Result<[Vec<mssql::Row>; 2]> {
+    use mssql::{error::Error, ProcParam};
 
     let mut conn = connect().await?;
     let suffix = uuid::Uuid::new_v4().simple();
     let ty = format!("dbo.numeric_type_{suffix}");
     let proc = format!("dbo.numeric_proc_{suffix}");
-    let columns = "(a decimal(38,38) NULL, b decimal(38,38) NOT NULL, \
-                    c numeric(38,0) NULL, d numeric(38,0) NOT NULL)";
     conn.simple_query(format!("CREATE TABLE #numbers {columns}"))
         .await?
         .into_results()
         .await?;
 
+    let mut bulk = conn.bulk_insert("#numbers").await?;
+    for bad in &invalid {
+        assert!(matches!(
+            bulk.send(bad.clone()).await,
+            Err(Error::BulkInput(_))
+        ));
+    }
+    for good in &valid {
+        bulk.send(good.clone()).await?;
+    }
+    assert_eq!(
+        bulk.finalize().await?.total()?,
+        u64::try_from(valid.len()).unwrap()
+    );
+    let stored = conn
+        .simple_query("SELECT * FROM #numbers ORDER BY b, d")
+        .await?
+        .into_first_result()
+        .await?;
+    conn.simple_query(format!("CREATE TYPE {ty} AS TABLE {columns}"))
+        .await?
+        .into_results()
+        .await?;
+    let result = async {
+        conn.simple_query(format!(
+            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT * FROM @t ORDER BY b, d"
+        ))
+        .await?
+        .into_results()
+        .await?;
+        let mut rejected = Vec::new();
+        for bad in invalid {
+            let params = [ProcParam::table("@t", ty.as_str(), vec![bad])];
+            rejected.push(conn.call_procedure(proc.as_str(), &params).await.err());
+        }
+        let params = [ProcParam::table("@t", ty.as_str(), valid)];
+        let tvp = conn
+            .call_procedure(proc.as_str(), &params)
+            .await?
+            .into_first_result()
+            .await?;
+        Ok::<_, Error>((tvp, rejected))
+    }
+    .await;
+    conn.simple_query(format!("DROP PROCEDURE IF EXISTS {proc}; DROP TYPE {ty}"))
+        .await?
+        .into_results()
+        .await?;
+    let (tvp, rejected) = result?;
+    for err in rejected {
+        assert!(matches!(err, Some(Error::BulkInput(_))), "{err:?}");
+    }
+    Ok([stored, tvp])
+}
+
+#[tokio::test]
+async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::numeric::Numeric;
+    let columns = "(a decimal(38,38) NULL, b decimal(38,38) NOT NULL, \
+                    c numeric(38,0) NULL, d numeric(38,0) NOT NULL)";
     let scales = [38, 38, 0, 0];
     let row = |coefficients: [i128; 4]| {
         let mut row = TokenRow::new();
@@ -290,62 +353,119 @@ async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
             invalid.push(row(coefficients));
         }
     }
-    let mut bulk = conn.bulk_insert("#numbers").await?;
-    for bad in &invalid {
-        assert!(matches!(
-            bulk.send(bad.clone()).await,
-            Err(Error::BulkInput(_))
-        ));
-    }
-    for good in &valid {
-        bulk.send(good.clone()).await?;
-    }
-    assert_eq!(bulk.finalize().await?.total()?, 5);
-    let stored = conn
-        .simple_query("SELECT * FROM #numbers ORDER BY b")
-        .await?
-        .into_first_result()
-        .await?;
-    conn.simple_query(format!("CREATE TYPE {ty} AS TABLE {columns}"))
-        .await?
-        .into_results()
-        .await?;
-    let result = async {
-        conn.simple_query(format!(
-            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT * FROM @t ORDER BY b"
-        ))
-        .await?
-        .into_results()
-        .await?;
-        let mut rejected = Vec::new();
-        for bad in invalid {
-            let params = [ProcParam::table("@t", ty.as_str(), vec![bad])];
-            rejected.push(conn.call_procedure(proc.as_str(), &params).await.err());
-        }
-        let params = [ProcParam::table("@t", ty.as_str(), Vec::from(valid))];
-        let tvp = conn
-            .call_procedure(proc.as_str(), &params)
-            .await?
-            .into_first_result()
-            .await?;
-        Ok::<_, Error>((tvp, rejected))
-    }
-    .await;
-    conn.simple_query(format!("DROP PROCEDURE IF EXISTS {proc}; DROP TYPE {ty}"))
-        .await?
-        .into_results()
-        .await?;
-    let (tvp, rejected) = result?;
-    for err in rejected {
-        assert!(matches!(err, Some(Error::BulkInput(_))), "{err:?}");
-    }
-    for rows in [stored, tvp] {
+    for rows in bulk_and_tvp(columns, valid.into(), invalid).await? {
         assert_eq!(rows.len(), values.len());
         for (result, expected) in rows.iter().zip(values) {
             for (i, scale) in scales.into_iter().enumerate() {
                 let actual = result.get::<Numeric, _>(i).unwrap();
                 assert_eq!((actual.value(), actual.scale()), (expected, scale));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Send the same input to nullable and required columns.
+fn pair(a: ColumnData<'static>, b: ColumnData<'static>) -> TokenRow<'static> {
+    let mut row = TokenRow::new();
+    row.push(a.clone());
+    row.push(a);
+    row.push(b.clone());
+    row.push(b);
+    row
+}
+
+#[tokio::test]
+async fn money_rounding_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::numeric::Numeric;
+    let columns = "(a money NULL, b money NOT NULL, c smallmoney NULL, d smallmoney NOT NULL)";
+    // Scale 5 input, expected counts of ten-thousandths after rounding.
+    let cases = [
+        (
+            -92_233_720_368_547_758_084_i128,
+            -21_474_836_484_i128,
+            i64::MIN,
+            i32::MIN,
+        ),
+        (-15, -15, -2, -2),
+        (-5, -5, -1, -1),
+        (4, 4, 0, 0),
+        (5, 5, 1, 1),
+        (15, 15, 2, 2),
+        (
+            92_233_720_368_547_758_074,
+            21_474_836_474,
+            i64::MAX,
+            i32::MAX,
+        ),
+    ];
+    let number = |n| ColumnData::Numeric(Some(Numeric::new_with_scale(n, 5)));
+    let valid = cases
+        .iter()
+        .map(|&(m, sm, ..)| pair(number(m), number(sm)))
+        .collect();
+    // Half a unit beyond the endpoint rounds out of range.
+    let mut invalid = Vec::new();
+    for (i, bound) in [i64::MAX, i64::MAX, i64::from(i32::MAX), i64::from(i32::MAX)]
+        .into_iter()
+        .enumerate()
+    {
+        for n in [i128::from(bound) * 10 + 5, -i128::from(bound) * 10 - 15] {
+            let mut row = TokenRow::new();
+            for j in 0..4 {
+                row.push(number(if i == j { n } else { 0 }));
+            }
+            invalid.push(row);
+        }
+    }
+    for rows in bulk_and_tvp(columns, valid, invalid).await? {
+        assert_eq!(rows.len(), cases.len());
+        for (result, (_, _, money, small)) in rows.iter().zip(cases) {
+            for (i, expected) in [money, money, i64::from(small), i64::from(small)]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    result.get::<ColumnData<'_>, _>(i),
+                    Some(ColumnData::Money(Some(expected)))
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn float_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    let columns = "(a real NULL, b real NOT NULL, c float NULL, d float NOT NULL)";
+    let mut valid = Vec::new();
+    let mut expected = Vec::new();
+    for (real, wide) in [(f32::MIN, f64::MIN), (f32::MAX, f64::MAX)] {
+        let single = ColumnData::F32(Some(real));
+        let double = ColumnData::F64(Some(f64::from(real)));
+        valid.push(pair(single.clone(), ColumnData::F64(Some(wide))));
+        valid.push(pair(double, single));
+        expected.push((real, wide));
+        expected.push((real, f64::from(real)));
+    }
+    let mut invalid = Vec::new();
+    for value in [f64::MIN, f64::MAX, 0.1] {
+        for bad in [0, 1] {
+            let mut row = TokenRow::new();
+            for i in 0..4 {
+                row.push(ColumnData::F64(Some(if i == bad { value } else { 0.0 })));
+            }
+            invalid.push(row);
+        }
+    }
+    expected.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for rows in bulk_and_tvp(columns, valid, invalid).await? {
+        assert_eq!(rows.len(), expected.len());
+        for (row, &(real, wide)) in rows.iter().zip(&expected) {
+            assert_eq!(row.get::<f32, _>(0), Some(real));
+            assert_eq!(row.get::<f32, _>(1), Some(real));
+            assert_eq!(row.get::<f64, _>(2), Some(wide));
+            assert_eq!(row.get::<f64, _>(3), Some(wide));
         }
     }
     Ok(())
