@@ -222,6 +222,15 @@ as noted here.
 - [x] **RCA-IN-6, scalar metadata and row widths.** Done in `49da07c`.
   Checked all 256 possible width and scale bytes offline and verified
   valid results with the SQL Server 2022 suite.
+- [x] **RCA-IN-6, legacy large objects.** Done in `742132c`. Checked
+  `text`, `ntext` and `image` lengths before reading the payload. Verified
+  multi-packet copies and bulk and TVP readback on SQL Server 2022.
+- [x] **RCA-IN-6, decimal storage widths.** Done in `5b603eb`. Tested
+  all width bytes offline and precision boundaries from 1 through 38
+  on SQL Server 2022, including null and full-scale values.
+- [x] **RCA-IN-6, UTF-16 framing.** Done in `d4b19eb`. Verified raw and
+  decoded reads reject incomplete units and accept units spanning chunks.
+  The live raw-copy suite passed on SQL Server 2022.
 
 ## Waiting on a condition (re-check each pass)
 

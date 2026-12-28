@@ -2,6 +2,20 @@
 
 ## Review and backlog, 2026-12-28
 
+- [x] **Legacy LOB and UTF-16 reads.** Done in `742132c` and `d4b19eb`.
+  Reproduced an oversized `text` read and a raw copy of three `nchar`
+  bytes. Verified an emoji split across four chunks offline and copied
+  32,768 supplementary characters followed by empty and nonempty rows
+  in both UTF-16 and UTF-8 on SQL Server 2022 (16.0.4335.5).
+- [x] **Decimal and numeric widths.** Done in `5b603eb`. Rejected
+  inconsistent column sizes and value lengths before reading the sign.
+  Both Tokio and smol passed the live precision boundary tests.
+- [x] **Decoder verification at `d4b19eb`.** The default SQL Server 2022
+  run passed 653 library and 384 integration tests. The `--features all`
+  run passed 705 library and 510 integration tests. Each passed 38
+  doctests and skipped nine integration tests and one doctest. Without
+  default features 598 library tests passed. All three Clippy configurations
+  and Rust 1.99 passed.
 - [x] **RCA-IN-6, received lengths.** Done in `e214a45` and `49da07c`.
   Reproduced oversized `sql_variant` values and inconsistent scalar
   metadata. Checked invalid headers without supplying payload bytes.
