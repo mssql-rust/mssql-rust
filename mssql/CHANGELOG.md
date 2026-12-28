@@ -18,6 +18,9 @@ forward.
 
 - Reject decimal and numeric values that exceed the precision declared by
   SQL Server, including values inside `sql_variant`.
+- Reject oversized text and binary lengths before reading the payload.
+  This covers short values that exceed the column size and large values
+  whose declared total exceeds the driver's limit.
 
 ## Version 5.0.0
 

@@ -1,18 +1,23 @@
 use crate::sql_read_bytes::SqlReadBytes;
 
-// Decode a partially length-prefixed type.
+// Byte lengths are exact. Short values must fit the column, PLP values
+// must fit MAX_PLP_SIZE even if the total is unknown. Reject overflow
+// or an inconsistent length before reading the offending payload.
 pub(crate) async fn decode<R>(src: &mut R, len: usize) -> crate::Result<Option<Vec<u8>>>
 where
     R: SqlReadBytes + Unpin,
 {
     match len {
-        // Fixed size
-        len if len < 0xffff => {
+        // Short length prefix
+        max if max < 0xffff => {
             let len = usize::from(src.read_u16_le().await?);
 
             match len {
                 // NULL
                 0xffff => Ok(None),
+                _ if len > max => Err(crate::Error::Protocol(
+                    "value length exceeds declared column size".into(),
+                )),
                 _ => {
                     // A single `read_exact` into a pre-sized buffer, instead
                     // of a `read_u8` loop pushing one byte at a time -
@@ -34,11 +39,11 @@ where
                 0xffff_ffff_ffff_fffe => None,
                 _ => Some(crate::num::convert_wire(len, "plp_length")?),
             };
-            let mut data = Vec::with_capacity(
-                declared
-                    .unwrap_or(0)
-                    .min(crate::sql_read_bytes::MAX_PREALLOC),
-            );
+            if declared.is_some_and(|total| total > super::MAX_PLP_SIZE) {
+                return Err(too_large());
+            }
+            // read_bytes_into grows in MAX_PREALLOC windows as chunks arrive.
+            let mut data = Vec::new();
 
             loop {
                 let chunk_size: usize =
@@ -66,13 +71,7 @@ where
                     ));
                 }
                 if next > super::MAX_PLP_SIZE {
-                    return Err(crate::Error::Protocol(
-                        format!(
-                            "PLP value exceeds the maximum supported size of {} bytes",
-                            super::MAX_PLP_SIZE
-                        )
-                        .into(),
-                    ));
+                    return Err(too_large());
                 }
 
                 // Read the chunk in bulk rather than one byte at a time (see
@@ -87,11 +86,57 @@ where
     }
 }
 
+fn too_large() -> crate::Error {
+    crate::Error::Protocol(
+        format!(
+            "PLP value exceeds the maximum supported size of {} bytes",
+            super::MAX_PLP_SIZE
+        )
+        .into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::decode;
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
     use bytes::{BufMut, BytesMut};
+
+    #[tokio::test]
+    async fn rejects_oversized_lengths_before_reading_payload() {
+        let mut short = BytesMut::new();
+        short.put_u16_le(4);
+        let mut plp = BytesMut::new();
+        plp.put_u64_le(1 << 31);
+        let mut unknown = BytesMut::new();
+        unknown.put_u64_le(u64::MAX - 1);
+        unknown.put_u32_le(1 << 31);
+        for (header, max) in [(short, 3), (plp, 0xffff), (unknown, 0xffff)] {
+            // A decoder attempting to read more would get UnexpectedEof.
+            let result = decode(&mut header.into_sql_read_bytes(), max).await;
+            assert!(
+                matches!(result, Err(crate::Error::Protocol(_))),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn short_values_allow_the_column_limit_and_null_sentinel() {
+        for (len, expected) in [
+            (0, Some(vec![])),
+            (3, Some(b"abc".to_vec())),
+            (0xffff, None),
+        ] {
+            let mut wire = BytesMut::new();
+            wire.put_u16_le(len);
+            wire.put_slice(b"abc");
+            assert_eq!(
+                decode(&mut wire.into_sql_read_bytes(), 3).await.unwrap(),
+                expected
+            );
+        }
+    }
 
     #[tokio::test]
     async fn declared_total_must_match_all_chunks() {
@@ -115,7 +160,7 @@ mod tests {
     // A known-length PLP header claiming ~u64::MAX bytes used to hit a
     // `Vec::with_capacity` capacity-overflow panic (or an OOM abort); a
     // u32::MAX chunk used to zero-fill 4 GiB before reading anything. Both
-    // must now fail cleanly once the (missing) data runs out.
+    // must now fail at the header before any data is read.
     #[tokio::test]
     async fn huge_declared_lengths_do_not_preallocate() {
         let mut buf = BytesMut::new();
