@@ -49,8 +49,26 @@ Requirements are cited by ID (for example `BULK-1`).
   parameters, only a null input MAY produce a null `sql_variant`. A
   non-null input without a supported variant base type, including a
   vector, MUST return `Error::Conversion` before the row is sent.
+- **BULK-11. Large objects.** For `xml`, the bulk column list MUST
+  declare `xml` and bulk COLMETADATA MUST describe the UTF-16 payload
+  as `nvarchar(max)`. Empty XML MUST have just one PLP terminator.
+  For `text`, `ntext` and `image`, a table-valued parameter MUST send
+  `varchar(max)`, `nvarchar(max)` and `varbinary(max)`, respectively,
+  preserving the character columns' collations. The bulk row's text
+  pointer and timestamp MUST NOT appear in a table-valued parameter.
 
 ## Verification on 2026-12-28
+
+On SQL Server 2022 CU28-GDR (16.0.4335.5), XML bulk metadata originally
+failed with error 4816. The first `text` TVP row caused the following
+required integer to arrive as NULL (515). After the BULK-11 fixes,
+`xml_limits_in_bulk_and_tvp` and `legacy_lob_limits_in_bulk_and_tvp`
+read back empty, non-ASCII and large values in nullable and required
+columns. The tests include Cyrillic `text` with a non-default collation,
+supplementary characters in `ntext`, and 65,536 bytes of `image`.
+Four null large objects left the subsequent integer intact. An empty
+XML parameter followed by another XML parameter round-tripped on both
+Tokio and smol.
 
 On SQL Server 2022 (16.0.4335.5) the driver originally accepted
 day -53,691 for `datetime` and day 3,652,059 for `date` in bulk rows.

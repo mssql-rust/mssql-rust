@@ -255,9 +255,11 @@ async fn numeric_precision_is_checked_after_rescaling() -> mssql::Result<()> {
 }
 
 /// Both paths must reject each invalid row and then return every valid
-/// row in order of columns b and d. The caller checks the actual stored values.
-async fn bulk_and_tvp(
+/// row in the specified order. The caller checks the actual stored values.
+pub(super) async fn bulk_and_tvp(
+    conn: &mut Client<Compat<TcpStream>>,
     columns: &str,
+    order: &str,
     valid: Vec<TokenRow<'static>>,
     invalid: Vec<TokenRow<'static>>,
 ) -> mssql::Result<[Vec<mssql::Row>; 2]> {
@@ -280,7 +282,6 @@ async fn bulk_and_tvp(
         }
     };
 
-    let mut conn = connect().await?;
     let suffix = uuid::Uuid::new_v4().simple();
     let ty = format!("dbo.conversion_type_{suffix}");
     let proc = format!("dbo.conversion_proc_{suffix}");
@@ -305,7 +306,7 @@ async fn bulk_and_tvp(
         u64::try_from(valid.len()).unwrap()
     );
     let stored = conn
-        .simple_query("SELECT * FROM #numbers ORDER BY b, d")
+        .simple_query(format!("SELECT * FROM #numbers ORDER BY {order}"))
         .await?
         .into_first_result()
         .await?;
@@ -315,7 +316,7 @@ async fn bulk_and_tvp(
         .await?;
     let result = async {
         conn.simple_query(format!(
-            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT * FROM @t ORDER BY b, d"
+            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT * FROM @t ORDER BY {order}"
         ))
         .await?
         .into_results()
@@ -373,7 +374,7 @@ async fn check_column(
         .iter()
         .flat_map(|bad| [row(bad, 0, good), row(good, 0, bad)])
         .collect();
-    for rows in bulk_and_tvp(&columns, valid, rejected).await? {
+    for rows in bulk_and_tvp(&mut connect().await?, &columns, "b", valid, rejected).await? {
         assert_eq!(rows.len(), cases.len());
         for (stored, (input, expected)) in rows.iter().zip(cases) {
             for index in [0, 2] {
@@ -455,6 +456,57 @@ async fn bit_and_guid_limits_in_bulk_and_tvp() -> mssql::Result<()> {
         "uniqueidentifier",
         [0, 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff, u128::MAX]
             .map(|v| ColumnData::Guid(Some(uuid::Uuid::from_u128(v)))),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn xml_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::{xml::XmlData, IntoSql};
+    let values = [
+        String::new(),
+        "<x>é😀</x>".to_owned(),
+        format!("<x>{}</x>", "a".repeat(32_768)),
+    ];
+    check_round_trip("xml", values.map(|s| XmlData::new(s).into_sql())).await
+}
+
+#[tokio::test]
+async fn null_lobs_leave_the_next_column_intact() -> mssql::Result<()> {
+    let mut row = TokenRow::new();
+    row.push(ColumnData::String(None));
+    row.push(ColumnData::String(None));
+    row.push(ColumnData::Binary(None));
+    row.push(ColumnData::Xml(None));
+    row.push(ColumnData::I32(Some(42)));
+    let columns = "(a text NULL, b ntext NULL, c image NULL, d xml NULL, marker int NOT NULL)";
+    for rows in bulk_and_tvp(&mut connect().await?, columns, "marker", vec![row], vec![]).await? {
+        assert_eq!(rows.len(), 1);
+        let stored = &rows[0];
+        assert_eq!(stored.try_get::<&str, _>(0)?, None);
+        assert_eq!(stored.try_get::<&str, _>(1)?, None);
+        assert_eq!(stored.try_get::<&[u8], _>(2)?, None);
+        assert_eq!(stored.try_get::<&mssql::xml::XmlData, _>(3)?, None);
+        assert_eq!(stored.try_get::<i32, _>(4)?, Some(42));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_lob_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    for (ty, unit) in [
+        ("text COLLATE Cyrillic_General_CI_AS", "Я"),
+        ("ntext", "😀"),
+    ] {
+        check_round_trip(
+            ty,
+            [0, 1, 65_536].map(|n| ColumnData::String(Some(unit.repeat(n).into()))),
+        )
+        .await?;
+    }
+    check_round_trip(
+        "image",
+        [0, 1, 65_536].map(|n| ColumnData::Binary(Some(vec![0xff; n].into()))),
     )
     .await
 }
@@ -653,7 +705,15 @@ async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
             invalid.push(row(coefficients));
         }
     }
-    for rows in bulk_and_tvp(columns, valid.into(), invalid).await? {
+    for rows in bulk_and_tvp(
+        &mut connect().await?,
+        columns,
+        "b, d",
+        valid.into(),
+        invalid,
+    )
+    .await?
+    {
         assert_eq!(rows.len(), values.len());
         for (result, expected) in rows.iter().zip(values) {
             for (i, scale) in scales.into_iter().enumerate() {
@@ -775,7 +835,7 @@ async fn money_rounding_limits_in_bulk_and_tvp() -> mssql::Result<()> {
             invalid.push(row);
         }
     }
-    for rows in bulk_and_tvp(columns, valid, invalid).await? {
+    for rows in bulk_and_tvp(&mut connect().await?, columns, "b, d", valid, invalid).await? {
         assert_eq!(rows.len(), cases.len());
         for (result, (_, _, money, small)) in rows.iter().zip(cases) {
             for (i, expected) in [money, money, i64::from(small), i64::from(small)]
@@ -816,7 +876,7 @@ async fn float_limits_in_bulk_and_tvp() -> mssql::Result<()> {
         }
     }
     expected.sort_by(|a, b| a.1.total_cmp(&b.1));
-    for rows in bulk_and_tvp(columns, valid, invalid).await? {
+    for rows in bulk_and_tvp(&mut connect().await?, columns, "b, d", valid, invalid).await? {
         assert_eq!(rows.len(), expected.len());
         for (row, &(real, wide)) in rows.iter().zip(&expected) {
             assert_eq!(row.get::<f32, _>(0), Some(real));

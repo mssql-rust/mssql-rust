@@ -109,8 +109,10 @@ impl Encode<BytesMut> for XmlData {
             dst.put_u16_le(chr);
         }
 
-        // PLP_TERMINATOR, no next blobs
-        dst.put_u32_le(0);
+        // For empty XML the zero chunk length is itself the terminator.
+        if length != 0 {
+            dst.put_u32_le(0);
+        }
 
         let byte_length = length
             .checked_mul(2)
@@ -144,6 +146,14 @@ mod tests {
         assert_eq!("<widget />", xml.as_ref());
         assert_eq!("<widget />", xml.to_string());
         assert_eq!("<widget />", xml.into_string());
+    }
+
+    #[test]
+    fn empty_xml_has_only_the_plp_terminator() {
+        let mut bytes = BytesMut::new();
+        XmlData::new("").encode(&mut bytes).unwrap();
+        assert_eq!(&bytes[..8], &(u64::MAX - 1).to_le_bytes());
+        assert_eq!(&bytes[8..], &[0; 4]);
     }
 
     #[test]

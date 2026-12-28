@@ -16,6 +16,10 @@ forward.
 
 ### Fixed
 
+- Fix bulk inserts into `xml` columns and prevent empty XML values from
+  shifting the next field in a request.
+- Preserve `text`, `ntext` and `image` values and subsequent columns in
+  table-valued parameters.
 - Reject non-null vectors sent to `sql_variant` columns in bulk inserts
   and table-valued parameters. They could silently become SQL `NULL`.
 - Reject invalid dates and times in raw parameters, bulk rows, table-valued

@@ -84,13 +84,17 @@ impl TypeInfo {
     /// column type from bcp client").
     pub(crate) fn for_sending(self) -> Self {
         match self {
-            TypeInfo::Json => TypeInfo::VarLenSized(VarLenContext::new(
-                VarLenType::NVarchar,
-                MAX_LENGTH_DECLARED,
-                Some(Collation::new(0, 0)),
-            )),
+            TypeInfo::Json => Self::nvarchar_max(),
             other => other,
         }
+    }
+
+    pub(crate) fn nvarchar_max() -> Self {
+        TypeInfo::VarLenSized(VarLenContext::new(
+            VarLenType::NVarchar,
+            MAX_LENGTH_DECLARED,
+            Some(Collation::new(0, 0)),
+        ))
     }
 
     /// The TYPE_INFO of a `vector` with `dimensions` elements.

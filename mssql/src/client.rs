@@ -918,7 +918,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                 ) && column_collation(&column.col_name, &collations)
                     .is_none();
                 column.base.ty = if text_without_collation {
-                    TypeInfo::Json.for_sending()
+                    TypeInfo::nvarchar_max()
                 } else {
                     column.base.ty.for_sending()
                 };

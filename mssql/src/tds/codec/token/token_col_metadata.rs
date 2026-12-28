@@ -299,7 +299,13 @@ pub(crate) fn encode_bulk_col_metadata(
                 if matches!(cx.r#type(), VarLenType::Text | VarLenType::NText | VarLenType::Image)
         );
 
-        col.base.ty.clone().encode(dst)?;
+        // SQL Server rejects XMLTYPE in bulk COLMETADATA (4816).
+        // XmlData already writes the UTF-16 PLP payload of nvarchar(max).
+        match &col.base.ty {
+            TypeInfo::Xml { .. } => TypeInfo::nvarchar_max(),
+            ty => ty.clone(),
+        }
+        .encode(dst)?;
 
         if carries_table_name {
             encode_us_varchar(dst, table_name)?;
@@ -772,6 +778,24 @@ mod tests {
         }
 
         assert_eq!(buf.as_ref(), expected.as_slice());
+    }
+
+    #[test]
+    fn bulk_xml_uses_unicode_max_wire_metadata() {
+        let xml = TypeInfo::Xml {
+            schema: None,
+            size: 0xffff,
+        };
+        let mut actual = BytesMut::new();
+        encode_bulk_col_metadata(&[bulk_column("x", xml)], "t", &mut actual).unwrap();
+        let mut expected = BytesMut::new();
+        encode_bulk_col_metadata(
+            &[bulk_column("x", TypeInfo::nvarchar_max())],
+            "t",
+            &mut expected,
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]

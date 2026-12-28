@@ -36,6 +36,21 @@ fn b_varchar(dst: &mut BytesMut, s: &str, what: &str) -> crate::Result<()> {
 /// TVP column metadata must use the nullable variable-length form of a
 /// fixed-length type (MS-TDS 2.2.5.5.5.3), e.g. INTN for INT.
 pub(crate) fn tvp_column_type(ty: TypeInfo) -> TypeInfo {
+    // A TVP row has no bulk-load text pointer or timestamp. Send the
+    // corresponding MAX type, preserving the column's character encoding.
+    if let TypeInfo::VarLenSized(ctx) = &ty {
+        let kind = match ctx.r#type() {
+            VarLenType::Text => VarLenType::BigVarChar,
+            VarLenType::NText => VarLenType::NVarchar,
+            VarLenType::Image => VarLenType::BigVarBin,
+            _ => return ty,
+        };
+        return TypeInfo::VarLenSized(VarLenContext::new(
+            kind,
+            usize::from(u16::MAX),
+            ctx.collation(),
+        ));
+    }
     let TypeInfo::FixedLen(fixed) = ty else {
         return ty.for_sending();
     };
@@ -152,6 +167,25 @@ mod tests {
             rows: vec![row],
         };
         assert!(tvp.encode(&mut BytesMut::new()).is_err());
+    }
+
+    #[test]
+    fn legacy_lobs_use_max_tvp_types_with_the_original_collation() {
+        for (source, expected) in [
+            (VarLenType::Text, VarLenType::BigVarChar),
+            (VarLenType::NText, VarLenType::NVarchar),
+            (VarLenType::Image, VarLenType::BigVarBin),
+        ] {
+            let collation =
+                (source != VarLenType::Image).then(|| crate::tds::Collation::new(1049, 0));
+            let ty = TypeInfo::VarLenSized(VarLenContext::new(source, 0x7fff_ffff, collation));
+            let TypeInfo::VarLenSized(ctx) = tvp_column_type(ty) else {
+                panic!("invalid TVP type for {source:?}");
+            };
+            assert_eq!(ctx.r#type(), expected);
+            assert!(ctx.is_max_length());
+            assert_eq!(ctx.collation(), collation);
+        }
     }
 
     #[test]

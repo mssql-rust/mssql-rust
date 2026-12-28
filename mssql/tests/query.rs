@@ -2904,6 +2904,17 @@ where
 
     assert_eq!(Some(&xml), row.get(0));
 
+    // An extra terminator on the empty value would displace @P2.
+    let empty = XmlData::new("");
+    let row = conn
+        .query("SELECT @P1, @P2", &[&empty, &xml])
+        .await?
+        .into_row()
+        .await?
+        .unwrap();
+    assert_eq!(Some(&empty), row.get(0));
+    assert_eq!(Some(&xml), row.get(1));
+
     Ok(())
 }
 
