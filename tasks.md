@@ -1,5 +1,32 @@
 # Session Tasks & Backlog Handoff
 
+## Review and backlog, 2026-12-28
+
+- [x] **Decimal precision.** Done in `18e0798`. The fork already handled
+  the scale-38 RPC in upstream #484. Reproduced and fixed a separate
+  readback problem with oversized coefficients in columns and `sql_variant`.
+- [x] **C-7 follow-up.** Done in `7b507e2`. Reject oversized short and
+  PLP headers before attempting to read data. Verified the previous
+  unexpected EOF with a header-only test.
+- [x] **BULK-7 progress.** Done in `995c729` and `37d486e`. The
+  [boundary tests](mssql/spec/bulk-insert-encoding/index.md) passed on SQL
+  Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9).
+  Remaining pairs are tracked in [the plan](mssql/plan.md#after-500).
+- [x] **Podman cleanup.** Done in `aecc896`. Verified creation, reuse
+  and removal on Podman, plus failed startups and collisions using the
+  recording engine. The [disk guidance](agents/podman-disk-space/index.md)
+  is available. The separate containerization spec remains absent.
+- [x] **Local checks.** SQL Server 2022 passed 635 library and 363
+  integration tests by default, 687 library and 489 integration tests with
+  `--features all`, and 38 doctests in each configuration (one ignored).
+  SQL Server 2025 CU11 passed targeted numeric and long-value tests, all
+  seven native-type cases and the Strict login test. Formatting, ShellCheck,
+  three Clippy configurations and Rust 1.99 passed.
+- [ ] **External conditions.** Codefloe still defaults to the triage
+  branch. Codeberg still reports the repository missing. No mirror or
+  repository settings changed. Kerberos and Entra ID still need the
+  environments in [the plan](mssql/plan.md#environment-gaps-that-block-verification).
+
 ## Handoff, 2026-12-27
 
 [mssql 5.0.0](https://crates.io/crates/mssql/5.0.0) is published.
@@ -42,14 +69,22 @@ and byte-for-byte equality of the deployed `llms.json` with the 5.0.0 site copy.
 
 ### Remaining work
 
-- [ ] Review repository alert settings. The Dependabot alerts API reported
+- [x] Review repository alert settings. Rechecked 2026-12-28. Automated
+  security fixes are enabled and unpaused on the monorepo. Both alert
+  lists remain inaccessible. The Dependabot alerts API reported
   disabled alerts for the monorepo and Pages, so an empty alert list could
   not be verified. No open dependency PRs or issues remained at review.
 - [ ] Recheck RustSec RUSTSEC-2026-0441 when SSPI or async-dnssd updates.
   SSPI 0.24 still pulls in unmaintained `pin-utils` through async-dnssd.
-- [ ] Check the local Windows test VM's SSH service before another local
-  2025 run. The guest booted, but the SSH tunnel could not be established.
-  SQL Server 2025 verification used hosted x86-64 CI. The guest shut
+  On 2026-12-28 the registry still listed SSPI 0.24.0 and async-dnssd
+  0.5.1. Confirmed the path with `cargo tree` and the warning with
+  `cargo audit --no-fetch`.
+- [x] Check the local Windows test VM's SSH service before another local
+  2025 run. On 2026-12-28 SSH was running, but MSSQLSERVER was stopped.
+  Started the service, verified CU11 through a temporary loopback tunnel,
+  then closed the tunnel and shut down the VM.
+  On 2026-12-27 the guest booted, but the SSH tunnel could not be
+  established. SQL Server 2025 verification used hosted x86-64 CI. The guest shut
   down cleanly and the temporary 2022 container was removed.
 - [ ] If moving Codefloe's default to `main`, retire its merged triage
   branch afterwards. Codeberg remains unreachable over SSH and is outside

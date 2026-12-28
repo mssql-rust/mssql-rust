@@ -4,7 +4,7 @@ This file orders the open work from [`tasks.md`](tasks.md) (upstream pull
 requests) and [`issues.md`](issues.md) (upstream issues) into releases. Those
 two files hold each item's full assessment and evidence. This file holds only
 the order, the release each item belongs to, and why. Last revised
-2026-12-15, after the upstream triage of that date. Check items off here
+2026-12-28, after the upstream triage of that date. Check items off here
 **and** in the source file when they land.
 
 Priority rule, as everywhere in this fork: security and data integrity
@@ -179,6 +179,22 @@ as noted here.
   Done in `34bd0df`. Warn by count only and validate recognized settings.
 - [x] **#464 — update sspi.** Done in `d0139f7` for 5.0 alongside the
   public `bigdecimal` 0.3 → 0.4 transition.
+
+## After 5.0.0
+
+- [x] **#484 / #477, maximum decimal precision.** Done in `18e0798` and
+  `995c729`. The RPC fix was already present. Verified the exact header,
+  rejected oversized coefficients on decode and exercised bulk and TVP limits
+  on SQL Server 2022 and 2025 CU11.
+- [x] **C-7 follow-up, reject oversized lengths at the header.** Done in
+  `7b507e2`. Verified short and PLP framing offline and readback on both servers.
+- [x] **BULK-7, finite float extremes and money rounding ties.** Done in
+  `37d486e`. Verified through bulk inserts and table-valued parameters on
+  SQL Server 2022 and 2025 CU11.
+- [ ] **BULK-7, remaining type pairs.** Extend the
+  [live boundary matrix](spec/bulk-insert-encoding/index.md) to cover
+  integer narrowing and date/time range failures through table-valued
+  parameters with both nullabilities.
 
 ## Waiting on a condition (re-check each pass)
 

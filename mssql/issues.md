@@ -725,6 +725,9 @@ fix. Each was already triaged here on 2026-11-29. Status:
 - [x] **#477** — fixed by `1d941cf`. **Gap found:** two of the issue's four
   suggested regressions, (1,37)→37 and (0,0)→1, weren't unit tests. Added
   in `numeric.rs` (`precision_counts_no_phantom_integer_digit`).
+  Follow-up for [PR #484](tasks.md#upstream-pr-triage-2026-12-28-tiberius-rstiberius)
+  done in `18e0798` and `995c729`. Verified the RPC header offline and
+  decimal boundaries live on SQL Server 2022 and 2025 CU11.
 - [x] **#478 / PR #479** — done as `copy_raw_into`. The checkbox above was
   stale and is now ticked.
 - [ ] Still deferred, unchanged:

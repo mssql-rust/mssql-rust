@@ -863,3 +863,16 @@ proposals against 4.0.2.
   #458's provider interface. Revisit with a KDC and a domain-joined
   server to verify completion, replay handling and failure responses.
   Keep token bytes out of logs and avoid retaining extra copies.
+
+## Upstream PR triage, 2026-12-28 (tiberius-rs/tiberius)
+
+### Already superseded here
+
+- [x] **[#484](https://github.com/tiberius-rs/tiberius/pull/484), scale-38
+  fractions (issue #477).** Read the full draft diff. The fork already
+  omits the leading zero at every positive scale (`1d941cf`). Retain the
+  smaller declarations at lower scales. The new RPC test passed before
+  any driver changes. Done in `18e0798` and `995c729`. Checked the type
+  name, width and precision bytes offline and read back both signed limits
+  on SQL Server 2022 and 2025 CU11. The separate decoder fix rejects a
+  coefficient wider than its declared precision in columns and `sql_variant`.
