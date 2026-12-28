@@ -169,7 +169,32 @@ impl Numeric {
         }
     }
 
-    pub(crate) async fn decode<R>(src: &mut R, scale: u8) -> crate::Result<Option<Self>>
+    /// A wire coefficient counts units of 10^-scale. Its absolute value
+    /// must be below 10^precision, even when it fits the storage width.
+    /// Reject invalid metadata or magnitudes without rounding (RCA-IN-2).
+    pub(crate) fn from_wire(value: i128, precision: u8, scale: u8) -> crate::Result<Self> {
+        if scale > precision {
+            return Err(Error::Protocol(
+                format!("decimal/numeric: invalid scale {scale}").into(),
+            ));
+        }
+        let limit = 10_u128
+            .checked_pow(u32::from(precision))
+            .filter(|_| (1..=38).contains(&precision))
+            .ok_or_else(|| Error::Protocol("decimal/numeric: invalid precision".into()))?;
+        if value.unsigned_abs() >= limit {
+            return Err(Error::Protocol(
+                "decimal/numeric: magnitude exceeds declared precision".into(),
+            ));
+        }
+        Ok(Self { value, scale })
+    }
+
+    pub(crate) async fn decode<R>(
+        src: &mut R,
+        precision: u8,
+        scale: u8,
+    ) -> crate::Result<Option<Self>>
     where
         R: SqlReadBytes + Unpin,
     {
@@ -214,13 +239,7 @@ impl Numeric {
                 }
             };
 
-            if scale > 38 {
-                return Err(Error::Protocol(
-                    format!("decimal/numeric: invalid scale {scale}").into(),
-                ));
-            }
-
-            Ok(Some(Numeric::new_with_scale(value, scale)))
+            Self::from_wire(value, precision, scale).map(Some)
         }
     }
 }
@@ -627,11 +646,9 @@ mod tests {
             let n = Numeric::new_with_scale(value, 0);
             let mut buf = BytesMut::new();
             n.encode(&mut buf).unwrap();
-            // `decode` reads after the leading length byte `Numeric::encode`
-            // wrote, which the caller consumes first; so feed the rest back.
             let len = buf[0];
             let mut reader = BytesMut::from(&buf[..]).into_sql_read_bytes();
-            let decoded = Numeric::decode(&mut reader, 0).await.unwrap().unwrap();
+            let decoded = Numeric::decode(&mut reader, 38, 0).await.unwrap().unwrap();
             assert_eq!(decoded, n, "len {len}");
         }
 
@@ -640,7 +657,7 @@ mod tests {
         wire.extend_from_slice(&u128::MAX.to_le_bytes());
         let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
         assert_eq!(
-            Numeric::decode(&mut reader, 0).await.unwrap_err(),
+            Numeric::decode(&mut reader, 38, 0).await.unwrap_err(),
             Error::Protocol("decimal/numeric: magnitude out of range".into())
         );
     }
@@ -875,7 +892,7 @@ mod tests {
     async fn decode_bytes(bytes: Vec<u8>, scale: u8) -> crate::Result<Option<Numeric>> {
         use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
         let buf = BytesMut::from(&bytes[..]);
-        Numeric::decode(&mut buf.into_sql_read_bytes(), scale).await
+        Numeric::decode(&mut buf.into_sql_read_bytes(), 38, scale).await
     }
 
     #[tokio::test]
@@ -890,6 +907,16 @@ mod tests {
     async fn decode_rejects_scale_above_38() {
         let err = decode_bytes(vec![5, 1, 1, 0, 0, 0], 39).await.unwrap_err();
         assert!(matches!(err, Error::Protocol(_)), "{err:?}");
+    }
+
+    #[test]
+    fn wire_precision_must_be_in_range() {
+        for (precision, scale) in [(0, 0), (39, 0), (1, 2)] {
+            assert!(matches!(
+                Numeric::from_wire(0, precision, scale),
+                Err(Error::Protocol(_))
+            ));
+        }
     }
 
     #[tokio::test]
@@ -959,13 +986,13 @@ mod tests {
         wire.extend_from_slice(&[0; 11]);
         let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
         assert_eq!(
-            Numeric::decode(&mut reader, 0).await.unwrap(),
+            Numeric::decode(&mut reader, 38, 0).await.unwrap(),
             Some(Numeric::new_with_scale(7, 0))
         );
 
         // A zero length is NULL.
         let mut reader = BytesMut::from(&[0_u8][..]).into_sql_read_bytes();
-        assert_eq!(Numeric::decode(&mut reader, 0).await.unwrap(), None);
+        assert_eq!(Numeric::decode(&mut reader, 38, 0).await.unwrap(), None);
 
         // An unknown sign byte, an unknown length and a scale above 38.
         for (wire, message) in [
@@ -982,7 +1009,7 @@ mod tests {
             let scale = if message.ends_with("39") { 39 } else { 0 };
             let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
             assert_eq!(
-                Numeric::decode(&mut reader, scale).await.unwrap_err(),
+                Numeric::decode(&mut reader, 38, scale).await.unwrap_err(),
                 Error::Protocol(message.into())
             );
         }

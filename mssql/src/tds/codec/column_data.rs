@@ -329,9 +329,14 @@ impl<'a> ColumnData<'a> {
         let res = match ctx {
             TypeInfo::FixedLen(fixed_ty) => fixed_len::decode(src, fixed_ty).await?,
             TypeInfo::VarLenSized(cx) => var_len::decode(src, cx).await?,
-            TypeInfo::VarLenSizedPrecision { ty, scale, .. } => match ty {
+            TypeInfo::VarLenSizedPrecision {
+                ty,
+                precision,
+                scale,
+                ..
+            } => match ty {
                 VarLenType::Decimaln | VarLenType::Numericn => {
-                    ColumnData::Numeric(Numeric::decode(src, *scale).await?)
+                    ColumnData::Numeric(Numeric::decode(src, *precision, *scale).await?)
                 }
                 // Unreachable: TypeInfo::decode (type_info.rs) only ever
                 // constructs a VarLenSizedPrecision for Decimaln/Numericn.
@@ -2424,6 +2429,57 @@ mod tests {
             ColumnData::Guid(None),
         )
         .await;
+    }
+
+    #[test]
+    fn numeric_rpc_at_max_scale() {
+        let limit = 10_i128.pow(38);
+        for coefficient in [1 - limit, -1, 0, 1, limit - 1] {
+            let value = ColumnData::Numeric(Some(Numeric::new_with_scale(coefficient, 38)));
+            assert_eq!(value.type_name(), "numeric(38,38)");
+            let mut bytes = BytesMut::new();
+            value
+                .encode(&mut BytesMutWithTypeInfo::new(&mut bytes))
+                .unwrap();
+            assert_eq!(
+                &bytes[..5],
+                &[u8::from(VarLenType::Numericn), 17, 38, 38, 17]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn numeric_decode_respects_declared_precision() {
+        for (precision, size) in [(3, 5), (38, 17)] {
+            let limit = 10_u128.pow(u32::from(precision));
+            for ty in [VarLenType::Numericn, VarLenType::Decimaln] {
+                let info = TypeInfo::VarLenSizedPrecision {
+                    ty,
+                    size,
+                    precision,
+                    scale: precision,
+                };
+                for sign in [0, 1] {
+                    for magnitude in [limit - 1, limit] {
+                        let mut wire = BytesMut::new();
+                        wire.extend_from_slice(&[u8::try_from(size).unwrap(), sign]);
+                        wire.extend_from_slice(&magnitude.to_le_bytes()[..size - 1]);
+                        let result =
+                            ColumnData::decode(&mut wire.into_sql_read_bytes(), &info).await;
+                        if magnitude == limit {
+                            assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+                        } else {
+                            let expected = i128::try_from(magnitude).unwrap();
+                            let n = Numeric::new_with_scale(
+                                if sign == 0 { -expected } else { expected },
+                                precision,
+                            );
+                            assert_eq!(result.unwrap(), ColumnData::Numeric(Some(n)));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[tokio::test]

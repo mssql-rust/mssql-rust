@@ -136,7 +136,7 @@ where
                     "invalid precision {precision} / scale {scale}"
                 )));
             }
-            decode_numeric(src, data_len, scale).await?
+            decode_numeric(src, data_len, precision, scale).await?
         }
         VarLenType::BigChar | VarLenType::BigVarChar => {
             expect("property bytes", prop_bytes, 7)?;
@@ -211,6 +211,7 @@ where
 async fn decode_numeric<R>(
     src: &mut R,
     data_len: usize,
+    precision: u8,
     scale: u8,
 ) -> crate::Result<ColumnData<'static>>
 where
@@ -238,9 +239,9 @@ where
         .map_err(|_| protocol("numeric magnitude out of range".into()))?;
 
     let value = if negative { -magnitude } else { magnitude };
-    Ok(ColumnData::Numeric(Some(Numeric::new_with_scale(
-        value, scale,
-    ))))
+    Ok(ColumnData::Numeric(Some(Numeric::from_wire(
+        value, precision, scale,
+    )?)))
 }
 
 /// Encodes `value` as a sql_variant: a u32 total length, then the base
@@ -536,6 +537,8 @@ mod tests {
             variant(0x6C, &[10, 2], &[]),               // empty numeric
             variant(0x6C, &[10, 2], &[1, 0]),           // wrong magnitude width
             variant(0x6C, &[10, 2], &[2, 0, 0, 0, 0]),  // invalid sign
+            variant(0x6C, &[1, 1], &[1, 10, 0, 0, 0]),  // 1.0 exceeds numeric(1,1)
+            variant(0x6A, &[1, 0], &[0, 10, 0, 0, 0]),  // -10 exceeds decimal(1,0)
             variant(
                 0x6C,
                 &[38, 0],

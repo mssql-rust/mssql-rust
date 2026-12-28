@@ -14,6 +14,11 @@ forward.
 
 ## Unreleased
 
+### Fixed
+
+- Reject decimal and numeric values that exceed the precision declared by
+  SQL Server, including values inside `sql_variant`.
+
 ## Version 5.0.0
 
 Released 2026-12-27.
