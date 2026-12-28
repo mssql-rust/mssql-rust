@@ -332,10 +332,10 @@ impl<'a> ColumnData<'a> {
                 ty,
                 precision,
                 scale,
-                ..
+                size,
             } => match ty {
                 VarLenType::Decimaln | VarLenType::Numericn => {
-                    ColumnData::Numeric(Numeric::decode(src, *precision, *scale).await?)
+                    ColumnData::Numeric(Numeric::decode(src, *size, *precision, *scale).await?)
                 }
                 // Unreachable: TypeInfo::decode (type_info.rs) only ever
                 // constructs a VarLenSizedPrecision for Decimaln/Numericn.
@@ -2543,6 +2543,43 @@ mod tests {
                 &bytes[..5],
                 &[u8::from(VarLenType::Numericn), 17, 38, 38, 17]
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn numeric_width_is_checked_before_the_sign() {
+        for ty in [VarLenType::Decimaln, VarLenType::Numericn] {
+            for size in [5, 9, 13, 17] {
+                let info = TypeInfo::VarLenSizedPrecision {
+                    ty,
+                    size,
+                    precision: 9,
+                    scale: 2,
+                };
+                for len in 0..=u8::MAX {
+                    let mut wire = BytesMut::from(&[len][..]);
+                    let valid = matches!(len, 5 | 9 | 13 | 17) && usize::from(len) <= size;
+                    if valid {
+                        wire.put_u8(1);
+                        wire.put_u32_le(123);
+                        wire.resize(usize::from(len) + 1, 0);
+                    }
+                    let result = ColumnData::decode(&mut wire.into_sql_read_bytes(), &info).await;
+                    if len == 0 {
+                        assert_eq!(result.unwrap(), ColumnData::Numeric(None));
+                    } else if valid {
+                        assert_eq!(
+                            result.unwrap(),
+                            ColumnData::Numeric(Some(Numeric::new_with_scale(123, 2)))
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, Err(Error::Protocol(_))),
+                            "{ty:?} {size}/{len}: {result:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -549,6 +549,7 @@ impl TypeInfo {
                         ));
                     }
                     VarLenType::Decimaln | VarLenType::Numericn => {
+                        crate::tds::Numeric::magnitude_len(len)?;
                         let precision = src.read_u8().await?;
                         let scale = src.read_u8().await?;
 
@@ -566,6 +567,11 @@ impl TypeInfo {
                             ));
                         }
 
+                        if len < usize::from(crate::tds::Numeric::storage_len(precision)) {
+                            return Err(Error::Protocol(
+                                format!("decimal/numeric: column size {len} cannot hold precision {precision}").into(),
+                            ));
+                        }
                         TypeInfo::VarLenSizedPrecision {
                             size: len,
                             ty,
@@ -864,6 +870,44 @@ mod tests {
                 matches!(err, Error::Protocol(_)),
                 "{precision}/{scale}: {err:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn numeric_width_must_support_the_declared_precision() {
+        for ty in [VarLenType::Decimaln, VarLenType::Numericn] {
+            for (precision, minimum) in [
+                (1, 5),
+                (9, 5),
+                (10, 9),
+                (19, 9),
+                (20, 13),
+                (28, 13),
+                (29, 17),
+                (38, 17),
+            ] {
+                for size in 0..=u8::MAX {
+                    let header = [u8::from(ty), size, precision, precision];
+                    let mut reader = BytesMut::from(header.as_slice()).into_sql_read_bytes();
+                    let result = TypeInfo::decode(&mut reader).await;
+                    if matches!(size, 5 | 9 | 13 | 17) && size >= minimum {
+                        assert_eq!(
+                            result.unwrap(),
+                            TypeInfo::VarLenSizedPrecision {
+                                ty,
+                                size: size.into(),
+                                precision,
+                                scale: precision,
+                            }
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, Err(Error::Protocol(_))),
+                            "{ty:?} {precision}/{size}: {result:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 

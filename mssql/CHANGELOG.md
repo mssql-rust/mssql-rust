@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Reject decimal and numeric column sizes that cannot hold the declared
+  precision, and values that exceed the column's byte limit.
 - Check `text`, `ntext` and `image` byte counts against the declared
   column size and the driver's limit before reading data. This also
   covers raw and UTF-8 copies of `ntext`.

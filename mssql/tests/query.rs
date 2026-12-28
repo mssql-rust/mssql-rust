@@ -2061,6 +2061,30 @@ where
     Ok(())
 }
 
+#[test_on_runtimes]
+async fn numeric_width_boundaries<S>(mut conn: mssql::Client<S>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    for p in [1_u8, 9, 10, 19, 20, 28, 29, 38] {
+        let digits = "9".repeat(usize::from(p));
+        let sql = format!(
+            "SELECT CAST('-{digits}' AS decimal({p},0)), \
+                    CAST('0.{digits}' AS numeric({p},{p})), \
+                    CAST(NULL AS decimal({p},0)), 42"
+        );
+        let row = conn.simple_query(sql).await?.into_row().await?.unwrap();
+        let limit = 10_i128.pow(u32::from(p)) - 1;
+        let integer = row.try_get::<Numeric, _>(0)?.unwrap();
+        let fraction = row.try_get::<Numeric, _>(1)?.unwrap();
+        assert_eq!((integer.value(), integer.scale()), (-limit, 0));
+        assert_eq!((fraction.value(), fraction.scale()), (limit, p));
+        assert_eq!(row.try_get::<Numeric, _>(2)?, None);
+        assert_eq!(row.try_get::<i32, _>(3)?, Some(42));
+    }
+    Ok(())
+}
+
 // DECIMAL(38,38) is legitimate SQL Server data; reading it used to panic
 // (`Numeric::new_with_scale` asserted scale < 38). Ported from upstream
 // Tiberius 7d13e22.

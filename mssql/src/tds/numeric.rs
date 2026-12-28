@@ -161,7 +161,11 @@ impl Numeric {
     }
 
     pub(crate) fn len(self) -> u8 {
-        match self.precision() {
+        Self::storage_len(self.precision())
+    }
+
+    pub(crate) fn storage_len(precision: u8) -> u8 {
+        match precision {
             1..=9 => 5,
             10..=19 => 9,
             20..=28 => 13,
@@ -190,8 +194,22 @@ impl Numeric {
         Ok(Self { value, scale })
     }
 
+    /// Both the column maximum and each non-null value include the sign.
+    pub(crate) fn magnitude_len(size: usize) -> crate::Result<usize> {
+        match size {
+            5 => Ok(4),
+            9 => Ok(8),
+            13 => Ok(12),
+            17 => Ok(16),
+            _ => Err(Error::Protocol(
+                format!("decimal/numeric: invalid length of {size} received").into(),
+            )),
+        }
+    }
+
     pub(crate) async fn decode<R>(
         src: &mut R,
+        size: usize,
         precision: u8,
         scale: u8,
     ) -> crate::Result<Option<Self>>
@@ -204,43 +222,31 @@ impl Numeric {
             Error::Protocol("decimal/numeric: magnitude out of range".into())
         }
 
-        let len = src.read_u8().await?;
-
+        let len = usize::from(src.read_u8().await?);
         if len == 0 {
-            Ok(None)
-        } else {
-            let sign = match src.read_u8().await? {
-                0 => -1i128,
-                1 => 1i128,
-                _ => return Err(Error::Protocol("decimal: invalid sign".into())),
-            };
-
-            let value = match len {
-                5 => i128::from(src.read_u32_le().await?)
-                    .checked_mul(sign)
-                    .ok_or_else(magnitude_error)?,
-                9 => i128::from(src.read_u64_le().await?)
-                    .checked_mul(sign)
-                    .ok_or_else(magnitude_error)?,
-                13 | 17 => {
-                    // A 96-bit magnitude is zero-extended to the same little-endian
-                    // buffer as a 128-bit magnitude. DECIMAL(38) fits in i128.
-                    let mut bytes = [0_u8; 16];
-                    let width = if len == 13 { 12 } else { 16 };
-                    src.read_exact(&mut bytes[..width]).await?;
-                    let magnitude = i128::try_from(u128::from_le_bytes(bytes))
-                        .map_err(|_| magnitude_error())?;
-                    magnitude.checked_mul(sign).ok_or_else(magnitude_error)?
-                }
-                x => {
-                    return Err(Error::Protocol(
-                        format!("decimal/numeric: invalid length of {} received", x).into(),
-                    ))
-                }
-            };
-
-            Self::from_wire(value, precision, scale).map(Some)
+            return Ok(None);
         }
+
+        // A smaller coefficient can use fewer bytes than the column permits.
+        let width = Self::magnitude_len(len)?;
+        if len > size {
+            return Err(Error::Protocol(
+                format!("decimal/numeric: value length {len} exceeds column size {size}").into(),
+            ));
+        }
+        let sign = match src.read_u8().await? {
+            0 => -1i128,
+            1 => 1i128,
+            _ => return Err(Error::Protocol("decimal: invalid sign".into())),
+        };
+
+        // Zero-extend the little-endian magnitude before applying the sign.
+        let mut bytes = [0_u8; 16];
+        src.read_exact(&mut bytes[..width]).await?;
+        let magnitude =
+            i128::try_from(u128::from_le_bytes(bytes)).map_err(|_| magnitude_error())?;
+        let value = magnitude.checked_mul(sign).ok_or_else(magnitude_error)?;
+        Self::from_wire(value, precision, scale).map(Some)
     }
 }
 
@@ -648,7 +654,10 @@ mod tests {
             n.encode(&mut buf).unwrap();
             let len = buf[0];
             let mut reader = BytesMut::from(&buf[..]).into_sql_read_bytes();
-            let decoded = Numeric::decode(&mut reader, 38, 0).await.unwrap().unwrap();
+            let decoded = Numeric::decode(&mut reader, 17, 38, 0)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(decoded, n, "len {len}");
         }
 
@@ -657,7 +666,7 @@ mod tests {
         wire.extend_from_slice(&u128::MAX.to_le_bytes());
         let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
         assert_eq!(
-            Numeric::decode(&mut reader, 38, 0).await.unwrap_err(),
+            Numeric::decode(&mut reader, 17, 38, 0).await.unwrap_err(),
             Error::Protocol("decimal/numeric: magnitude out of range".into())
         );
     }
@@ -892,7 +901,7 @@ mod tests {
     async fn decode_bytes(bytes: Vec<u8>, scale: u8) -> crate::Result<Option<Numeric>> {
         use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
         let buf = BytesMut::from(&bytes[..]);
-        Numeric::decode(&mut buf.into_sql_read_bytes(), 38, scale).await
+        Numeric::decode(&mut buf.into_sql_read_bytes(), 17, 38, scale).await
     }
 
     #[tokio::test]
@@ -980,19 +989,18 @@ mod tests {
 
     #[tokio::test]
     async fn decode_accepts_a_wide_field_with_a_small_magnitude_and_rejects_bad_framing() {
-        // A 13-byte field whose high bytes are all zero takes the low-part
-        // shortcut.
+        // A small magnitude can also arrive in a 13-byte field.
         let mut wire = vec![13_u8, 1, 7];
         wire.extend_from_slice(&[0; 11]);
         let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
         assert_eq!(
-            Numeric::decode(&mut reader, 38, 0).await.unwrap(),
+            Numeric::decode(&mut reader, 17, 38, 0).await.unwrap(),
             Some(Numeric::new_with_scale(7, 0))
         );
 
         // A zero length is NULL.
         let mut reader = BytesMut::from(&[0_u8][..]).into_sql_read_bytes();
-        assert_eq!(Numeric::decode(&mut reader, 38, 0).await.unwrap(), None);
+        assert_eq!(Numeric::decode(&mut reader, 17, 38, 0).await.unwrap(), None);
 
         // An unknown sign byte, an unknown length and a scale above 38.
         for (wire, message) in [
@@ -1009,7 +1017,9 @@ mod tests {
             let scale = if message.ends_with("39") { 39 } else { 0 };
             let mut reader = BytesMut::from(&wire[..]).into_sql_read_bytes();
             assert_eq!(
-                Numeric::decode(&mut reader, 38, scale).await.unwrap_err(),
+                Numeric::decode(&mut reader, 17, 38, scale)
+                    .await
+                    .unwrap_err(),
                 Error::Protocol(message.into())
             );
         }
