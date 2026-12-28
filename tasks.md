@@ -2,6 +2,21 @@
 
 ## Review and backlog, 2026-12-28
 
+- [x] **BULK-7, SQL Server 2025 types.** Done in `64dd853`. Verified
+  large JSON documents, maximum-width vectors and native dimension
+  errors on SQL Server 2025 CU11 (17.0.5065.9, Windows).
+- [x] **BULK-11, large objects.** Done in `94a0017`. Reproduced errors
+  4816 and 515 on SQL Server 2022 (16.0.4335.5). Verified XML, text,
+  ntext and image readback, including empty and null values, a Cyrillic
+  collation and a marker column after the large objects.
+- [x] **Large-object and native-type verification.** SQL Server 2022
+  passed 643 library and 377 integration tests by default. The
+  `--features all` run passed 695 library and 502 integration tests
+  before the extra null and XML RPC cases. Both passed 38 doctests.
+  The library passed 588 tests without default features. SQL Server
+  2025 CU11 passed 26 targeted integration tests at `64dd853`, including
+  all eight native-type tests. All three Clippy configurations and
+  Rust 1.99 passed.
 - [x] **BULK-7, integer and date/time limits.** Done in `3431bb6`.
   Verified both nullabilities on SQL Server 2022 (16.0.4335.5) and
   SQL Server 2025 CU11 (17.0.5065.9). Rejected impossible raw values
@@ -26,7 +41,7 @@
 - [x] **BULK-7 progress.** Done in `995c729` and `37d486e`. The
   [boundary tests](mssql/spec/bulk-insert-encoding/index.md) passed on SQL
   Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9).
-  Remaining pairs are tracked in [the plan](mssql/plan.md#after-500).
+  The [plan](mssql/plan.md#after-500) records the subsequent additions.
 - [x] **Podman cleanup.** Done in `aecc896`. Verified creation, reuse
   and removal on Podman, plus failed startups and collisions using the
   recording engine. The [disk guidance](agents/podman-disk-space/index.md)

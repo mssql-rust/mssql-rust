@@ -205,10 +205,14 @@ as noted here.
 - [x] **BULK-7 and BULK-10, `sql_variant` base types.** Done in
   `6c703bd`. Reproduced silent NULL encoding for a vector. Verified
   rejection and readback of supported types on SQL Server 2022.
-- [ ] **BULK-7, remaining type pairs.** Compare the
-  [live boundary matrix](spec/bulk-insert-encoding/index.md) with the
-  supported large object and SQL Server 2025 types. Check both
-  nullabilities where each type is supported.
+- [x] **BULK-7 and BULK-11, large objects.** Done in `94a0017`. Fixed
+  bulk XML metadata, empty XML framing and legacy LOB columns in TVPs.
+  Verified the [live boundary matrix](spec/bulk-insert-encoding/index.md)
+  on SQL Server 2022 with both nullabilities.
+- [x] **BULK-7, SQL Server 2025 types.** Done in `64dd853`. Verified
+  large JSON documents and 1,998-element vectors in nullable and required
+  bulk and TVP columns on SQL Server 2025 CU11 with all eight combinations
+  of UTF-8, JSON and vector support.
 
 ## Waiting on a condition (re-check each pass)
 
