@@ -191,10 +191,24 @@ as noted here.
 - [x] **BULK-7, finite float extremes and money rounding ties.** Done in
   `37d486e`. Verified through bulk inserts and table-valued parameters on
   SQL Server 2022 and 2025 CU11.
-- [ ] **BULK-7, remaining type pairs.** Extend the
-  [live boundary matrix](spec/bulk-insert-encoding/index.md) to cover
-  integer narrowing and date/time range failures through table-valued
-  parameters with both nullabilities.
+- [x] **BULK-7, integer narrowing and temporal ranges.** Done in
+  `3431bb6`. Verified nullable and required columns through bulk insert
+  and table-valued parameters on SQL Server 2022 and 2025 CU11.
+- [x] **SS25-6, test login readiness.** Done in `fa2d276`. Reproduced
+  a login failure after the log message on SQL Server 2022. Verified
+  fresh startup and reuse, and simulated retries in the CI wait loops.
+- [x] **BULK-7, raw money and floating-point inputs.** Done in
+  `9787d82`. Verified both money widths and exact counts on SQL Server 2022.
+- [x] **BULK-7, text, binary, bit and GUIDs.** Done in `9f6361d`.
+  Verified padding, overlength rejection, MAX framing and exact readback
+  on SQL Server 2022.
+- [x] **BULK-7 and BULK-10, `sql_variant` base types.** Done in
+  `6c703bd`. Reproduced silent NULL encoding for a vector. Verified
+  rejection and readback of supported types on SQL Server 2022.
+- [ ] **BULK-7, remaining type pairs.** Compare the
+  [live boundary matrix](spec/bulk-insert-encoding/index.md) with the
+  supported large object and SQL Server 2025 types. Check both
+  nullabilities where each type is supported.
 
 ## Waiting on a condition (re-check each pass)
 

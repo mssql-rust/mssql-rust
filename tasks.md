@@ -2,6 +2,21 @@
 
 ## Review and backlog, 2026-12-28
 
+- [x] **BULK-7, integer and date/time limits.** Done in `3431bb6`.
+  Verified both nullabilities on SQL Server 2022 (16.0.4335.5) and
+  SQL Server 2025 CU11 (17.0.5065.9). Rejected impossible raw values
+  and matched the server's rounding into 1753.
+- [x] **SS25-6, readiness.** Done in `fa2d276`. A fresh SQL Server 2022
+  refused the test login after reporting readiness. Verified the query
+  check with Podman and simulated a retry in all three CI wait loops.
+- [x] **BULK-7, money inputs.** Done in `9787d82`. Verified exact scaled
+  counts and legacy floating-point bindings on SQL Server 2022.
+- [x] **BULK-7, text, binary, bit and GUIDs.** Done in `9f6361d`.
+  Verified bounded and MAX lengths, padding, both bit values and GUID
+  byte order on SQL Server 2022.
+- [x] **BULK-10, vectors in `sql_variant`.** Done in `6c703bd`.
+  Reproduced the silent NULL in the encoder. Verified rejection and
+  subsequent readback on SQL Server 2022 through both write paths.
 - [x] **Decimal precision.** Done in `18e0798`. The fork already handled
   the scale-38 RPC in upstream #484. Reproduced and fixed a separate
   readback problem with oversized coefficients in columns and `sql_variant`.
@@ -16,11 +31,15 @@
   and removal on Podman, plus failed startups and collisions using the
   recording engine. The [disk guidance](agents/podman-disk-space/index.md)
   is available. The separate containerization spec remains absent.
-- [x] **Local checks.** SQL Server 2022 passed 635 library and 363
-  integration tests by default, 687 library and 489 integration tests with
-  `--features all`, and 38 doctests in each configuration (one ignored).
+- [x] **Local checks.** Through `9f6361d`, SQL Server 2022 passed 639
+  library and 373 integration tests by default, 691 library and 499
+  integration tests with `--features all`, and 38 doctests in each
+  configuration (eight integration tests and one doctest ignored).
+  After `6c703bd` the 12 variant unit tests, all 13 bulk and TVP
+  boundary tests on SQL Server 2022 and default Clippy passed.
   SQL Server 2025 CU11 passed targeted numeric and long-value tests, all
-  seven native-type cases and the Strict login test. Formatting, ShellCheck,
+  seven native-type cases, the Strict login test and the seven boundary
+  tests present at `3431bb6`. Formatting, ShellCheck,
   three Clippy configurations and Rust 1.99 passed.
 - [ ] **External conditions.** Codefloe still defaults to the triage
   branch. Codeberg still reports the repository missing. No mirror or
