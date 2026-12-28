@@ -263,6 +263,21 @@ async fn bulk_and_tvp(
 ) -> mssql::Result<[Vec<mssql::Row>; 2]> {
     use mssql::{error::Error, ProcParam};
 
+    // Non-finite floats fail parameter validation (#221) before the
+    // destination column is considered. Keep checking the specific error.
+    let rejected_as_expected = |row: &TokenRow<'_>, err: Option<&Error>| {
+        let non_finite = row.iter().any(|value| match value {
+            ColumnData::F32(Some(n)) => !n.is_finite(),
+            ColumnData::F64(Some(n)) => !n.is_finite(),
+            _ => false,
+        });
+        if non_finite {
+            matches!(err, Some(Error::Conversion(m)) if m.contains("non-finite"))
+        } else {
+            matches!(err, Some(Error::BulkInput(_)))
+        }
+    };
+
     let mut conn = connect().await?;
     let suffix = uuid::Uuid::new_v4().simple();
     let ty = format!("dbo.conversion_type_{suffix}");
@@ -274,9 +289,9 @@ async fn bulk_and_tvp(
 
     let mut bulk = conn.bulk_insert("#numbers").await?;
     for bad in &invalid {
-        let result = bulk.send(bad.clone()).await;
+        let result = bulk.send(bad.clone()).await.err();
         assert!(
-            matches!(result, Err(Error::BulkInput(_))),
+            rejected_as_expected(bad, result.as_ref()),
             "{columns}: {bad:?}: {result:?}"
         );
     }
@@ -304,8 +319,8 @@ async fn bulk_and_tvp(
         .into_results()
         .await?;
         let mut rejected = Vec::new();
-        for bad in invalid {
-            let params = [ProcParam::table("@t", ty.as_str(), vec![bad])];
+        for bad in &invalid {
+            let params = [ProcParam::table("@t", ty.as_str(), vec![bad.clone()])];
             rejected.push(conn.call_procedure(proc.as_str(), &params).await.err());
         }
         let params = [ProcParam::table("@t", ty.as_str(), valid)];
@@ -322,8 +337,11 @@ async fn bulk_and_tvp(
         .into_results()
         .await?;
     let (tvp, rejected) = result?;
-    for err in rejected {
-        assert!(matches!(err, Some(Error::BulkInput(_))), "{err:?}");
+    for (bad, err) in invalid.iter().zip(rejected) {
+        assert!(
+            rejected_as_expected(bad, err.as_ref()),
+            "{columns}: {bad:?}: {err:?}"
+        );
     }
     Ok([stored, tvp])
 }
@@ -500,6 +518,63 @@ fn pair(a: ColumnData<'static>, b: ColumnData<'static>) -> TokenRow<'static> {
     row.push(b.clone());
     row.push(b);
     row
+}
+
+#[tokio::test]
+async fn money_input_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    let money = |n| ColumnData::Money(Some(n));
+    let float = |n| ColumnData::F64(Some(n));
+    // At the money limits adjacent f64 values are 0.125 apart. The last
+    // in-range float on either side is an exact count of ten-thousandths.
+    let last = 922_337_203_685_477.5_f64;
+    let scaled = 9_223_372_036_854_775_000;
+    check_column(
+        "money",
+        &[
+            (money(i64::MIN), money(i64::MIN)),
+            (money(i64::MAX), money(i64::MAX)),
+            (float(-last), money(-scaled)),
+            (float(last), money(scaled)),
+            (float(-0.0001), money(-1)),
+            (float(0.0), money(0)),
+            (float(0.0001), money(1)),
+        ],
+        &[
+            float((-last).next_down()),
+            float(last.next_up()),
+            float(0.00001),
+            float(f64::NAN),
+            float(f64::INFINITY),
+            float(f64::NEG_INFINITY),
+        ],
+    )
+    .await?;
+
+    let min = i64::from(i32::MIN);
+    let max = i64::from(i32::MAX);
+    check_column(
+        "smallmoney",
+        &[
+            (money(min), money(min)),
+            (money(max), money(max)),
+            (float(-214_748.364_8), money(min)),
+            (float(214_748.364_7), money(max)),
+            (float(-0.0001), money(-1)),
+            (float(0.0), money(0)),
+            (float(0.0001), money(1)),
+        ],
+        &[
+            money(min - 1),
+            money(max + 1),
+            float(-214_748.364_9),
+            float(214_748.364_8),
+            float(-0.00001),
+            float(f64::NAN),
+            float(f64::INFINITY),
+            float(f64::NEG_INFINITY),
+        ],
+    )
+    .await
 }
 
 #[tokio::test]

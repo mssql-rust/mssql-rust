@@ -59,7 +59,7 @@ exercise both nullable and required columns in bulk inserts and table-valued
 parameters. They check integer widths, each legacy date type, `datetime2`
 conversion to both legacy types, day and minute limits, midnight carries
 and offsets of ±14 hours. Invalid rows are followed by valid rows and
-exact readback on the same connection. All seven boundary tests passed
+exact readback on the same connection. These four tests passed
 on SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9).
 
 On SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9),
@@ -73,8 +73,13 @@ On the same builds, `money_rounding_limits_in_bulk_and_tvp` checked
 half-away-from-zero rounding, including carries past both endpoints of
 `money` and `smallmoney`. `float_limits_in_bulk_and_tvp` checked finite
 `f32` and `f64` extremes, exact widening and narrowing, and rejection of
-inexact or out-of-range `real` values. BULK-7 remains partial for other
-type pairs.
+inexact or out-of-range `real` values.
+
+On SQL Server 2022 (16.0.4335.5), `money_input_limits_in_bulk_and_tvp`
+also checked exact `Money` counts and legacy `f64` inputs for both widths.
+It read back the endpoints, rejected out-of-range and inexact inputs,
+and checked that non-finite values fail during parameter validation.
+BULK-7 remains partial for other type pairs.
 
 ## Verification on 2026-12-27
 
