@@ -22,8 +22,13 @@ where
             ColumnData::String(super::string::decode(src, ty, len, collation).await?)
         }
         Money => {
-            let len = src.read_u8().await?;
-            super::money::decode(src, len).await?
+            let received = src.read_u8().await?;
+            if received != 0 && usize::from(received) != len {
+                return Err(crate::Error::Protocol(
+                    format!("money: invalid length {received} for width {len}").into(),
+                ));
+            }
+            super::money::decode(src, received).await?
         }
         Datetimen => {
             let rlen = src.read_u8().await?;

@@ -1759,6 +1759,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nullable_scalar_widths_must_match_the_column_before_reading_data() {
+        use VarLenType::*;
+
+        for (ty, widths) in [
+            (Intn, &[1, 2, 4, 8][..]),
+            (Floatn, &[4, 8]),
+            (Money, &[4, 8]),
+            (Datetimen, &[4, 8]),
+        ] {
+            for &width in widths {
+                let len = usize::from(width);
+                assert!(decode_wire(ty, len, None, &[0]).await.unwrap().is_null());
+                for received in 1..=u8::MAX {
+                    if received == width {
+                        let mut wire = vec![width];
+                        wire.extend(vec![0; len]);
+                        assert!(!decode_wire(ty, len, None, &wire).await.unwrap().is_null());
+                    } else {
+                        let result = decode_wire(ty, len, None, &[received]).await;
+                        assert!(
+                            matches!(result, Err(Error::Protocol(_))),
+                            "{ty:?} {width}/{received}: {result:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn scalar_decoders_reject_invalid_wire_lengths() {
         fn reader(bytes: &[u8]) -> impl crate::SqlReadBytes {
             BytesMut::from(bytes).into_sql_read_bytes()

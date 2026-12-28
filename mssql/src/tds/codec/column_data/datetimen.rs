@@ -12,11 +12,11 @@ where
     let datetime = match (rlen, len) {
         (0, 4) => ColumnData::SmallDateTime(None),
         (0, 8) => ColumnData::DateTime(None),
-        (4, _) => ColumnData::SmallDateTime(Some(SmallDateTime::decode(src).await?)),
-        (8, _) => ColumnData::DateTime(Some(DateTime::decode(src).await?)),
+        (4, 4) => ColumnData::SmallDateTime(Some(SmallDateTime::decode(src).await?)),
+        (8, 8) => ColumnData::DateTime(Some(DateTime::decode(src).await?)),
         _ => {
             return Err(Error::Protocol(
-                format!("datetimen: length of {} is invalid", len).into(),
+                format!("datetimen: invalid length {rlen} for width {len}").into(),
             ))
         }
     };

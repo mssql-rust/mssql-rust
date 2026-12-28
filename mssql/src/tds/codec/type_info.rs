@@ -452,7 +452,13 @@ impl TypeInfo {
                 let len = match ty {
                     #[cfg(feature = "tds73")]
                     VarLenType::Timen | VarLenType::DatetimeOffsetn | VarLenType::Datetime2 => {
-                        usize::from(src.read_u8().await?)
+                        let scale = src.read_u8().await?;
+                        if scale > 7 {
+                            return Err(Error::Protocol(
+                                format!("{ty:?}: invalid scale {scale}").into(),
+                            ));
+                        }
+                        usize::from(scale)
                     }
                     #[cfg(feature = "tds73")]
                     VarLenType::Daten => 3,
@@ -522,8 +528,21 @@ impl TypeInfo {
                 };
 
                 let vty = match ty {
-                    // MONEYN declares the width even when all values are NULL.
-                    // Reject other widths before reporting a type to the caller.
+                    // Check the declared width even when every row is NULL.
+                    VarLenType::Intn if !matches!(len, 1 | 2 | 4 | 8) => {
+                        return Err(Error::Protocol(format!("intn: invalid width {len}").into()));
+                    }
+                    VarLenType::Floatn | VarLenType::Datetimen if !matches!(len, 4 | 8) => {
+                        return Err(Error::Protocol(
+                            format!("{ty:?}: invalid width {len}").into(),
+                        ));
+                    }
+                    VarLenType::Guid if len != 16 => {
+                        return Err(Error::Protocol(format!("guid: invalid width {len}").into()));
+                    }
+                    VarLenType::Bitn if len != 1 => {
+                        return Err(Error::Protocol(format!("bitn: invalid width {len}").into()));
+                    }
                     VarLenType::Money if !matches!(len, 4 | 8) => {
                         return Err(Error::Protocol(
                             "money_column_length: expected 4 or 8 bytes".into(),
@@ -849,6 +868,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nullable_scalar_metadata_rejects_invalid_widths_and_scales() {
+        use VarLenType::*;
+
+        for (ty, valid) in [
+            (Intn, &[1, 2, 4, 8][..]),
+            (Floatn, &[4, 8]),
+            (Datetimen, &[4, 8]),
+            (Bitn, &[1]),
+            (Guid, &[16]),
+            #[cfg(feature = "tds73")]
+            (Timen, &[0, 1, 2, 3, 4, 5, 6, 7]),
+            #[cfg(feature = "tds73")]
+            (Datetime2, &[0, 1, 2, 3, 4, 5, 6, 7]),
+            #[cfg(feature = "tds73")]
+            (DatetimeOffsetn, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        ] {
+            for len in u8::MIN..=u8::MAX {
+                let wire = [u8::from(ty), len];
+                let mut bytes = BytesMut::from(wire.as_slice()).into_sql_read_bytes();
+                let result = TypeInfo::decode(&mut bytes).await;
+                if valid.contains(&len) {
+                    assert_eq!(
+                        result.unwrap(),
+                        TypeInfo::VarLenSized(VarLenContext::new(ty, len.into(), None))
+                    );
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::Protocol(_))),
+                        "{ty:?} {len}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn money_column_length_must_identify_a_money_type() {
         for len in u8::MIN..=u8::MAX {
             let wire = [u8::from(VarLenType::Money), len];
@@ -933,9 +988,10 @@ mod tests {
         #[cfg(feature = "tds73")]
         types.extend([
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Daten, 3, None)),
+            // These TYPE_INFO bytes are scales, not payload lengths.
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Timen, 5, None)),
-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Datetime2, 8, None)),
-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::DatetimeOffsetn, 10, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Datetime2, 7, None)),
+            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::DatetimeOffsetn, 7, None)),
         ]);
         for ty in types {
             round_trip_of(ty).await;

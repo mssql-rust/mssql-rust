@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Reject invalid scalar column widths, out-of-range time scales and
+  integer, float, money or legacy datetime values whose widths disagree
+  with the column metadata.
 - Report nullable `smalldatetime` as `ColumnType::Datetime4` and preserve
   `ColumnData::SmallDateTime(None)` for nulls in bitmap-compressed rows.
 - Reject `sql_variant` values that exceed the column's declared size or

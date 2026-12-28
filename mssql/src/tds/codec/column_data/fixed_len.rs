@@ -17,7 +17,7 @@ where
         FixedLenType::Float4 => super::float::finite32::decode(src.read_f32_le().await?)?,
         FixedLenType::Float8 => super::float::finite64::decode(src.read_f64_le().await?)?,
         FixedLenType::Datetime => super::datetimen::decode(src, 8, 8).await?,
-        FixedLenType::Datetime4 => super::datetimen::decode(src, 4, 8).await?,
+        FixedLenType::Datetime4 => super::datetimen::decode(src, 4, 4).await?,
         FixedLenType::Money4 => super::money::decode(src, 4).await?,
         FixedLenType::Money => super::money::decode(src, 8).await?,
     };

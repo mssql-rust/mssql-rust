@@ -52,12 +52,12 @@ where
 
     let res = match (len, type_len) {
         (0, 4) => ColumnData::F32(None),
-        (0, _) => ColumnData::F64(None),
-        (4, _) => finite32::decode(src.read_f32_le().await?)?,
-        (8, _) => finite64::decode(src.read_f64_le().await?)?,
+        (0, 8) => ColumnData::F64(None),
+        (4, 4) => finite32::decode(src.read_f32_le().await?)?,
+        (8, 8) => finite64::decode(src.read_f64_le().await?)?,
         _ => {
             return Err(Error::Protocol(
-                format!("floatn: length of {} is invalid", len).into(),
+                format!("floatn: invalid length {len} for width {type_len}").into(),
             ))
         }
     };
