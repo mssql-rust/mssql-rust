@@ -20,22 +20,13 @@ const TICKS_PER_SECOND: u32 = 300;
 const TICKS_PER_MINUTE: u32 = 60 * TICKS_PER_SECOND;
 const TICKS_PER_DAY: u32 = 86_400 * TICKS_PER_SECOND;
 const MINUTES_PER_DAY: u16 = 1_440;
-/// `datetime`'s last day, 9999-12-31, counted from 1900-01-01.
-#[cfg(feature = "tds73")]
-const LAST_DATETIME_DAY: i32 = 2_958_463;
 
-#[cfg(feature = "tds73")]
-const SECONDS_PER_DAY: u64 = 86_400;
 /// 9999-12-31, counted from 0001-01-01.
 #[cfg(feature = "tds73")]
-const LAST_DAY: u32 = 3_652_058;
+const LAST_DAY: u32 = Date::LAST_DAY;
 /// 1900-01-01, counted from 0001-01-01.
 #[cfg(feature = "tds73")]
 const DAYS_FROM_YEAR_ONE_TO_1900: i64 = 693_595;
-/// 1753-01-01, SQL Server's documented minimum for `datetime`: the earliest
-/// date the Gregorian calendar algorithm it uses represents unambiguously.
-#[cfg(feature = "tds73")]
-const DAYS_FROM_YEAR_ONE_TO_1753: i64 = 639_905;
 
 /// The column types that several `ColumnData` variants convert to.
 enum Target {
@@ -80,6 +71,33 @@ impl Target {
 }
 
 impl<'a> ColumnData<'a> {
+    /// Public raw constructors can represent values outside SQL Server's
+    /// calendar. Check them even when the input already has the target type.
+    pub(super) fn check_temporal_input(&self, typed: bool) -> crate::Result<()> {
+        let name = match self {
+            Self::DateTime(Some(dt)) if !dt.in_range() => "datetime",
+            Self::SmallDateTime(Some(dt)) if !dt.in_range() => "smalldatetime",
+            #[cfg(feature = "tds73")]
+            Self::Date(Some(date)) if date.days() > LAST_DAY => "date",
+            #[cfg(feature = "tds73")]
+            Self::DateTime2(Some(dt))
+                if dt.date().days() > LAST_DAY || !dt.time().in_range()? =>
+            {
+                "datetime2"
+            }
+            #[cfg(feature = "tds73")]
+            Self::Time(Some(t)) if !t.in_range()? => "time",
+            _ => return Ok(()),
+        };
+        if typed {
+            Err(out_of_range(name))
+        } else {
+            Err(crate::Error::Conversion(
+                format!("{name} out of range").into(),
+            ))
+        }
+    }
+
     /// RPC and sql_variant supply their own metadata. Round adapter
     /// nanoseconds here only when there is no typed destination column.
     #[cfg(feature = "tds73")]
@@ -234,18 +252,10 @@ fn datetime_to_small(dt: DateTime) -> crate::Result<SmallDateTime> {
     small_datetime(dt.days().into(), minutes)
 }
 
-/// Increments per day at `scale`.
-#[cfg(feature = "tds73")]
-fn increments_per_day(scale: u8) -> crate::Result<u64> {
-    Time::source_units_per_second(scale)?
-        .checked_mul(SECONDS_PER_DAY)
-        .ok_or_else(crate::num::overflow_for("time_increments"))
-}
-
 /// Fails unless `time` is a time of day: a known scale, before midnight.
 #[cfg(feature = "tds73")]
 fn check_time_of_day(time: Time) -> crate::Result<()> {
-    if time.increments() < increments_per_day(time.scale())? {
+    if time.in_range()? {
         Ok(())
     } else {
         Err(out_of_range("time"))
@@ -264,7 +274,7 @@ fn round_time(time: Time, column_scale: usize) -> crate::Result<(Time, bool)> {
             format!("timen: invalid scale {scale}").into(),
         ));
     }
-    let per_day = increments_per_day(scale)?;
+    let per_day = Time::increments_per_day(scale)?;
 
     // increments / 10^from * 10^to, multiplying first: at most
     // 86_400 * 10^16, far inside u128.
@@ -351,17 +361,6 @@ fn rounded_units(time: Time, per_second: u32, seconds_per_unit: u32) -> crate::R
 
 #[cfg(feature = "tds73")]
 fn datetime2_to_datetime(dt: DateTime2) -> crate::Result<DateTime> {
-    let year_one_days = i64::from(dt.date().days());
-    if year_one_days < DAYS_FROM_YEAR_ONE_TO_1753 {
-        return Err(crate::Error::Conversion(
-            format!(
-                "invalid datetime, expecting a date not earlier than 1753-01-01, but got a \
-                 DateTime2 {year_one_days} days from 0001-01-01"
-            )
-            .into(),
-        ));
-    }
-
     let ticks: u32 = convert(
         rounded_units(dt.time(), TICKS_PER_SECOND, 1)?,
         "datetime_seconds_fragments",
@@ -374,8 +373,14 @@ fn datetime2_to_datetime(dt: DateTime2) -> crate::Result<DateTime> {
     let days = days_since_1900(dt.date())?
         .checked_add(carry)
         .and_then(|days| i32::try_from(days).ok())
-        .filter(|days| *days <= LAST_DATETIME_DAY)
+        .filter(|days| *days <= DateTime::LAST_DAY)
         .ok_or_else(|| out_of_range("datetime"))?;
+    // A valid datetime2 late on 1752-12-31 can round into 1753.
+    if days < DateTime::FIRST_DAY {
+        return Err(crate::Error::Conversion(
+            "datetime cannot be earlier than 1753-01-01".into(),
+        ));
+    }
     Ok(DateTime::new(days, ticks))
 }
 
@@ -584,7 +589,21 @@ mod tests {
         ));
         assert_eq!(
             datetime2_to_datetime(before).unwrap(),
-            DateTime::new(LAST_DATETIME_DAY, 0)
+            DateTime::new(DateTime::LAST_DAY, 0)
+        );
+    }
+
+    #[cfg(feature = "tds73")]
+    #[test]
+    fn first_datetime_tick_includes_the_previous_half_tick() {
+        let before = |ticks| DateTime2::new(Date::new(639_904), Time::new(ticks, 7));
+        assert!(matches!(
+            datetime2_to_datetime(before(863_999_983_333)),
+            Err(Error::Conversion(_))
+        ));
+        assert_eq!(
+            datetime2_to_datetime(before(863_999_983_334)).unwrap(),
+            DateTime::new(-53_690, 0)
         );
     }
 }

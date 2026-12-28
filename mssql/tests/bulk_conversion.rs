@@ -265,8 +265,8 @@ async fn bulk_and_tvp(
 
     let mut conn = connect().await?;
     let suffix = uuid::Uuid::new_v4().simple();
-    let ty = format!("dbo.numeric_type_{suffix}");
-    let proc = format!("dbo.numeric_proc_{suffix}");
+    let ty = format!("dbo.conversion_type_{suffix}");
+    let proc = format!("dbo.conversion_proc_{suffix}");
     conn.simple_query(format!("CREATE TABLE #numbers {columns}"))
         .await?
         .into_results()
@@ -274,10 +274,11 @@ async fn bulk_and_tvp(
 
     let mut bulk = conn.bulk_insert("#numbers").await?;
     for bad in &invalid {
-        assert!(matches!(
-            bulk.send(bad.clone()).await,
-            Err(Error::BulkInput(_))
-        ));
+        let result = bulk.send(bad.clone()).await;
+        assert!(
+            matches!(result, Err(Error::BulkInput(_))),
+            "{columns}: {bad:?}: {result:?}"
+        );
     }
     for good in &valid {
         bulk.send(good.clone()).await?;
@@ -325,6 +326,132 @@ async fn bulk_and_tvp(
         assert!(matches!(err, Some(Error::BulkInput(_))), "{err:?}");
     }
     Ok([stored, tvp])
+}
+
+/// Send each value to both nullabilities. A sequence number keeps inputs
+/// distinct even when rounding produces the same stored value.
+async fn check_column(
+    ty: &str,
+    cases: &[(ColumnData<'static>, ColumnData<'static>)],
+    invalid: &[ColumnData<'static>],
+) -> mssql::Result<()> {
+    let columns = format!("(a {ty} NULL, b int NOT NULL, d {ty} NOT NULL)");
+    let row = |a: &ColumnData<'static>, i, d: &ColumnData<'static>| {
+        let mut row = TokenRow::new();
+        row.push(a.clone());
+        row.push(ColumnData::I32(Some(i)));
+        row.push(d.clone());
+        row
+    };
+    let valid = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (input, _))| row(input, i32::try_from(i).unwrap(), input))
+        .collect();
+    let good = &cases[0].0;
+    let rejected = invalid
+        .iter()
+        .flat_map(|bad| [row(bad, 0, good), row(good, 0, bad)])
+        .collect();
+    for rows in bulk_and_tvp(&columns, valid, rejected).await? {
+        assert_eq!(rows.len(), cases.len());
+        for (stored, (input, expected)) in rows.iter().zip(cases) {
+            for index in [0, 2] {
+                assert_eq!(
+                    stored.get::<ColumnData<'_>, _>(index).as_ref(),
+                    Some(expected),
+                    "{input:?} into {ty}, column {index}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn integer_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    let types = [
+        ("tinyint", 0, 255),
+        ("smallint", i64::from(i16::MIN), i64::from(i16::MAX)),
+        ("int", i64::from(i32::MIN), i64::from(i32::MAX)),
+        ("bigint", i64::MIN, i64::MAX),
+    ];
+    for (ty, min, max) in types {
+        // Include source endpoints for widening, destination endpoints for narrowing.
+        let mut cases = Vec::new();
+        for n in [
+            i64::MIN,
+            i64::from(i32::MIN),
+            i64::from(i16::MIN),
+            -1,
+            0,
+            1,
+            255,
+            i64::from(i16::MAX),
+            i64::from(i32::MAX),
+            i64::MAX,
+        ] {
+            if !(min..=max).contains(&n) {
+                continue;
+            }
+            let expected = match ty {
+                "tinyint" => ColumnData::U8(Some(u8::try_from(n).unwrap())),
+                "smallint" => ColumnData::I16(Some(i16::try_from(n).unwrap())),
+                "int" => ColumnData::I32(Some(i32::try_from(n).unwrap())),
+                _ => ColumnData::I64(Some(n)),
+            };
+            cases.extend(integers(n).into_iter().map(|v| (v, expected.clone())));
+        }
+        let invalid: Vec<_> = [min.checked_sub(1), max.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .flat_map(integers)
+            .collect();
+        check_column(ty, &cases, &invalid).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_datetime_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::time::{DateTime, SmallDateTime};
+    let dt = |day, ticks| ColumnData::DateTime(Some(DateTime::new(day, ticks)));
+    let small = |day, minutes| ColumnData::SmallDateTime(Some(SmallDateTime::new(day, minutes)));
+    check_column(
+        "datetime",
+        &[
+            (dt(-53_690, 0), dt(-53_690, 0)),
+            (dt(2_958_463, 25_919_999), dt(2_958_463, 25_919_999)),
+            (small(0, 0), dt(0, 0)),
+            (small(65_535, 1439), dt(65_535, 25_902_000)),
+        ],
+        &[
+            dt(-53_691, 0),
+            dt(2_958_464, 0),
+            dt(0, 25_920_000),
+            small(0, 1440),
+        ],
+    )
+    .await?;
+    check_column(
+        "smalldatetime",
+        &[
+            (small(0, 0), small(0, 0)),
+            (small(65_535, 1439), small(65_535, 1439)),
+            (dt(-1, 25_911_000), small(0, 0)),
+            (dt(0, 0), small(0, 0)),
+            (dt(65_535, 25_910_999), small(65_535, 1439)),
+            (dt(65_534, 25_911_000), small(65_535, 0)),
+        ],
+        &[
+            small(0, 1440),
+            dt(-1, 0),
+            dt(-1, 25_910_999),
+            dt(65_536, 0),
+            dt(65_535, 25_911_000),
+        ],
+    )
+    .await
 }
 
 #[tokio::test]
@@ -479,6 +606,102 @@ mod date_and_time {
     /// 2024-02-29, as days since 0001-01-01 and since 1900-01-01.
     const LEAP_DAY: u32 = 738_944;
     const LEAP_DAY_1900: u16 = 45_349;
+
+    #[tokio::test]
+    async fn temporal_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+        const LAST: u32 = 3_652_058;
+        let date = |day| ColumnData::Date(Some(Date::new(day)));
+        let time = |tenths| ColumnData::Time(Some(Time::new(tenths, 1)));
+        let dt = |day, tenths| DateTime2::new(Date::new(day), Time::new(tenths, 1));
+        let dt2 = |day, tenths| ColumnData::DateTime2(Some(dt(day, tenths)));
+        let offset = |day, tenths, minutes| {
+            ColumnData::DateTimeOffset(Some(DateTimeOffset::new(dt(day, tenths), minutes)))
+        };
+        check_column(
+            "date",
+            &[(date(0), date(0)), (date(LAST), date(LAST))],
+            &[date(LAST + 1)],
+        )
+        .await?;
+        check_column(
+            "time(0)",
+            &[
+                (time(0), time(0)),
+                (time(5), time(10)),
+                (time(863_994), time(863_990)),
+            ],
+            &[time(863_995), time(864_000)],
+        )
+        .await?;
+        check_column(
+            "datetime2(0)",
+            &[
+                (dt2(0, 0), dt2(0, 0)),
+                (dt2(LAST - 1, 863_995), dt2(LAST, 0)),
+                (dt2(LAST, 863_994), dt2(LAST, 863_990)),
+            ],
+            &[dt2(LAST, 863_995), dt2(LAST + 1, 0), dt2(0, 864_000)],
+        )
+        .await?;
+        check_column(
+            "datetimeoffset(0)",
+            &[
+                (offset(0, 504_000, -840), offset(0, 504_000, -840)),
+                (offset(LAST, 359_994, 840), offset(LAST, 359_990, 840)),
+                (offset(LAST - 1, 863_995, 0), offset(LAST, 0, 0)),
+            ],
+            &[
+                offset(0, 503_999, -840),
+                offset(LAST, 359_995, 840),
+                offset(1, 0, -841),
+                offset(1, 0, 841),
+                offset(LAST, 863_995, 0),
+            ],
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn datetime2_to_legacy_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+        let source = |day, ticks| {
+            ColumnData::DateTime2(Some(DateTime2::new(Date::new(day), Time::new(ticks, 7))))
+        };
+        let dt = |day, ticks| ColumnData::DateTime(Some(DateTime::new(day, ticks)));
+        let small =
+            |day, minutes| ColumnData::SmallDateTime(Some(SmallDateTime::new(day, minutes)));
+        check_column(
+            "datetime",
+            &[
+                // CAST(datetime2 AS datetime) carries this tick into 1753.
+                (source(639_904, 863_999_983_334), dt(-53_690, 0)),
+                (source(639_905, 0), dt(-53_690, 0)),
+                (source(3_652_057, 863_999_999_999), dt(2_958_463, 0)),
+                (
+                    source(3_652_058, 863_999_970_000),
+                    dt(2_958_463, 25_919_999),
+                ),
+            ],
+            &[source(3_652_058, 863_999_999_999)],
+        )
+        .await?;
+        const EPOCH: u32 = 693_595;
+        const LAST: u32 = EPOCH + 65_535;
+        check_column(
+            "smalldatetime",
+            &[
+                (source(EPOCH - 1, 863_700_000_000), small(0, 0)),
+                (source(EPOCH, 0), small(0, 0)),
+                (source(LAST - 1, 863_700_000_000), small(65_535, 0)),
+                (source(LAST, 863_690_000_000), small(65_535, 1439)),
+            ],
+            &[
+                source(EPOCH - 1, 0),
+                source(LAST, 863_700_000_000),
+                source(LAST + 1, 0),
+            ],
+        )
+        .await
+    }
 
     #[cfg(any(feature = "time", feature = "jiff"))]
     #[tokio::test]

@@ -72,15 +72,25 @@ impl TryFrom<UncheckedDateTime> for DateTime {
             days,
             seconds_fragments,
         } = unchecked;
-        // 1753-01-01..=9999-12-31, and less than a day of 1/300 seconds.
-        if !(-53_690..=2_958_463).contains(&days) || seconds_fragments >= 86_400 * 300 {
+        let value = Self::new(days, seconds_fragments);
+        if !value.in_range() {
             return Err(crate::Error::Conversion("datetime out of range".into()));
         }
-        Ok(Self::new(days, seconds_fragments))
+        Ok(value)
     }
 }
 
 impl DateTime {
+    pub(crate) const FIRST_DAY: i32 = -53_690;
+    pub(crate) const LAST_DAY: i32 = 2_958_463;
+
+    /// 1753-01-01 through 9999-12-31, in days since 1900 and ticks of
+    /// 1/300 second since midnight. Neither field may roll into another day.
+    pub(crate) fn in_range(self) -> bool {
+        (Self::FIRST_DAY..=Self::LAST_DAY).contains(&self.days)
+            && self.seconds_fragments < 25_920_000
+    }
+
     /// Construct a new `DateTime` instance.
     pub fn new(days: i32, seconds_fragments: u32) -> Self {
         Self {
@@ -107,10 +117,11 @@ impl DateTime {
         let days = src.read_i32_le().await?;
         let seconds_fragments = src.read_u32_le().await?;
 
-        Ok(Self {
-            days,
-            seconds_fragments,
-        })
+        let value = Self::new(days, seconds_fragments);
+        if !value.in_range() {
+            return Err(crate::Error::Protocol("datetime out of range".into()));
+        }
+        Ok(value)
     }
 }
 
@@ -159,17 +170,22 @@ impl TryFrom<UncheckedSmallDateTime> for SmallDateTime {
             days,
             seconds_fragments,
         } = unchecked;
-        // Minutes since midnight, whatever the field's name says.
-        if seconds_fragments >= 1_440 {
+        let value = Self::new(days, seconds_fragments);
+        if !value.in_range() {
             return Err(crate::Error::Conversion(
                 "smalldatetime out of range".into(),
             ));
         }
-        Ok(Self::new(days, seconds_fragments))
+        Ok(value)
     }
 }
 
 impl SmallDateTime {
+    /// Every u16 day is valid. The time is minutes since midnight.
+    pub(crate) fn in_range(self) -> bool {
+        self.seconds_fragments < 1_440
+    }
+
     /// Construct a new `SmallDateTime` instance.
     pub fn new(days: u16, seconds_fragments: u16) -> Self {
         Self {
@@ -194,10 +210,11 @@ impl SmallDateTime {
         let days = src.read_u16_le().await?;
         let seconds_fragments = src.read_u16_le().await?;
 
-        Ok(Self {
-            days,
-            seconds_fragments,
-        })
+        let value = Self::new(days, seconds_fragments);
+        if !value.in_range() {
+            return Err(crate::Error::Protocol("smalldatetime out of range".into()));
+        }
+        Ok(value)
     }
 }
 
@@ -238,7 +255,7 @@ impl TryFrom<UncheckedDate> for Date {
 
     fn try_from(unchecked: UncheckedDate) -> crate::Result<Self> {
         // Up to 9999-12-31, counted from 0001-01-01.
-        if unchecked.0 > 3_652_058 {
+        if unchecked.0 > Self::LAST_DAY {
             return Err(crate::Error::Conversion("date out of range".into()));
         }
         Ok(Self(unchecked.0))
@@ -248,13 +265,16 @@ impl TryFrom<UncheckedDate> for Date {
 #[cfg(feature = "tds73")]
 #[cfg_attr(all(docsrs, feature = "docs"), doc(cfg(feature = "tds73")))]
 impl Date {
+    /// Last SQL date, 9999-12-31, in days since 0001-01-01.
+    pub(crate) const LAST_DAY: u32 = 3_652_058;
+
     #[inline]
-    /// Construct a new `Date`
+    /// Construct a raw `Date` from a day count since 0001-01-01.
+    /// Encoding rejects dates after 9999-12-31 even if the count fits
+    /// in the three-byte field.
     ///
     /// # Panics
-    /// max value of 3 bytes (`u32::max_value() > 8`). The `ToSql`/`IntoSql`
-    /// conversions never reach this: a date outside 0001-01-01..9999-12-31
-    /// becomes [`ColumnData::Invalid`](crate::ColumnData::Invalid) instead.
+    /// Panics if `days` does not fit in 24 bits.
     pub fn new(days: u32) -> Date {
         assert_eq!(days >> 24, 0);
         Date(days)
@@ -272,7 +292,11 @@ impl Date {
     {
         let mut bytes = [0u8; 4];
         src.read_exact(&mut bytes[..3]).await?;
-        Ok(Self::new(LittleEndian::read_u32(&bytes)))
+        let days = LittleEndian::read_u32(&bytes);
+        if days > Self::LAST_DAY {
+            return Err(crate::Error::Protocol("date out of range".into()));
+        }
+        Ok(Self::new(days))
     }
 }
 
@@ -325,13 +349,11 @@ impl TryFrom<UncheckedTime> for Time {
 
     fn try_from(unchecked: UncheckedTime) -> crate::Result<Self> {
         let UncheckedTime { increments, scale } = unchecked;
-        let per_day = Time::source_units_per_second(scale)
-            .ok()
-            .and_then(|per_second| per_second.checked_mul(86_400));
-        if per_day.is_none_or(|per_day| increments >= per_day) {
+        let value = Self::new(increments, scale);
+        if !matches!(value.in_range(), Ok(true)) {
             return Err(crate::Error::Conversion("time out of range".into()));
         }
-        Ok(Self::new(increments, scale))
+        Ok(value)
     }
 }
 
@@ -371,15 +393,11 @@ pub(crate) fn try_offset_minutes(seconds: i32) -> crate::Result<i16> {
         ))
 }
 
-/// A day count since 0001-01-01 as the 3-byte wire [`Date`].
-///
-/// A negative day count (a date before 0001-01-01) or one past 2^24 - 1
-/// (after 9999-12-31) is not representable as a `date`/`datetime2`; it is an
-/// `Error::Conversion`, never a panic and never a substituted date.
+/// A day count since 0001-01-01 within SQL Server's calendar range.
 #[cfg(all(feature = "tds73", any(feature = "jiff", feature = "time")))]
 pub(crate) fn try_date_from_days(days: i64) -> crate::Result<Date> {
     match u32::try_from(days) {
-        Ok(days) if days < (1 << 24) => Ok(Date::new(days)),
+        Ok(days) if days <= Date::LAST_DAY => Ok(Date::new(days)),
         _ => Err(crate::Error::Conversion(
             "date out of range for SQL Server date (0001-01-01..9999-12-31)".into(),
         )),
@@ -419,7 +437,7 @@ pub(crate) fn nanos_of_day(hour: u8, minute: u8, second: u8, nanosecond: u32) ->
 #[cfg(all(not(feature = "tds73"), any(feature = "jiff", feature = "time")))]
 pub(crate) fn try_legacy_days(days: i64) -> crate::Result<i32> {
     match i32::try_from(days) {
-        Ok(days) if (-53_690..=2_958_463).contains(&days) => Ok(days),
+        Ok(days) if (DateTime::FIRST_DAY..=DateTime::LAST_DAY).contains(&days) => Ok(days),
         _ => Err(crate::Error::Conversion(
             "date out of range for SQL Server datetime (1753-01-01..9999-12-31)".into(),
         )),
@@ -500,6 +518,18 @@ impl Time {
         }
     }
 
+    /// Exact count of 10^-scale seconds in a day. Invalid scales and
+    /// overflow are errors. Midnight belongs to the next day.
+    pub(crate) fn increments_per_day(scale: u8) -> crate::Result<u64> {
+        Self::source_units_per_second(scale)?
+            .checked_mul(86_400)
+            .ok_or_else(crate::num::overflow_for("time_increments"))
+    }
+
+    pub(crate) fn in_range(self) -> crate::Result<bool> {
+        Ok(self.increments < Self::increments_per_day(self.scale)?)
+    }
+
     pub(crate) fn source_units_per_second(scale: u8) -> crate::Result<u64> {
         match scale {
             9 => Ok(1_000_000_000),
@@ -570,10 +600,14 @@ impl Time {
             }
         };
 
-        Ok(Time {
+        let time = Time {
             increments: val,
             scale: crate::num::convert_wire(n, "time_scale")?,
-        })
+        };
+        if !time.in_range()? {
+            return Err(crate::Error::Protocol("time out of range".into()));
+        }
+        Ok(time)
     }
 }
 
@@ -657,9 +691,7 @@ impl DateTime2 {
     {
         let time = Time::decode(src, n, rlen).await?;
 
-        let mut bytes = [0u8; 4];
-        src.read_exact(&mut bytes[..3]).await?;
-        let date = Date::new(LittleEndian::read_u32(&bytes));
+        let date = Date::decode(src).await?;
 
         Ok(Self::new(date, time))
     }
@@ -745,10 +777,10 @@ impl DateTimeOffset {
             .and_then(|offset| utc.checked_add(offset))
             .ok_or_else(invalid)?;
         if !(-840..=840).contains(&self.offset)
-            || day > 3_652_058
+            || day > Date::LAST_DAY
             || utc >= 86_400
             || (day == 0 && local < 0)
-            || (day == 3_652_058 && local >= 86_400)
+            || (day == Date::LAST_DAY && local >= 86_400)
         {
             return Err(invalid());
         }
@@ -859,18 +891,15 @@ mod coverage_tests {
 
     #[cfg(all(feature = "tds73", any(feature = "jiff", feature = "time")))]
     #[test]
-    fn try_date_from_days_accepts_the_wire_range() {
+    fn try_date_from_days_accepts_the_sql_range() {
         assert_eq!(try_date_from_days(0).unwrap().days(), 0);
-        assert_eq!(
-            try_date_from_days((1 << 24) - 1).unwrap().days(),
-            (1 << 24) - 1
-        );
+        assert_eq!(try_date_from_days(3_652_058).unwrap().days(), 3_652_058);
     }
 
     #[cfg(all(feature = "tds73", any(feature = "jiff", feature = "time")))]
     #[test]
-    fn try_date_from_days_rejects_dates_outside_the_wire_range() {
-        for days in [-1, i64::MIN, 1 << 24, i64::MAX] {
+    fn try_date_from_days_rejects_dates_outside_the_sql_range() {
+        for days in [-1, i64::MIN, 3_652_059, (1 << 24) - 1, 1 << 24, i64::MAX] {
             let err = try_date_from_days(days).unwrap_err();
             assert!(
                 matches!(&err, crate::Error::Conversion(m) if m.contains("0001-01-01..9999-12-31")),

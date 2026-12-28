@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Reject invalid dates and times in raw parameters, bulk rows, table-valued
+  parameters and server responses. When converting `datetime2` to `datetime`,
+  allow rounding from the end of 1752 into the first tick of 1753.
 - Reject decimal and numeric values that exceed the precision declared by
   SQL Server, including values inside `sql_variant`.
 - Reject oversized text and binary lengths before reading the payload.

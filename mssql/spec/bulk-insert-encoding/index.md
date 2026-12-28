@@ -22,7 +22,10 @@ Requirements are cited by ID (for example `BULK-1`).
   [`RCA-P-2`](../../../spec/rust-checked-arithmetic/index.md) requires. A
   fraction finer than the column's scale MUST be rounded to nearest, as SQL
   Server's own conversion does, and carry into the next second or day. A carry
-  past the type's range MUST be an error.
+  past the type's range MUST be an error. Check that the input is valid
+  for its source type before rounding and that the result fits its target
+  type afterwards. In particular, a valid `datetime2` late on 1752-12-31
+  can round into the first `datetime` tick on 1753-01-01.
 - **BULK-5. Declare the real type.** The `INSERT BULK` column list MUST name
   the column's actual type, including `smalldatetime` as distinct from
   `datetime`.
@@ -44,6 +47,20 @@ Requirements are cited by ID (for example `BULK-1`).
   BULK-8 and BULK-9 also apply to table-valued parameters.
 
 ## Verification on 2026-12-28
+
+On SQL Server 2022 (16.0.4335.5) the driver originally accepted
+day -53,691 for `datetime` and day 3,652,059 for `date` in bulk rows.
+It also refused the last fraction of 1752 even when rounding into 1753.
+The server's own conversion of `1752-12-31T23:59:59.9983334` gave
+`1753-01-01T00:00:00`. One 100 ns tick earlier was out of range.
+
+The integer and temporal tests in [bulk_conversion.rs](../../tests/bulk_conversion.rs)
+exercise both nullable and required columns in bulk inserts and table-valued
+parameters. They check integer widths, each legacy date type, `datetime2`
+conversion to both legacy types, day and minute limits, midnight carries
+and offsets of ±14 hours. Invalid rows are followed by valid rows and
+exact readback on the same connection. All seven boundary tests passed
+on SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9).
 
 On SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9),
 `numeric_limits_in_bulk_and_tvp` checked BULK-6 to BULK-8 for `Numeric`

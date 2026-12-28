@@ -363,6 +363,7 @@ pub(crate) fn reject_invalid_values<'v, 'a: 'v>(
 
 impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
     fn encode(self, dst: &mut BytesMutWithTypeInfo<'a>) -> crate::Result<()> {
+        self.check_temporal_input(dst.type_info().is_some())?;
         let value = match dst.type_info() {
             Some(ty) => self.into_column_type(ty)?,
             #[cfg(feature = "tds73")]
@@ -2808,6 +2809,91 @@ mod tests {
         .await;
     }
 
+    #[test]
+    fn raw_temporal_inputs_fail_before_the_value_header() {
+        for value in [
+            ColumnData::DateTime(Some(DateTime::new(-53_691, 0))),
+            ColumnData::DateTime(Some(DateTime::new(2_958_464, 0))),
+            ColumnData::DateTime(Some(DateTime::new(0, 25_920_000))),
+            ColumnData::SmallDateTime(Some(SmallDateTime::new(0, 1440))),
+            ColumnData::SmallDateTime(Some(SmallDateTime::new(200, 3000))),
+            #[cfg(feature = "tds73")]
+            ColumnData::Date(Some(Date::new(3_652_059))),
+            #[cfg(feature = "tds73")]
+            ColumnData::Time(Some(Time::new(86_400, 0))),
+            #[cfg(feature = "tds73")]
+            ColumnData::DateTime2(Some(DateTime2::new(Date::new(0), Time::new(86_400, 0)))),
+            #[cfg(feature = "tds73")]
+            ColumnData::DateTime2(Some(DateTime2::new(Date::new(3_652_059), Time::new(0, 7)))),
+        ] {
+            let mut bytes = BytesMut::new();
+            let rpc = value
+                .clone()
+                .encode(&mut BytesMutWithTypeInfo::new(&mut bytes));
+            assert!(
+                matches!(rpc, Err(Error::Conversion(_))),
+                "{value:?}: {rpc:?}"
+            );
+            assert!(bytes.is_empty());
+            let variant =
+                TypeInfo::VarLenSized(VarLenContext::new(VarLenType::SSVariant, 8016, None));
+            let bulk =
+                value.encode(&mut BytesMutWithTypeInfo::new(&mut bytes).with_type_info(&variant));
+            assert!(matches!(bulk, Err(Error::BulkInput(_))), "{bulk:?}");
+            assert!(bytes.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_legacy_time_fields_are_protocol_errors() {
+        for (days, ticks) in [(-53_691_i32, 0_u32), (2_958_464, 0), (0, 25_920_000)] {
+            let mut bytes = BytesMut::new();
+            bytes.put_i32_le(days);
+            bytes.put_u32_le(ticks);
+            assert!(matches!(
+                DateTime::decode(&mut bytes.into_sql_read_bytes()).await,
+                Err(Error::Protocol(_))
+            ));
+        }
+        let mut bytes = BytesMut::new();
+        bytes.put_u16_le(0);
+        bytes.put_u16_le(1440);
+        assert!(matches!(
+            SmallDateTime::decode(&mut bytes.into_sql_read_bytes()).await,
+            Err(Error::Protocol(_))
+        ));
+    }
+
+    #[cfg(feature = "tds73")]
+    #[tokio::test]
+    async fn invalid_date_and_time_fields_are_protocol_errors() {
+        let days = 3_652_059_u32.to_le_bytes();
+        let date = BytesMut::from(&days[..3]);
+        assert!(matches!(
+            Date::decode(&mut date.into_sql_read_bytes()).await,
+            Err(Error::Protocol(_))
+        ));
+        for (scale, width) in [(0, 3), (3, 4), (7, 5)] {
+            let midnight = 86_400 * 10_u64.pow(scale);
+            let time = BytesMut::from(&midnight.to_le_bytes()[..width]);
+            assert!(matches!(
+                Time::decode(
+                    &mut time.into_sql_read_bytes(),
+                    usize::try_from(scale).unwrap(),
+                    width
+                )
+                .await,
+                Err(Error::Protocol(_))
+            ));
+        }
+        let mut dt = BytesMut::from(&[0, 0, 0][..]);
+        dt.extend_from_slice(&days[..3]);
+        assert!(matches!(
+            DateTime2::decode(&mut dt.into_sql_read_bytes(), 0, 3).await,
+            Err(Error::Protocol(_))
+        ));
+    }
+
     #[tokio::test]
     async fn datetime_with_varlen_datetimen() {
         test_round_trip(
@@ -2817,8 +2903,6 @@ mod tests {
         .await;
     }
 
-    // this is inconsistent: decode will decode any None datetime to smalldatetime, ignoring size
-    // but it's non-critical, so let it be here
     #[tokio::test]
     async fn none_datetime_with_varlen_datetimen() {
         test_round_trip(
@@ -2841,7 +2925,7 @@ mod tests {
     async fn smalldatetime_with_varlen_datetimen() {
         test_round_trip(
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Datetimen, 4, None)),
-            ColumnData::SmallDateTime(Some(SmallDateTime::new(200, 3000))),
+            ColumnData::SmallDateTime(Some(SmallDateTime::new(200, 1439))),
         )
         .await;
     }
@@ -2859,7 +2943,7 @@ mod tests {
     async fn smalldatetime_with_fixedlen_datetime4() {
         test_round_trip(
             TypeInfo::FixedLen(FixedLenType::Datetime4),
-            ColumnData::SmallDateTime(Some(SmallDateTime::new(200, 3000))),
+            ColumnData::SmallDateTime(Some(SmallDateTime::new(200, 1439))),
         )
         .await;
     }
