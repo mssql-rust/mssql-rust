@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Reject incomplete UTF-16 code units in raw copies and decoded values.
+  A code unit can still span multiple chunks of a large value.
 - Reject decimal and numeric column sizes that cannot hold the declared
   precision, and values that exceed the column's byte limit.
 - Check `text`, `ntext` and `image` byte counts against the declared

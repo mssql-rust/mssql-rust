@@ -1,12 +1,37 @@
 use crate::sql_read_bytes::SqlReadBytes;
 
-// Byte lengths are exact. Short values must fit the column, PLP values
-// must fit MAX_LOB_SIZE even if the total is unknown. Reject overflow
-// or an inconsistent length before reading the offending payload.
-pub(crate) async fn decode<R>(src: &mut R, len: usize) -> crate::Result<Option<Vec<u8>>>
+pub(super) async fn decode<R>(src: &mut R, len: usize) -> crate::Result<Option<Vec<u8>>>
 where
     R: SqlReadBytes + Unpin,
 {
+    read_value(src, len, false).await
+}
+
+/// Check byte framing even when the caller copies the UTF-16 units raw.
+/// Individual chunks may split a unit, so only check the total length.
+pub(super) async fn decode_utf16<R>(src: &mut R, len: usize) -> crate::Result<Option<Vec<u8>>>
+where
+    R: SqlReadBytes + Unpin,
+{
+    read_value(src, len, true).await
+}
+
+// Byte lengths are exact. Short values must fit the column, PLP values
+// must fit MAX_LOB_SIZE even if the total is unknown. Reject overflow
+// or an inconsistent length before reading the offending payload.
+async fn read_value<R>(src: &mut R, len: usize, utf16: bool) -> crate::Result<Option<Vec<u8>>>
+where
+    R: SqlReadBytes + Unpin,
+{
+    let check_total = |total: usize| {
+        if total > super::MAX_LOB_SIZE {
+            return Err(too_large());
+        }
+        if utf16 && !total.is_multiple_of(2) {
+            return Err(crate::Error::Protocol("odd UTF-16 byte count".into()));
+        }
+        Ok(())
+    };
     match len {
         // Short length prefix
         max if max < 0xffff => {
@@ -19,6 +44,7 @@ where
                     "value length exceeds declared column size".into(),
                 )),
                 _ => {
+                    check_total(len)?;
                     // A single `read_exact` into a pre-sized buffer, instead
                     // of a `read_u8` loop pushing one byte at a time -
                     // reporters measured a 3x slowdown on varchar(max)-heavy
@@ -39,8 +65,8 @@ where
                 0xffff_ffff_ffff_fffe => None,
                 _ => Some(crate::num::convert_wire(len, "plp_length")?),
             };
-            if declared.is_some_and(|total| total > super::MAX_LOB_SIZE) {
-                return Err(too_large());
+            if let Some(total) = declared {
+                check_total(total)?;
             }
             // read_bytes_into grows in MAX_PREALLOC windows as chunks arrive.
             let mut data = Vec::new();
@@ -50,6 +76,9 @@ where
                     crate::num::convert_wire(src.read_u32_le().await?, "plp_chunk_size")?;
 
                 if chunk_size == 0 {
+                    if declared.is_none() {
+                        check_total(data.len())?;
+                    }
                     if declared.is_some_and(|total| total != data.len()) {
                         return Err(crate::Error::Protocol(
                             "PLP value shorter than declared length".into(),

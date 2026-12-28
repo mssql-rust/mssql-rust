@@ -317,6 +317,7 @@ impl<'a> ColumnData<'a> {
         let ctx = Self::check_raw_copy_type(ty)?;
         match ctx.r#type() {
             VarLenType::NText => legacy_lob::read_bytes(src, ctx).await,
+            VarLenType::NChar | VarLenType::NVarchar => plp::decode_utf16(src, ctx.len()).await,
             _ => plp::decode(src, ctx.len()).await,
         }
     }
@@ -2053,6 +2054,64 @@ mod tests {
 
         assert_eq!(decoded_string(nvarchar), None);
         assert_eq!(decoded_string(ntext), None);
+    }
+
+    #[tokio::test]
+    async fn utf16_lengths_are_checked_for_decoded_and_raw_rows() {
+        let mut known = BytesMut::new();
+        known.put_u64_le(3);
+        let mut unknown = BytesMut::new();
+        unknown.put_u64_le(u64::MAX - 1);
+        unknown.put_u32_le(3);
+        unknown.put_slice(b"abc");
+        unknown.put_u32_le(0);
+        for (ty, size, bytes) in [
+            (VarLenType::NChar, 4, &[3, 0, 65, 0, 66][..]),
+            (VarLenType::NVarchar, 4, &[3, 0][..]),
+            (VarLenType::NVarchar, 0xffff, &known[..]),
+            (VarLenType::NVarchar, 0xffff, &unknown[..]),
+        ] {
+            let info = TypeInfo::VarLenSized(VarLenContext::new(ty, size, None));
+            let mut raw = BytesMut::from(bytes).into_sql_read_bytes();
+            let result = ColumnData::decode_raw(&mut raw, &info).await;
+            assert!(
+                matches!(result, Err(Error::Protocol(_))),
+                "{ty:?}: {result:?}"
+            );
+            for lossy in [false, true] {
+                let result = decode_wire_with(ty, size, None, bytes, lossy).await;
+                assert!(
+                    matches!(result, Err(Error::Protocol(_))),
+                    "{ty:?}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn utf16_code_units_can_span_plp_chunks() {
+        let ty = VarLenType::NVarchar;
+        let info = TypeInfo::VarLenSized(VarLenContext::new(ty, 0xffff, None));
+        for total in [4, u64::MAX - 1] {
+            let mut wire = BytesMut::new();
+            wire.put_u64_le(total);
+            let payload = [0x3d, 0xd8, 0, 0xde];
+            for byte in payload {
+                wire.put_u32_le(1);
+                wire.put_u8(byte);
+            }
+            wire.put_u32_le(0);
+            let value = decode_wire(ty, 0xffff, None, &wire).await.unwrap();
+            assert_eq!(decoded_string(value).as_deref(), Some("😀"));
+            let mut raw = wire.into_sql_read_bytes();
+            assert_eq!(
+                ColumnData::decode_raw(&mut raw, &info)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                payload
+            );
+        }
     }
 
     #[tokio::test]

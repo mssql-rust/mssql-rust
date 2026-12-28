@@ -15,7 +15,10 @@ where
 {
     use VarLenType::*;
 
-    let data = super::plp::decode(src, len).await?;
+    let data = match ty {
+        BigChar | BigVarChar => super::plp::decode(src, len).await?,
+        _ => super::plp::decode_utf16(src, len).await?,
+    };
 
     match (data, ty) {
         // Codepages other than UTF
@@ -32,10 +35,6 @@ where
         }
         // UTF-16
         (Some(buf), _) => {
-            if buf.len() % 2 != 0 {
-                return Err(Error::Protocol("nvarchar: invalid plp length".into()));
-            }
-
             let value = match ty {
                 NChar | NVarchar => {
                     decode_utf16le(&buf, src.context().lossy_utf16_decoding(), "nvarchar")?
