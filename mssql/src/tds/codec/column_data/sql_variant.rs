@@ -383,14 +383,18 @@ pub(crate) fn encode(dst: &mut bytes::BytesMut, value: ColumnData<'_>) -> crate:
             body.put_u8(dto.datetime2().time().scale());
             crate::tds::codec::Encode::encode(dto, &mut body)?;
         }
-        ColumnData::Xml(Some(_)) => {
-            return Err(Error::Conversion(
-                "sql_variant: xml is not a valid sql_variant base type".into(),
-            ))
-        }
-        _ => {
+        value if value.is_null() => {
             dst.put_u32_le(0); // a NULL variant
             return Ok(());
+        }
+        other => {
+            return Err(Error::Conversion(
+                format!(
+                    "sql_variant: {} is not a valid sql_variant base type",
+                    other.type_name()
+                )
+                .into(),
+            ))
         }
     }
 
@@ -565,6 +569,21 @@ mod tests {
                 "{bytes:?}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_non_null_vector_must_never_encode_as_null() {
+        let mut buf = BytesMut::new();
+        let vector = crate::vector::Vector::new(vec![1.0]).unwrap();
+        let value = ColumnData::Vector(Some(std::borrow::Cow::Owned(vector)));
+        let result = super::encode(&mut buf, value);
+        assert!(
+            matches!(result, Err(crate::Error::Conversion(ref m)) if m.contains("vector")),
+            "{result:?}, bytes = {buf:?}"
+        );
+        assert!(buf.is_empty());
+        super::encode(&mut buf, ColumnData::Vector(None)).unwrap();
+        assert_eq!(buf.as_ref(), &[0; 4]);
     }
 
     #[test]

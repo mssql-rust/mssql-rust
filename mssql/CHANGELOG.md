@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Reject non-null vectors sent to `sql_variant` columns in bulk inserts
+  and table-valued parameters. They could silently become SQL `NULL`.
 - Reject invalid dates and times in raw parameters, bulk rows, table-valued
   parameters and server responses. When converting `datetime2` to `datetime`,
   allow rounding from the end of 1752 into the first tick of 1753.

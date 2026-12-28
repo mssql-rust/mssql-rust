@@ -273,6 +273,8 @@ async fn bulk_and_tvp(
         });
         if non_finite {
             matches!(err, Some(Error::Conversion(m)) if m.contains("non-finite"))
+        } else if columns.contains("sql_variant") {
+            matches!(err, Some(Error::Conversion(m)) if m.starts_with("sql_variant:"))
         } else {
             matches!(err, Some(Error::BulkInput(_)))
         }
@@ -476,6 +478,67 @@ async fn max_length_limits_in_bulk_and_tvp() -> mssql::Result<()> {
         check_round_trip(ty, values).await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn variant_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    #[cfg(feature = "tds73")]
+    use mssql::time::{Date, DateTime2, DateTimeOffset, Time};
+    use mssql::{
+        numeric::Numeric,
+        time::{DateTime, SmallDateTime},
+        vector::Vector,
+    };
+    // ColumnData preserves the variant's base type on readback.
+    let values = [
+        ColumnData::Bit(Some(false)),
+        ColumnData::Bit(Some(true)),
+        ColumnData::U8(Some(0)),
+        ColumnData::U8(Some(u8::MAX)),
+        ColumnData::I16(Some(i16::MIN)),
+        ColumnData::I16(Some(i16::MAX)),
+        ColumnData::I32(Some(i32::MIN)),
+        ColumnData::I32(Some(i32::MAX)),
+        ColumnData::I64(Some(i64::MIN)),
+        ColumnData::I64(Some(i64::MAX)),
+        ColumnData::F32(Some(f32::MIN)),
+        ColumnData::F32(Some(f32::MAX)),
+        ColumnData::F64(Some(f64::MIN)),
+        ColumnData::F64(Some(f64::MAX)),
+        ColumnData::Money(Some(i64::MIN)),
+        ColumnData::Money(Some(i64::MAX)),
+        ColumnData::Numeric(Some(Numeric::new_with_scale(1 - 10_i128.pow(38), 0))),
+        ColumnData::Numeric(Some(Numeric::new_with_scale(10_i128.pow(38) - 1, 38))),
+        ColumnData::Guid(Some(uuid::Uuid::from_u128(u128::MAX))),
+        ColumnData::DateTime(Some(DateTime::new(-53_690, 0))),
+        ColumnData::SmallDateTime(Some(SmallDateTime::new(65_535, 1439))),
+        #[cfg(feature = "tds73")]
+        ColumnData::Date(Some(Date::new(3_652_058))),
+        #[cfg(feature = "tds73")]
+        ColumnData::Time(Some(Time::new(863_999_999_999, 7))),
+        #[cfg(feature = "tds73")]
+        ColumnData::DateTime2(Some(DateTime2::new(Date::new(0), Time::new(0, 0)))),
+        #[cfg(feature = "tds73")]
+        ColumnData::DateTimeOffset(Some(DateTimeOffset::new(
+            DateTime2::new(Date::new(0), Time::new(0, 7)),
+            840,
+        ))),
+        ColumnData::String(Some("".into())),
+        ColumnData::String(Some("😀".repeat(2000).into())),
+        ColumnData::Binary(Some(vec![].into())),
+        ColumnData::Binary(Some(vec![0xff; 8000].into())),
+    ];
+    let cases = values.map(|v| (v.clone(), v));
+    check_column(
+        "sql_variant",
+        &cases,
+        &[
+            ColumnData::Vector(Some(std::borrow::Cow::Owned(Vector::new(vec![1.0])?))),
+            ColumnData::String(Some("x".repeat(4001).into())),
+            ColumnData::Binary(Some(vec![0; 8001].into())),
+        ],
+    )
+    .await
 }
 
 #[tokio::test]

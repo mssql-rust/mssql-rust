@@ -45,6 +45,10 @@ Requirements are cited by ID (for example `BULK-1`).
   0001-01-01 through 9999-12-31 before and after rounding. Offsets are
   whole minutes in -840..=840. Return Error::BulkInput for violations.
   BULK-8 and BULK-9 also apply to table-valued parameters.
+- **BULK-10. Preserve variant values.** In bulk inserts and table-valued
+  parameters, only a null input MAY produce a null `sql_variant`. A
+  non-null input without a supported variant base type, including a
+  vector, MUST return `Error::Conversion` before the row is sent.
 
 ## Verification on 2026-12-28
 
@@ -91,7 +95,16 @@ in nullable and required columns.
 - Both bit values, the smallest and largest GUID bit patterns and a
   GUID with distinct bytes.
 
-BULK-7 remains partial for other type pairs, including `sql_variant`.
+The BULK-10 regression test reproduced a non-null vector encoded as the
+four-byte null length. It checks that rejection writes no bytes and
+that a null vector still encodes as a null variant. See
+[sql_variant.rs](../../src/tds/codec/column_data/sql_variant.rs).
+
+On SQL Server 2022 (16.0.4335.5), `variant_limits_in_bulk_and_tvp`
+rejected a vector and oversized strings and binary values through both
+paths. It then read back every supported base type in nullable and
+required columns, including 8,000-byte strings and binary values.
+BULK-7 remains partial for other type pairs.
 
 ## Verification on 2026-12-27
 
