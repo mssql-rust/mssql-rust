@@ -238,6 +238,10 @@ as noted here.
 - [x] **COV-3, legacy text decoding.** Done in `dae2311`. Covered
   missing collation metadata and verified distinct `text` and `ntext`
   decoding. The SQL Server 2022 production coverage gate passed.
+- [x] **#367 follow-up, VARCHAR query parameters.** Done in `2132ee2`.
+  Preserve the database code page across login, `USE` and reset. Verified
+  typed nulls, Windows-1251, Windows-1252 and UTF-8 on SQL Server 2022.
+  Checked malformed collation lengths offline in both ENVCHANGE fields.
 
 ## Waiting on a condition (re-check each pass)
 

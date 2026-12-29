@@ -526,6 +526,10 @@ findings are in [`issues.md`](issues.md)'s matching section.
   on; values and bulk-inserted values read back unchanged, stored as
   UTF-8. FedAuth together with UTF8_SUPPORT is checked at byte level only
   (no Entra ID server). Land it after #473.
+  Follow-up in `2132ee2` for issue #367. Verified the server-side bytes
+  of bound `varchar(max)` parameters in a UTF-8 database on SQL Server
+  2022. Results arrived as `BigVarChar` with UTF8_SUPPORT and `NVarchar`
+  without it.
   The PR includes #473's commit. The wire format matches MS-TDS §2.2.6.4:
   id 0x0A, length 1, value 0x01. Reimplement rather than port, because the
   fork's LOGIN7 encoder has moved on. FeatureExt is written only inside the

@@ -367,7 +367,8 @@ root cause is most likely elsewhere in their own environment or code.
 4.0), #337 (`MultiSubnetFailover`), #340
 (`host_name_in_certificate`), #348 (tiberius-side flag correctly set;
 remaining gap is Prisma-side), #358 (money/smallmoney bulk insert), #367
-(`send_string_parameters_as_unicode`), #386 (async-net/async-io/futures-lite
+(`send_string_parameters_as_unicode`, follow-up in `2132ee2` for typed
+nulls and database code pages), #386 (async-net/async-io/futures-lite
 2.x bump), #401 (`IntoSql` for `rust_decimal`), #407 (`sspi-rs`), #412 (TDS
 8.0 Strict), #414 (`Config::client_name`), #418 (EnvChange Display
 old/new swap).
