@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Preserve the four single-byte and 1,880 double-byte private-use
+  characters in Japanese CP932 across reads, query parameters, bulk
+  inserts and table-valued parameters.
 - Reject the yen sign (U+00A5), overline (U+203E) and minus sign (U+2212)
   when writing Japanese code page 932. They previously changed silently
   into a backslash, tilde and fullwidth hyphen-minus, respectively.

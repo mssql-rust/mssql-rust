@@ -130,44 +130,85 @@ async fn cp932_parameters_reject_character_substitutions() -> mssql::Result<()> 
 }
 
 #[tokio::test]
+async fn cp932_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
+    // SQL Server converts unassigned pairs to a middle dot. Only 0x8145
+    // is the actual middle dot. Some other characters have multiple byte
+    // representations, so re-encode using SQL Server's preferred bytes.
+    check_code_page(
+        "Japanese_CI_AS",
+        "n <= 128 OR n BETWEEN 160 AND 223 OR n BETWEEN 253 AND 255
+           OR ((n / 256 BETWEEN 129 AND 159 OR n / 256 BETWEEN 224 AND 252)
+               AND n % 256 BETWEEN 64 AND 252 AND n % 256 <> 127)",
+        "CAST(u AS varchar(2))",
+        "id = 0x8145 OR UNICODE(u) <> 0x30FB",
+        9800,
+    )
+    .await
+}
+
+#[tokio::test]
 async fn cp936_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
-    // Build the code page on the server. Compare the driver with SQL
-    // Server's own Unicode conversion, then bind that Unicode string back.
-    let (expected, decoded, bytes, bound, rejected) =
-        with_database("Chinese_PRC_CI_AS", async |db| {
-            let mut conn = connect(Some(db), false, false).await?;
-            let rows = conn.simple_query(
-                "DECLARE @cp TABLE (id int, v varchar(2));
-                 WITH numbers AS (
-                     SELECT TOP (65536) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
-                     FROM sys.all_objects a CROSS JOIN sys.all_objects b
-                 )
-                 INSERT @cp SELECT n, CASE WHEN n <= 255 THEN CAST(n AS varbinary(1))
-                                           ELSE CAST(n AS varbinary(2)) END
-                 FROM numbers WHERE n <= 128 OR n = 255
-                     OR (n / 256 BETWEEN 129 AND 254 AND n % 256 BETWEEN 64 AND 254 AND n % 256 <> 127);
-                 SELECT CAST(v AS nvarchar(2)), v, CAST(v AS varbinary(2)) FROM @cp ORDER BY id"
-            ).await?.into_first_result().await?;
-            let mut expected = String::new();
-            let mut decoded = String::new();
-            let mut bytes = Vec::new();
-            for row in rows {
-                expected.push_str(row.get::<&str, _>(0).unwrap());
-                decoded.push_str(row.get::<&str, _>(1).unwrap());
-                bytes.extend_from_slice(row.get::<&[u8], _>(2).unwrap());
-            }
-            let rejected = conn.execute("SELECT @P1", &[&"😀"]).await;
-            let bound = sample(&mut conn, &expected).await;
-            Ok((expected, decoded, bytes, bound, rejected))
-        })
-        .await?;
-    assert_eq!(expected.chars().count(), 130 + 126 * 190);
+    check_code_page(
+        "Chinese_PRC_CI_AS",
+        "n <= 128 OR n = 255
+           OR (n / 256 BETWEEN 129 AND 254 AND n % 256 BETWEEN 64 AND 254 AND n % 256 <> 127)",
+        "v",
+        "1 = 1",
+        130 + 126 * 190,
+    )
+    .await
+}
+
+// Compare every assigned code with SQL Server's own Unicode conversion,
+// then bind the entire Unicode string back as one varchar(max) parameter.
+async fn check_code_page(
+    collation: &str,
+    candidates: &str,
+    canonical: &str,
+    assigned: &str,
+    count: usize,
+) -> mssql::Result<()> {
+    let sql = format!(
+        "DECLARE @cp TABLE (id int, v varchar(2));
+         WITH numbers AS (
+             SELECT TOP (65536) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1 AS n
+             FROM sys.all_objects a CROSS JOIN sys.all_objects b
+         )
+         INSERT @cp SELECT n, CASE WHEN n <= 255 THEN CAST(n AS varbinary(1))
+                                   ELSE CAST(n AS varbinary(2)) END
+         FROM numbers WHERE {candidates};
+         WITH mapped AS (SELECT id, v, CAST(v AS nvarchar(2)) AS u FROM @cp)
+         SELECT u, v, CAST({canonical} AS varbinary(2)) FROM mapped WHERE {assigned} ORDER BY id"
+    );
+    let (expected, decoded, bytes, bound, rejected) = with_database(collation, async |db| {
+        let mut conn = connect(Some(db), false, false).await?;
+        let rows = conn.simple_query(sql).await?.into_first_result().await?;
+        let mut expected = String::new();
+        let mut decoded = String::new();
+        let mut bytes = Vec::new();
+        for row in rows {
+            expected.push_str(row.get::<&str, _>(0).unwrap());
+            decoded.push_str(row.get::<&str, _>(1).unwrap());
+            bytes.extend_from_slice(row.get::<&[u8], _>(2).unwrap());
+        }
+        let rejected = conn.execute("SELECT @P1", &[&"😀"]).await;
+        let bound = sample(&mut conn, &expected).await;
+        Ok((expected, decoded, bytes, bound, rejected))
+    })
+    .await?;
+    assert_eq!(expected.chars().count(), count);
     for (i, (actual, wanted)) in decoded.chars().zip(expected.chars()).enumerate() {
-        assert_eq!(actual, wanted, "CP936 character {i}");
+        assert_eq!(actual, wanted, "{collation} character {i}");
     }
     assert_eq!(decoded.len(), expected.len());
     assert!(matches!(rejected, Err(mssql::error::Error::Encoding(_))));
-    check_bytes(bound?, &expected, &bytes);
+    let bound = bound?;
+    let actual = bound.get::<&[u8], _>(1).unwrap();
+    for (i, (got, wanted)) in actual.iter().zip(&bytes).enumerate() {
+        assert_eq!(got, wanted, "{collation} byte {i}");
+    }
+    assert_eq!(actual.len(), bytes.len());
+    check_bytes(bound, &expected, &bytes);
     Ok(())
 }
 

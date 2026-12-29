@@ -17,6 +17,7 @@ use std::fmt;
 
 use crate::error::Error;
 
+mod cp932;
 mod cp936;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +60,8 @@ impl Collation {
     /// Return an encoding for a given collation. `*_UTF8` collations resolve
     /// to UTF-8. CP437 and CP850 have no `encoding_rs` encoding, so this
     /// returns an error for them; the crate's own codec handles them.
-    /// GBK is the base encoding for CP936. Use the codec for exact SQL
-    /// Server character mappings.
+    /// Shift_JIS and GBK are the base encodings for CP932 and CP936.
+    /// Use the codec for exact SQL Server character mappings.
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
         if self.is_utf8() {
             return Ok(encoding_rs::UTF_8);
@@ -103,6 +104,7 @@ impl Collation {
             30..=35 => Ok(CollationCodec::Cp437),
             40..=45 | 49 | 55..=61 => Ok(CollationCodec::Cp850),
             _ => match self.encoding()? {
+                encoding if encoding == encoding_rs::SHIFT_JIS => Ok(CollationCodec::Cp932),
                 encoding if encoding == encoding_rs::GBK => Ok(CollationCodec::Cp936),
                 encoding => Ok(CollationCodec::BuiltIn(encoding)),
             },
@@ -160,6 +162,7 @@ pub(crate) enum CollationCodec {
     BuiltIn(&'static Encoding),
     Cp437,
     Cp850,
+    Cp932,
     Cp936,
 }
 
@@ -169,12 +172,12 @@ impl CollationCodec {
             Self::BuiltIn(encoding) => encoding.name(),
             Self::Cp437 => "CP437",
             Self::Cp850 => "CP850",
+            Self::Cp932 => "CP932",
             Self::Cp936 => "CP936",
         }
     }
 
-    /// Strict decode: an invalid sequence is an error. (CP437/CP850 map
-    /// every byte, so only built-in encodings can fail.)
+    /// Strict decode: an invalid sequence is an error.
     pub(crate) fn decode(&self, bytes: &[u8]) -> crate::Result<String> {
         match self {
             Self::BuiltIn(encoding) => encoding
@@ -183,6 +186,7 @@ impl CollationCodec {
                 .ok_or_else(|| Error::Encoding("invalid sequence".into())),
             Self::Cp437 => Ok(decode_single_byte(bytes, &CP437_HIGH)),
             Self::Cp850 => Ok(decode_single_byte(bytes, &CP850_HIGH)),
+            Self::Cp932 => cp932::decode(bytes, false),
             Self::Cp936 => cp936::decode(bytes, false),
         }
     }
@@ -194,6 +198,7 @@ impl CollationCodec {
             (Self::BuiltIn(encoding), true) => {
                 Ok(encoding.decode_without_bom_handling(bytes).0.into_owned())
             }
+            (Self::Cp932, true) => cp932::decode(bytes, true),
             (Self::Cp936, true) => cp936::decode(bytes, true),
             _ => self.decode(bytes),
         }
@@ -207,14 +212,6 @@ impl CollationCodec {
 
         match self {
             Self::BuiltIn(encoding) => {
-                // Even without replacement, the web Shift_JIS encoder
-                // aliases yen, overline and minus to 5C, 7E and 817C.
-                // SQL Server CP932 reads those as U+005C, U+007E and U+FF0D.
-                if *encoding == encoding_rs::SHIFT_JIS {
-                    if let Some(c) = text.chars().find(|c| matches!(c, '¥' | '‾' | '−')) {
-                        return Err(unrepresentable(c));
-                    }
-                }
                 let mut encoder = encoding.new_encoder();
                 let capacity = encoder
                     .max_buffer_length_from_utf8_without_replacement(text.len())
@@ -232,6 +229,7 @@ impl CollationCodec {
             }
             Self::Cp437 => encode_single_byte(text, &CP437_HIGH).map_err(unrepresentable),
             Self::Cp850 => encode_single_byte(text, &CP850_HIGH).map_err(unrepresentable),
+            Self::Cp932 => cp932::encode(text),
             Self::Cp936 => cp936::encode(text).map_err(unrepresentable),
         }
     }
@@ -714,6 +712,27 @@ mod codec_tests {
     }
 
     #[test]
+    fn cp932_private_characters_preserve_byte_boundaries() {
+        let codec = Collation::new(0x0411, 0).codec().unwrap();
+        // A0 is the trail of 82 A0 (hiragana A) and a private-use
+        // character on its own. F0 7E and F0 80 straddle the 7F gap.
+        let bytes = b"\x82\xa0\xa0\xf0\x7e\xf0\x80\xfd\xfe\xff\xf9\xfc!";
+        let text = "あ\u{f8f0}\u{e03e}\u{e03f}\u{f8f1}\u{f8f2}\u{f8f3}\u{e757}!";
+        assert_eq!(codec.encode(text).unwrap(), bytes);
+        for lossy in [false, true] {
+            assert_eq!(codec.decode_with(bytes, lossy).unwrap(), text);
+        }
+        for (bytes, expected) in [
+            (&b"\x81\xfd"[..], "�\u{f8f1}"),
+            (b"\xa0\x81", "\u{f8f0}�"),
+            (b"\xff\x81\x7f", "\u{f8f3}�\u{7f}"),
+        ] {
+            assert!(matches!(codec.decode(bytes), Err(Error::Encoding(_))));
+            assert_eq!(codec.decode_with(bytes, true).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn cp936_uses_windows_assignments_for_locale_and_sort_id() {
         for (lcid, sort_id) in [(0x0804, 0), (0x1004, 0), (0, 198), (0, 199), (0, 203)] {
             let collation = Collation::new(lcid, sort_id);
@@ -729,9 +748,7 @@ mod codec_tests {
         }
     }
 
-    #[test]
-    fn cp936_accepts_only_round_trippable_bmp_characters() {
-        let codec = Collation::new(0x0804, 0).codec().unwrap();
+    fn check_bmp_round_trips(codec: CollationCodec, expected: usize) {
         let mut accepted = 0;
         for c in '\0'..='\u{ffff}' {
             let mut utf8 = [0; 4];
@@ -741,7 +758,13 @@ mod codec_tests {
                 accepted += 1;
             }
         }
-        assert_eq!(accepted, 130 + 126 * 190);
+        assert_eq!(accepted, expected);
+    }
+
+    #[test]
+    fn cp932_and_cp936_accept_only_round_trippable_bmp_characters() {
+        check_bmp_round_trips(Collation::new(0x0411, 0).codec().unwrap(), 9402);
+        check_bmp_round_trips(Collation::new(0x0804, 0).codec().unwrap(), 130 + 126 * 190);
     }
 
     #[test]

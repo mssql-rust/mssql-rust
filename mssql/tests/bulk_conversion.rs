@@ -429,8 +429,17 @@ async fn cp932_rejects_character_substitutions_in_bulk_and_tvp() -> mssql::Resul
     for ty in ["char(4)", "varchar(4)", "varchar(max)", "text"] {
         check_column(
             &format!("{ty} COLLATE Japanese_CI_AS"),
-            &[(text("\\~－"), text("\\~－")), (text("日本"), text("日本"))],
-            &[text("¥"), text("‾"), text("−")],
+            &[
+                (text("\\~－"), text("\\~－")),
+                (text("日本"), text("日本")),
+                (text("\u{e000}\u{e757}"), text("\u{e000}\u{e757}")),
+                (
+                    text("\u{f8f0}\u{f8f1}\u{f8f2}\u{f8f3}"),
+                    text("\u{f8f0}\u{f8f1}\u{f8f2}\u{f8f3}"),
+                ),
+                (text("あ\u{f8f0}x"), text("あ\u{f8f0}x")),
+            ],
+            &[text("¥"), text("‾"), text("−"), text("\u{e758}")],
         )
         .await?;
     }
