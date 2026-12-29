@@ -249,6 +249,9 @@ as noted here.
 - [x] **BULK-7 and #367, CP932 private-use characters.** Done in
   `b3956fd`. Verified all 9,800 assigned byte sequences against SQL
   Server 2022 and checked the 9,402 distinct characters offline.
+- [x] **BULK-7 and #367, Korean CP949 and Traditional Chinese CP950.**
+  Done in `06a2bf4`. Compared all assigned sequences with SQL Server
+  2022 and verified bulk and table-valued writes after invalid inputs.
 
 ## Waiting on a condition (re-check each pass)
 

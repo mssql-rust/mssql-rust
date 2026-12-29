@@ -80,6 +80,16 @@ single-byte private-use characters, the first and last double-byte
 private-use characters, and a standalone 0xA0 immediately after a
 character whose second byte is also 0xA0.
 
+The same tests compared all 17,366 assigned CP949 byte sequences and
+19,850 assigned CP950 sequences with SQL Server. CP950 has 19,840
+distinct characters. Rebinding the ten alternate sequences matched
+SQL Server's preferred bytes. In particular, `仝` (U+4EDD) encoded as
+`C969`. Web Big5 had produced `C6DF`, which SQL Server reads as U+F6EF.
+Bulk and table-valued writes preserved the first and last double-byte
+private-use characters in both code pages. After rejecting unmappable
+characters, both paths stored and returned valid four-byte strings
+in nullable and required `char`, `varchar`, `varchar(max)` and `text`.
+
 ## Verification on 2026-12-28
 
 On SQL Server 2025 CU11 (17.0.5065.9, Windows), the
