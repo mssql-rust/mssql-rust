@@ -224,3 +224,43 @@ async fn a_server_error_is_an_item_not_an_err() -> mssql::Result<()> {
     drop(batch);
     still_usable(&mut conn).await
 }
+
+/// Upstream Tiberius #485: SQL Server cuts long ERROR and PRINT (INFO)
+/// messages at a fixed UTF-16 code-unit boundary, which can split a surrogate
+/// pair. The error code and rows after PRINT must not be lost.
+#[tokio::test]
+async fn truncated_surrogate_pair_in_error_and_print_messages() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+
+    // Error 245 with message truncated inside a surrogate pair.
+    let err = conn
+        .simple_query(
+            "DECLARE @s nvarchar(4000) = N'a' + REPLICATE(N'😀', 1999); SELECT CAST(@s AS int);",
+        )
+        .await?
+        .into_results()
+        .await
+        .unwrap_err();
+    match err {
+        mssql::error::Error::Server(token) => {
+            assert_eq!(token.code(), 245, "{token:?}");
+            assert!(token.message().contains('\u{FFFD}'), "{token:?}");
+        }
+        other => panic!("expected Error::Server(245), got {other:?}"),
+    }
+
+    // PRINT truncated inside a surrogate pair must not drop the rows after it.
+    let rows = conn
+        .simple_query(
+            "DECLARE @s nvarchar(max) = N'a' + REPLICATE(CAST(N'😀' AS nvarchar(max)), 3000); \
+             PRINT @s; \
+             SELECT 1 AS after_print;",
+        )
+        .await?
+        .into_first_result()
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].try_get::<i32, _>("after_print")?, Some(1));
+
+    still_usable(&mut conn).await
+}

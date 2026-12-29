@@ -62,18 +62,22 @@ impl TokenBody {
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
 
-    fn utf16(&mut self, units: usize) -> crate::Result<String> {
-        let token = self.token;
+    fn utf16_units(&mut self, units: usize) -> crate::Result<Vec<u16>> {
         let byte_len = units
             .checked_mul(2)
             .ok_or_else(crate::num::overflow_for("utf16_length"))?;
         let bytes = self.take(byte_len)?;
-        let units: Vec<u16> = bytes
+        Ok(bytes
             .as_chunks::<2>()
             .0
             .iter()
             .map(|c| u16::from_le_bytes(*c))
-            .collect();
+            .collect())
+    }
+
+    fn utf16(&mut self, units: usize) -> crate::Result<String> {
+        let token = self.token;
+        let units = self.utf16_units(units)?;
         String::from_utf16(&units)
             .map_err(|_| Error::Protocol(format!("{token}: invalid UTF-16 string").into()))
     }
@@ -84,10 +88,13 @@ impl TokenBody {
         self.utf16(units)
     }
 
-    /// A US_VARCHAR: u16 count of UTF-16 code units, then the units.
-    pub(crate) fn us_varchar(&mut self) -> crate::Result<String> {
+    /// A US_VARCHAR decoded lossily: SQL Server truncates long ERROR and INFO
+    /// messages at a fixed UTF-16 code-unit count, which can split a surrogate
+    /// pair and leave an unpaired surrogate at the end (upstream Tiberius #485).
+    pub(crate) fn us_varchar_lossy(&mut self) -> crate::Result<String> {
         let units = usize::from(self.u16_le()?);
-        self.utf16(units)
+        let units = self.utf16_units(units)?;
+        Ok(String::from_utf16_lossy(&units))
     }
 }
 
@@ -166,10 +173,12 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_utf16_in_a_token_body_is_a_protocol_error() {
+        // Strict decoding still applies to B_VARCHAR fields (e.g. server name).
         let mut body = Vec::new();
         body.extend_from_slice(&50000u32.to_le_bytes());
         body.extend_from_slice(&[1, 16]);
-        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes()); // empty message
+        body.push(1); // server length = 1 UTF-16 code unit
         body.extend_from_slice(&0xd800u16.to_le_bytes());
 
         let mut wire = BytesMut::new();
@@ -179,6 +188,39 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, crate::Error::Protocol(_)));
+    }
+
+    #[tokio::test]
+    async fn truncated_surrogate_in_error_and_info_message_decodes_lossily() {
+        // Simulate SQL Server cutting a message right between a high and low surrogate.
+        let mut body = Vec::new();
+        body.extend_from_slice(&245u32.to_le_bytes());
+        body.extend_from_slice(&[1, 16]);
+        body.extend_from_slice(&2u16.to_le_bytes());
+        body.extend_from_slice(&(u16::from(b'a')).to_le_bytes());
+        body.extend_from_slice(&0xd83du16.to_le_bytes()); // lone high surrogate
+        body.push(3);
+        utf16(&mut body, "srv");
+        body.push(0);
+        body.extend_from_slice(&1u32.to_le_bytes());
+
+        let mut wire = BytesMut::new();
+        wire.put_u16_le(body.len() as u16);
+        wire.put_slice(&body);
+        let err = TokenError::decode(&mut wire.into_sql_read_bytes())
+            .await
+            .unwrap();
+        assert_eq!(err.code(), 245);
+        assert_eq!(err.message(), "a\u{FFFD}");
+
+        let mut wire = BytesMut::new();
+        wire.put_u16_le(body.len() as u16);
+        wire.put_slice(&body);
+        let info = TokenInfo::decode(&mut wire.into_sql_read_bytes())
+            .await
+            .unwrap();
+        assert_eq!(info.number(), 245);
+        assert_eq!(info.message(), "a\u{FFFD}");
     }
 
     #[test]

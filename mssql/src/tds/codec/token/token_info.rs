@@ -62,7 +62,7 @@ impl TokenInfo {
         let number = body.u32_le()?;
         let state = body.u8()?;
         let class = body.u8()?;
-        let message = body.us_varchar()?;
+        let message = body.us_varchar_lossy()?;
         let server = body.b_varchar()?;
         let procedure = body.b_varchar()?;
         let line = body.u32_le()?;
