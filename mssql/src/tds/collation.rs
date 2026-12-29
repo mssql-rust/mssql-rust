@@ -207,6 +207,14 @@ impl CollationCodec {
 
         match self {
             Self::BuiltIn(encoding) => {
+                // Even without replacement, the web Shift_JIS encoder
+                // aliases yen, overline and minus to 5C, 7E and 817C.
+                // SQL Server CP932 reads those as U+005C, U+007E and U+FF0D.
+                if *encoding == encoding_rs::SHIFT_JIS {
+                    if let Some(c) = text.chars().find(|c| matches!(c, '¥' | '‾' | '−')) {
+                        return Err(unrepresentable(c));
+                    }
+                }
                 let mut encoder = encoding.new_encoder();
                 let capacity = encoder
                     .max_buffer_length_from_utf8_without_replacement(text.len())
@@ -685,6 +693,24 @@ mod codec_tests {
         }
         // A legacy sort ID keeps its DOS code page.
         assert_eq!(Collation::new(0x0409, 30).to_string(), "CP437");
+    }
+
+    #[test]
+    fn cp932_rejects_shift_jis_aliases_for_locale_and_sort_id() {
+        for (lcid, sort_id) in [(0x0411, 0), (0, 192), (0, 193), (0, 200)] {
+            let codec = Collation::new(lcid, sort_id).codec().unwrap();
+            for (alias, canonical, bytes) in [
+                ("¥", "\\", &b"\x5c"[..]),
+                ("‾", "~", b"\x7e"),
+                ("−", "－", b"\x81\x7c"),
+            ] {
+                assert!(matches!(codec.encode(alias), Err(Error::Encoding(_))));
+                assert_eq!(codec.encode(canonical).unwrap(), bytes);
+                assert_eq!(codec.decode(bytes).unwrap(), canonical);
+            }
+        }
+        let utf8 = Collation::new(0x0400_0411, 0).codec().unwrap();
+        assert_eq!(utf8.encode("¥‾−").unwrap(), "¥‾−".as_bytes());
     }
 
     #[test]

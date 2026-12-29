@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Reject the yen sign (U+00A5), overline (U+203E) and minus sign (U+2212)
+  when writing Japanese code page 932. They previously changed silently
+  into a backslash, tilde and fullwidth hyphen-minus, respectively.
 - Preserve SQL Server code page 936 in query parameters, bulk inserts,
   table-valued parameters and reads. The euro sign uses one byte.
   Windows private-use characters round-trip, and writes reject characters

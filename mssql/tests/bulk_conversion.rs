@@ -277,7 +277,9 @@ pub(super) async fn bulk_and_tvp(
             matches!(err, Some(Error::Conversion(m)) if m.contains("non-finite"))
         } else if columns.contains("sql_variant") {
             matches!(err, Some(Error::Conversion(m)) if m.starts_with("sql_variant:"))
-        } else if columns.contains("COLLATE Chinese_PRC_CI_AS") {
+        } else if columns.contains("COLLATE Chinese_PRC_CI_AS")
+            || columns.contains("COLLATE Japanese_CI_AS")
+        {
             matches!(err, Some(Error::Encoding(_)))
         } else {
             matches!(err, Some(Error::BulkInput(_)))
@@ -417,6 +419,20 @@ async fn text_limits_in_bulk_and_tvp() -> mssql::Result<()> {
             )
             .await?;
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cp932_rejects_character_substitutions_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    for ty in ["char(4)", "varchar(4)", "varchar(max)", "text"] {
+        check_column(
+            &format!("{ty} COLLATE Japanese_CI_AS"),
+            &[(text("\\~－"), text("\\~－")), (text("日本"), text("日本"))],
+            &[text("¥"), text("‾"), text("−")],
+        )
+        .await?;
     }
     Ok(())
 }

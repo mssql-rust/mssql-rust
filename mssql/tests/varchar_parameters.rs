@@ -105,6 +105,31 @@ async fn varchar_follows_login_use_and_reset() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+async fn cp932_parameters_reject_character_substitutions() -> mssql::Result<()> {
+    let (errors, accepted) = with_database("Japanese_CI_AS", async |db| {
+        let mut conn = connect(Some(db), false, false).await?;
+        let mut errors = Vec::new();
+        for alias in ["¥", "‾", "−"] {
+            errors.push(conn.execute("SELECT @P1", &[&alias]).await.err());
+        }
+        Ok((errors, sample(&mut conn, "日本語\\~－").await?))
+    })
+    .await?;
+    for error in errors {
+        assert!(
+            matches!(error, Some(mssql::error::Error::Encoding(_))),
+            "{error:?}"
+        );
+    }
+    check_bytes(
+        accepted,
+        "日本語\\~－",
+        b"\x93\xfa\x96\x7b\x8c\xea\\~\x81\x7c",
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn cp936_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
     // Build the code page on the server. Compare the driver with SQL
     // Server's own Unicode conversion, then bind that Unicode string back.
