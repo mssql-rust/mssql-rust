@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Enforce UTF-8 byte limits on bulk inserts and table-valued parameters
+  even when UTF8_SUPPORT is off. A five-byte value such as `😀x` now
+  fails locally for a UTF-8 `varchar(4)` or `char(4)` column.
 - Preserve 23 private-use characters in Thai CP874, Greek CP1253,
   Hebrew CP1255 and Baltic CP1257. Reads now return the original
   characters even with lossy decoding enabled. Query parameters,

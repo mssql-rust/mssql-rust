@@ -55,7 +55,7 @@ impl Collation {
     /// `fUTF8` (MS-TDS 2.2.5.1.2), bit 26 of the collation info: the
     /// `*_UTF8` collations (SQL Server 2019+) store character data as UTF-8.
     /// Ported from upstream Tiberius #473 (by forzen-dev).
-    fn is_utf8(&self) -> bool {
+    pub(crate) fn is_utf8(&self) -> bool {
         // A bit-field test, not arithmetic (RCA-BIT-2).
         const F_UTF8: u32 = 1 << 26;
         self.info & F_UTF8 != 0

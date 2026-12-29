@@ -11,6 +11,7 @@ mod tls;
     feature = "vendored-openssl"
 ))]
 mod tls_stream;
+mod utf8_columns;
 
 pub use auth::*;
 pub use config::*;
@@ -35,6 +36,7 @@ use enumflags2::BitFlags;
 use futures_util::io::{AsyncRead, AsyncWrite};
 use futures_util::stream::TryStreamExt;
 use std::{borrow::Cow, fmt::Debug};
+use utf8_columns::ColumnSource;
 
 /// `Client` is the main entry point to the SQL Server, providing query
 /// execution capabilities.
@@ -580,7 +582,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         let id = self.connection.context_mut().next_packet_id();
         self.connection.send(PacketHeader::batch(id), req).await?;
 
-        let columns = TokenStream::new(&mut self.connection)
+        let mut columns = TokenStream::new(&mut self.connection)
             .try_unfold()
             .try_fold(None, |columns, token| async move {
                 Ok(match token {
@@ -595,6 +597,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                 "no column metadata for the table type".into(),
             ))?;
 
+        self.restore_utf8_columns(&mut columns, ColumnSource::TableType(&qualified))
+            .await?;
         let columns = columns
             .into_iter()
             .map(|c| {
@@ -618,6 +622,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
     ///
     /// This is equivalent to calling `bulk_insert_columns(table, &["*"])` to
     /// merge all of a table's columns.
+    ///
+    /// Without UTF8_SUPPORT, SQL Server describes UTF-8 character columns
+    /// as Unicode result columns. The client then queries the catalog for
+    /// the byte limits to enforce when sending rows.
     ///
     /// # Example
     ///
@@ -882,7 +890,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         // The same batch lists every column's collation, which the INSERT
         // BULK column list declares for character columns (see
         // `bulk_column_list`).
-        let (columns, collations) = self.fetch_column_metadata(table, columns, true).await?;
+        let (mut columns, collations) = self.fetch_column_metadata(table, columns, true).await?;
+        self.restore_utf8_columns(&mut columns, ColumnSource::Table(table))
+            .await?;
         let columns: Vec<_> = columns
             .into_iter()
             // `usUpdateable` is a 2-bit value (0 = read-only, 1 = read/write,
@@ -1277,11 +1287,15 @@ fn declares_collation(ty: &TypeInfo) -> bool {
 /// The collation name listed for the column `name`: the row with exactly this
 /// name, else the only row whose name matches ignoring case.
 fn column_collation<'a>(name: &str, collations: &'a [(String, Option<String>)]) -> Option<&'a str> {
-    let row = match collations.iter().find(|(n, _)| n == name) {
+    column_by_name(name, collations)?.as_deref()
+}
+
+fn column_by_name<'a, T>(name: &str, columns: &'a [(String, T)]) -> Option<&'a T> {
+    let row = match columns.iter().find(|(n, _)| n == name) {
         Some(row) => row,
         None => {
             let name = name.to_lowercase();
-            let mut rows = collations.iter().filter(|(n, _)| n.to_lowercase() == name);
+            let mut rows = columns.iter().filter(|(n, _)| n.to_lowercase() == name);
             match (rows.next(), rows.next()) {
                 (Some(row), None) => row,
                 _ => return None,
@@ -1289,7 +1303,7 @@ fn column_collation<'a>(name: &str, collations: &'a [(String, Option<String>)]) 
         }
     };
 
-    row.1.as_deref()
+    Some(&row.1)
 }
 
 /// The batch statement listing the collation of every column of `table`, as

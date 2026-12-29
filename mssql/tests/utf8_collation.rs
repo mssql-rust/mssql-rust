@@ -180,3 +180,60 @@ async fn utf8_support_changes_only_the_column_type() -> mssql::Result<()> {
     }
     Ok(())
 }
+
+// Without UTF8_SUPPORT both char and varchar look like nvarchar, and
+// above 4000 bytes they look unbounded. Genuine Unicode and MAX columns
+// sharing the collation must still accept their own full-width values.
+#[tokio::test]
+async fn utf8_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    for enabled in [true, false] {
+        for ty in ["varchar(4)", "char(4)", "varchar(4001)"] {
+            let Some(mut conn) = connect_with_utf8_support(enabled).await? else {
+                return Ok(());
+            };
+            let columns = format!(
+                "(a {ty} COLLATE {UTF8_COLLATION} NULL, b {ty} COLLATE {UTF8_COLLATION} NOT NULL, \
+                 c nvarchar(4) COLLATE {UTF8_COLLATION}, d varchar(max) COLLATE {UTF8_COLLATION})"
+            );
+            let prefix = if ty == "varchar(4001)" {
+                "a".repeat(3997)
+            } else {
+                String::new()
+            };
+            let large = "😀".repeat(2001);
+            let row = |a: &str, b: &str| {
+                let mut row = TokenRow::new();
+                row.push(format!("{prefix}{a}").into_sql());
+                row.push(format!("{prefix}{b}").into_sql());
+                row.push("😀😀".into_sql());
+                row.push(large.clone().into_sql());
+                row
+            };
+            let expected = [
+                format!("{prefix}😀"),
+                format!("{prefix}中x"),
+                "😀😀".to_owned(),
+                large.clone(),
+            ];
+            for rows in super::bulk_conversion::bulk_and_tvp(
+                &mut conn,
+                &columns,
+                "b",
+                vec![row("😀", "中x")],
+                vec![row("😀x", "中x"), row("😀", "中é")],
+            )
+            .await?
+            {
+                assert_eq!(rows.len(), 1);
+                for (i, text) in expected.iter().enumerate() {
+                    assert_eq!(
+                        rows[0].try_get::<&str, _>(i)?,
+                        Some(text.as_str()),
+                        "{ty} column {i}, utf8_support={enabled}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

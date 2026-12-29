@@ -75,7 +75,9 @@ impl<'a> ProcParam<'a> {
     /// procedure must declare the parameter `READONLY`.
     ///
     /// `call_procedure` asks the server for the type's columns first, using
-    /// one extra round trip per table parameter.
+    /// one extra round trip per table parameter. Without UTF8_SUPPORT,
+    /// columns reported as `nvarchar` with a UTF-8 collation require a
+    /// second lookup to distinguish byte limits from UTF-16 limits.
     ///
     /// Ported and reworked from upstream Tiberius (tiberius-rs/tiberius
     /// 73e79d4), without its derive macro and with the type name quoted
