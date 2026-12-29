@@ -397,7 +397,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
     /// An `OUTPUT` parameter's placeholder value (see
     /// [`ProcParam::output`]) establishes its type. It can be a concrete
     /// value (`&0i32`), or a NULL of a type that is sent typed: `bool`, the
-    /// integer and float types, and `Uuid` (`&None::<i32>`). Other NULLs
+    /// integer and float types, `Uuid`, and `ColumnData::Money(None)`. Other NULLs
     /// (e.g. `&None::<&str>`) are sent untyped, which SQL Server rejects as
     /// `OUTPUT`. Unlike `execute`/`query`, there is no separate
     /// type-declaration string here for the server to learn the type from.

@@ -179,19 +179,27 @@ impl<'a> Encode<BytesMut> for RpcParam<'a> {
         // we have to write that header ourselves -- ColumnData::encode's
         // Some(TypeInfo) arms only ever write the *value*, assuming the
         // header was already written by a bulk_insert-style caller.
-        if let Some(ref ti) = self.type_info {
+        let output = self.flags.contains(RpcStatus::ByRefValue);
+        let type_info = match self.type_info {
+            None if output => self.value.output_type_info(),
+            explicit => explicit,
+        };
+        if let Some(ref ti) = type_info {
             ti.clone().encode(dst)?;
         }
 
         let mut dst_fi = BytesMutWithTypeInfo::new(dst);
 
-        if let Some(ref ti) = self.type_info {
+        if let Some(ref ti) = type_info {
             dst_fi = dst_fi.with_type_info(ti);
         }
 
-        self.value.encode(&mut dst_fi)?;
-
-        Ok(())
+        // The typed encoder is shared with bulk rows, but a bad OUTPUT
+        // placeholder is still a procedure parameter conversion error.
+        self.value.encode(&mut dst_fi).map_err(|err| match err {
+            crate::Error::BulkInput(msg) if output => crate::Error::Conversion(msg),
+            other => other,
+        })
     }
 }
 
@@ -207,6 +215,56 @@ mod name_length_tests {
             value: ColumnData::I32(Some(1)),
             type_info: None,
             table: None,
+        }
+    }
+
+    #[test]
+    fn only_output_placeholders_use_max_capacity() {
+        for (value, ty) in [
+            (ColumnData::String(Some("".into())), VarLenType::NVarchar),
+            (
+                ColumnData::Binary(Some((&[][..]).into())),
+                VarLenType::BigVarBin,
+            ),
+        ] {
+            for output in [false, true] {
+                let mut parameter = param(String::new());
+                parameter.value = value.clone();
+                if output {
+                    parameter.flags |= RpcStatus::ByRefValue;
+                }
+                let mut buf = BytesMut::new();
+                parameter.encode(&mut buf).unwrap();
+                let mut expected = vec![0, u8::from(output), u8::from(ty)];
+                expected.put_u16_le(if output { u16::MAX } else { 8000 });
+                if ty == VarLenType::NVarchar {
+                    expected.extend_from_slice(&[0; 5]);
+                }
+                if output {
+                    expected.put_u64_le(u64::MAX - 1);
+                    expected.put_u32_le(0);
+                } else {
+                    expected.put_u16_le(0);
+                }
+                assert_eq!(&buf[..], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_output_values_are_conversion_errors() {
+        for value in [
+            ColumnData::Numeric(Some(crate::tds::Numeric::new_with_scale(i128::MAX, 0))),
+            #[cfg(feature = "tds73")]
+            ColumnData::Time(Some(crate::time::Time::new(86400, 0))),
+        ] {
+            let mut parameter = param("@out".into());
+            parameter.flags |= RpcStatus::ByRefValue;
+            parameter.value = value;
+            assert!(matches!(
+                parameter.encode(&mut BytesMut::new()),
+                Err(crate::Error::Conversion(_))
+            ));
         }
     }
 

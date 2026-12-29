@@ -88,6 +88,165 @@ async fn distinct_output_params_with_leading_at_signs() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+async fn large_output_params_with_short_placeholders() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@s NVARCHAR(MAX) OUTPUT, @b VARBINARY(MAX) OUTPUT) AS
+         BEGIN
+           SET @s = @s + REPLICATE(CAST(N'😀' AS nvarchar(max)), 4096);
+           SET @b = @b + CAST(REPLICATE(CAST('a' AS varchar(max)), 16384) AS varbinary(max));
+           RETURN 42;
+         END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+    let outputs = conn
+        .call_procedure(
+            proc.as_str(),
+            &[
+                ProcParam::output("@s", &"x"),
+                ProcParam::output("@b", &&[0xff_u8][..]),
+            ],
+        )
+        .await?
+        .into_output_params()
+        .await?;
+    let text = outputs.try_get::<&str>("@s")?.unwrap();
+    let bytes = outputs.try_get::<&[u8]>("@b")?.unwrap();
+    assert_eq!((text.len(), bytes.len()), (16385, 16385));
+    assert_eq!(text, format!("x{}", "😀".repeat(4096)));
+    assert_eq!(bytes[0], 0xff);
+    assert!(bytes[1..].iter().all(|&b| b == b'a'));
+    assert_eq!(outputs.return_status(), Some(42));
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_output_params_with_empty_placeholders() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@s NVARCHAR(20) OUTPUT, @b VARBINARY(4) OUTPUT) AS
+         BEGIN SET @s = @s + N'abc'; SET @b = @b + 0x1234; END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+    let outputs = conn
+        .call_procedure(
+            proc.as_str(),
+            &[
+                ProcParam::output("@s", &""),
+                ProcParam::output("@b", &&b""[..]),
+            ],
+        )
+        .await?
+        .into_output_params()
+        .await?;
+    assert_eq!(outputs.try_get::<&str>("s")?, Some("abc"));
+    assert_eq!(outputs.try_get::<&[u8]>("b")?, Some(&[0x12, 0x34][..]));
+    Ok(())
+}
+
+#[cfg(feature = "tds73")]
+#[tokio::test]
+async fn fractional_output_params_with_whole_second_placeholders() -> mssql::Result<()> {
+    use mssql::{
+        time::{Date, DateTime2, DateTimeOffset, Time},
+        ColumnData,
+    };
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@t time(7) OUTPUT, @d datetime2(7) OUTPUT,
+                                 @o datetimeoffset(7) OUTPUT) AS
+         BEGIN
+           SET @t = DATEADD(nanosecond, 123456700, @t);
+           SET @d = DATEADD(nanosecond, 123456700, @d);
+           SET @o = DATEADD(nanosecond, 123456700, @o);
+         END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+    let values = |time| {
+        let dt = DateTime2::new(Date::new(730_000), time);
+        [
+            ColumnData::Time(Some(time)),
+            ColumnData::DateTime2(Some(dt)),
+            ColumnData::DateTimeOffset(Some(DateTimeOffset::new(dt, 120))),
+        ]
+    };
+    let [t, d, o] = values(Time::new(1, 0));
+    let outputs = conn
+        .call_procedure(
+            proc.as_str(),
+            &[
+                ProcParam::output("@t", &t),
+                ProcParam::output("@d", &d),
+                ProcParam::output("@o", &o),
+            ],
+        )
+        .await?
+        .into_output_params()
+        .await?;
+    for (name, expected) in ["t", "d", "o"]
+        .into_iter()
+        .zip(values(Time::new(11_234_567, 7)))
+    {
+        assert_eq!(
+            outputs.try_get::<ColumnData<'_>>(name)?,
+            Some(expected),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn numeric_output_params_with_small_placeholders() -> mssql::Result<()> {
+    use mssql::numeric::Numeric;
+
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@n decimal(38,2) OUTPUT, @small numeric(9,0) OUTPUT,
+                                  @fraction numeric(38,38) OUTPUT) AS
+         BEGIN
+           IF @n = 0.01 SET @n = -999999999999999999999999999999999999.99;
+           SET @small = @small + 123456;
+           SET @fraction = -@fraction;
+         END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+    let outputs = conn
+        .call_procedure(
+            proc.as_str(),
+            &[
+                ProcParam::output("@n", &Numeric::new_with_scale(1, 2)),
+                ProcParam::output("@small", &Numeric::new_with_scale(1, 0)),
+                ProcParam::output("@fraction", &Numeric::new_with_scale(1, 38)),
+            ],
+        )
+        .await?
+        .into_output_params()
+        .await?;
+    for (name, value, scale) in [
+        ("n", 1 - 10_i128.pow(38), 2),
+        ("small", 123457, 0),
+        ("fraction", -1, 38),
+    ] {
+        let result = outputs.try_get::<Numeric>(name)?.unwrap();
+        assert_eq!((result.value(), result.scale()), (value, scale));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn multiple_output_params() -> mssql::Result<()> {
     let mut conn = connect().await?;
     let proc = random_proc_name();
@@ -209,12 +368,7 @@ async fn columns_after_rows_preserves_output_params_and_return_status() -> mssql
     Ok(())
 }
 
-// A NULL placeholder can't carry a type on its own for a direct RPC call
-// (unlike `execute`/`query`'s separate `sp_executesql` type-declaration
-// string) - SQL Server rejects it, so this is checked client-side with a
-// clear error instead of round-tripping to a cryptic server one. Doesn't
-// need the procedure to actually exist - the check happens before anything
-// is sent.
+// An untyped NULL fails before the call, even for a missing procedure.
 #[tokio::test]
 async fn untyped_null_output_placeholder_is_rejected_client_side() -> mssql::Result<()> {
     let mut conn = connect().await?;
@@ -263,10 +417,10 @@ async fn typed_null_output_placeholders_work() -> mssql::Result<()> {
 
     conn.simple_query(format!(
         "CREATE PROCEDURE {proc} (@i INT OUTPUT, @b BIGINT OUTPUT, @f FLOAT OUTPUT, \
-         @bit BIT OUTPUT, @g UNIQUEIDENTIFIER OUTPUT, @keep INT OUTPUT) AS \
+         @bit BIT OUTPUT, @g UNIQUEIDENTIFIER OUTPUT, @keep INT OUTPUT, @m MONEY OUTPUT) AS \
          BEGIN SET @i = 1; SET @b = 2; SET @f = 0.5; SET @bit = 1; \
          SET @g = '6F9619FF-8B86-D011-B42D-00C04FC964FF'; \
-         SET @keep = COALESCE(@keep, -1); END"
+         SET @keep = COALESCE(@keep, -1); IF @m IS NULL SET @m = 12.3456; END"
     ))
     .await?
     .into_results()
@@ -283,6 +437,7 @@ async fn typed_null_output_placeholders_work() -> mssql::Result<()> {
                 ProcParam::output("@g", &None::<Uuid>),
                 // The NULL arrives as a real NULL, not a zero.
                 ProcParam::output("@keep", &None::<i32>),
+                ProcParam::output("@m", &mssql::ColumnData::Money(None)),
             ],
         )
         .await?
@@ -298,6 +453,10 @@ async fn typed_null_output_placeholders_work() -> mssql::Result<()> {
         outputs.get("@g")
     );
     assert_eq!(Some(-1i32), outputs.get("@keep"));
+    assert_eq!(
+        outputs.get::<mssql::ColumnData<'_>>("@m"),
+        Some(mssql::ColumnData::Money(Some(123456)))
+    );
     Ok(())
 }
 

@@ -16,6 +16,9 @@ forward.
 
 ### Fixed
 
+- Preserve large text and binary `OUTPUT` values and fractional seconds
+  when the placeholder is short or has whole-second precision. Decimal
+  outputs now allow 38 digits at the placeholder's scale.
 - Distinguish stored-procedure output parameters such as `@n` and `@@n`
   in `OutputParams::get` and `try_get`. Looking up `n` still finds `@n`.
 - Reject incomplete UTF-16 code units in raw copies and decoded values.

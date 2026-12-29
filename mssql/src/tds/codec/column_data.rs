@@ -227,15 +227,34 @@ impl<'a> ColumnData<'a> {
         }
     }
 
-    /// True if this value is SQL `NULL`. Used to reject an untyped-NULL
-    /// `OUTPUT` parameter client-side (`Client::call_procedure`) with a
-    /// clear error, rather than let it round-trip to SQL Server's own
-    /// (much less obvious) "is an untyped NULL but is marked as an output
-    /// parameter" protocol error.
-    /// True for a NULL that encodes with no type at all (`NULLTYPE`), i.e.
-    /// one SQL Server can't accept as an RPC OUTPUT placeholder. NULLs of
-    /// `bit`, the integer types, the float types and `uniqueidentifier`
-    /// are sent typed.
+    /// SQL Server converts an RPC OUTPUT result to the type sent by the
+    /// caller. The initial value may be much shorter or less precise.
+    pub(crate) fn output_type_info(&self) -> Option<TypeInfo> {
+        #[cfg(feature = "tds73")]
+        let full_scale = |ty| Some(TypeInfo::VarLenSized(VarLenContext::new(ty, 7, None)));
+        match self {
+            Self::String(Some(_)) => Some(TypeInfo::nvarchar_max()),
+            Self::Binary(Some(_)) => Some(TypeInfo::varbinary_max()),
+            // Only the caller knows the required decimal scale. Leave room
+            // for every integer digit that fits alongside it.
+            Self::Numeric(Some(n)) => Some(TypeInfo::VarLenSizedPrecision {
+                ty: VarLenType::Numericn,
+                size: usize::from(Numeric::storage_len(38)),
+                precision: 38,
+                scale: n.scale(),
+            }),
+            #[cfg(feature = "tds73")]
+            Self::Time(Some(_)) => full_scale(VarLenType::Timen),
+            #[cfg(feature = "tds73")]
+            Self::DateTime2(Some(_)) => full_scale(VarLenType::Datetime2),
+            #[cfg(feature = "tds73")]
+            Self::DateTimeOffset(Some(_)) => full_scale(VarLenType::DatetimeOffsetn),
+            _ => None,
+        }
+    }
+
+    /// SQL Server rejects a NULL encoded as NULLTYPE for RPC OUTPUT.
+    /// These exceptions carry type metadata even when null.
     pub(crate) fn is_untyped_null(&self) -> bool {
         match self {
             ColumnData::Bit(None)

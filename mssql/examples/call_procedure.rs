@@ -37,9 +37,7 @@ async fn main() -> anyhow::Result<()> {
                 ProcParam::input("@n", &21i32),
                 // The 0 is just a placeholder establishing the type - the
                 // procedure overwrites it, we never see this value again.
-                // An OUTPUT parameter's placeholder must be a concrete,
-                // non-NULL value (not e.g. &None::<i32>) - SQL Server
-                // rejects an untyped NULL bound as OUTPUT.
+                // A typed NULL such as &None::<i32> also works for INT.
                 ProcParam::output("@doubled", &0i32),
             ],
         )

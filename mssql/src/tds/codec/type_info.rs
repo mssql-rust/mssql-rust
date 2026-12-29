@@ -97,6 +97,14 @@ impl TypeInfo {
         ))
     }
 
+    pub(crate) fn varbinary_max() -> Self {
+        TypeInfo::VarLenSized(VarLenContext::new(
+            VarLenType::BigVarBin,
+            MAX_LENGTH_DECLARED,
+            None,
+        ))
+    }
+
     /// The TYPE_INFO of a `vector` with `dimensions` elements.
     pub(crate) fn vector_size(
         dimensions: u16,

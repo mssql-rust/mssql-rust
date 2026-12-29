@@ -45,17 +45,20 @@ impl<'a> ProcParam<'a> {
         }
     }
 
-    /// An OUTPUT parameter. `value` establishes the SQL type (and an
-    /// initial value the procedure almost always ignores) sent to the
-    /// server - a concrete, non-`NULL` placeholder of the right type (e.g.
-    /// `&0i32` for an `OUTPUT INT` parameter), not `&None::<i32>`: unlike
-    /// [`input`](Self::input), the server needs to learn the type from this
-    /// value alone, and rejects an untyped `NULL` bound as `OUTPUT`
-    /// ([`Client::call_procedure`](crate::Client::call_procedure) checks
-    /// for this client-side with a clear error). The procedure's own value
-    /// for it is read back from
-    /// [`QueryStream::into_output_params`](crate::QueryStream::into_output_params),
-    /// not from this parameter itself.
+    /// An `OUTPUT` parameter. The procedure receives `value` as its initial
+    /// value. Read the result with
+    /// [`QueryStream::into_output_params`](crate::QueryStream::into_output_params).
+    ///
+    /// Supply a placeholder of the right type, such as `&0i32` or
+    /// `&None::<i32>` for `int`. See [`Client::call_procedure`](crate::Client::call_procedure)
+    /// for the types that support a null placeholder.
+    ///
+    /// Strings and byte slices use `nvarchar(max)` and `varbinary(max)`,
+    /// even when initially empty. The driver requests seven fractional
+    /// digits for `time`, `datetime2` and `datetimeoffset`. For decimals it
+    /// requests precision 38 and uses the placeholder's scale. Match the
+    /// procedure's scale to avoid rounding or overflow. For example, use
+    /// `&Numeric::new_with_scale(0, 2)` for `decimal(12,2)`.
     pub fn output(name: impl Into<Cow<'a, str>>, value: &'a dyn ToSql) -> Self {
         Self {
             name: name.into(),

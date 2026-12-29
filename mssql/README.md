@@ -315,12 +315,16 @@ that already arrive sorted, mirroring .NET's `SqlBulkCopy` — see
 Build the parameter list with `ProcParam::input`/`ProcParam::output`, then
 once the returned `QueryStream` has been read (or if there's no result set
 to read), call `QueryStream::into_output_params` to get an `OutputParams`
-with the `OUTPUT` values and `return_status()`. An `OUTPUT` parameter's
-placeholder value establishes its type: a concrete value (`&0i32`) or a
-typed NULL (`&None::<i32>`, which works for `bool`, the integer and float
-types, and `Uuid`). Other NULLs (e.g. `&None::<&str>`) are sent untyped,
-which SQL Server rejects as `OUTPUT`; `call_procedure` checks for this
-client-side before sending anything. See [`examples/call_procedure.rs`](examples/call_procedure.rs).
+with the `OUTPUT` values and `return_status()`. See
+[`examples/call_procedure.rs`](examples/call_procedure.rs).
+
+An `OUTPUT` placeholder supplies the initial value and its type. For
+`int`, both `&0i32` and `&None::<i32>` work. Typed nulls are supported for
+booleans, integers, floats, UUIDs and money (`ColumnData::Money(None)`).
+The driver rejects untyped nulls such as `&None::<&str>` before sending
+the call. Empty strings and byte slices can receive full `(max)` results.
+For decimals, set the placeholder's scale to match the procedure. For
+example, use `&Numeric::new_with_scale(0, 2)` for `decimal(12,2)`.
 
 A table-valued parameter is `ProcParam::table("@rows", "dbo.MyTableType", rows)`,
 where `rows` is a `Vec<TokenRow>` with one value per column of the table
