@@ -72,6 +72,14 @@ single-byte and 23,940 double-byte CP936 characters with SQL Server's
 The CP932 test checked that U+00A5, U+203E and U+2212 fail to encode
 while U+005C, U+007E and U+FF0D retain their values.
 
+The exhaustive CP932 comparison decoded 9,800 assigned byte sequences
+to 9,402 distinct characters. Rebinding the text matched SQL Server's
+preferred encoding for each character, including the 398 alternate
+sequences. The bulk and table-valued parameter tests covered all four
+single-byte private-use characters, the first and last double-byte
+private-use characters, and a standalone 0xA0 immediately after a
+character whose second byte is also 0xA0.
+
 ## Verification on 2026-12-28
 
 On SQL Server 2025 CU11 (17.0.5065.9, Windows), the

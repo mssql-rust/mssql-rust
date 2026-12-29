@@ -246,6 +246,9 @@ as noted here.
   in `322ec11` and `8564111`. Verified all CP936 character mappings and
   rejection of three CP932 substitutions on SQL Server 2022. Both bulk
   and table-valued sends accepted valid rows after the rejected inputs.
+- [x] **BULK-7 and #367, CP932 private-use characters.** Done in
+  `b3956fd`. Verified all 9,800 assigned byte sequences against SQL
+  Server 2022 and checked the 9,402 distinct characters offline.
 
 ## Waiting on a condition (re-check each pass)
 

@@ -303,6 +303,8 @@ valuable part. Work landed on branch `upstream/tiberius-0.13-sync`.
   Follow-up for CP936 and CP932 in `322ec11` and `8564111`. Verified
   strict writes and readback through query parameters, bulk inserts and
   table-valued parameters on SQL Server 2022.
+  CP932 private-use support followed in `b3956fd`. All 9,800 assigned
+  sequences decoded correctly and rebound with SQL Server's preferred bytes.
 - [x] **Small items**: ~~rustls handshake diagnostics for #327 (`610154f`)~~ (done);
   ~~connection-string docs and error hints for #333 (`0dec9cb`)~~ (done; the hint
   is in the ADO parser's error);
