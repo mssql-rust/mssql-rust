@@ -19,6 +19,10 @@ use crate::error::Error;
 
 mod cp932;
 mod cp936;
+mod cp950;
+mod double_byte;
+
+use double_byte::CodePage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Collation {
@@ -60,7 +64,7 @@ impl Collation {
     /// Return an encoding for a given collation. `*_UTF8` collations resolve
     /// to UTF-8. CP437 and CP850 have no `encoding_rs` encoding, so this
     /// returns an error for them; the crate's own codec handles them.
-    /// Shift_JIS and GBK are the base encodings for CP932 and CP936.
+    /// For CP932, CP936, CP949 and CP950 this returns the base encoding.
     /// Use the codec for exact SQL Server character mappings.
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
         if self.is_utf8() {
@@ -88,8 +92,8 @@ impl Collation {
 
 impl Collation {
     /// The codec used for `char`/`varchar`/`text` data in this collation.
-    /// For CP936, handle SQL Server's private-use assignments and reject
-    /// GB18030-only sequences accepted by the web GBK decoder.
+    /// Handle SQL Server's private-use assignments and reject sequences
+    /// that are only valid in the corresponding web encoding.
     /// Unlike [`encoding`](Self::encoding), it also covers the legacy DOS
     /// code pages CP437 (sort IDs 30–35) and CP850 (40–45, 49, 55–61), which
     /// `encoding_rs` doesn't implement. Those collations used to fail every
@@ -105,7 +109,15 @@ impl Collation {
             40..=45 | 49 | 55..=61 => Ok(CollationCodec::Cp850),
             _ => match self.encoding()? {
                 encoding if encoding == encoding_rs::SHIFT_JIS => Ok(CollationCodec::Cp932),
-                encoding if encoding == encoding_rs::GBK => Ok(CollationCodec::Cp936),
+                encoding if encoding == encoding_rs::GBK => {
+                    Ok(CollationCodec::DoubleByte(CodePage::Cp936))
+                }
+                encoding if encoding == encoding_rs::EUC_KR => {
+                    Ok(CollationCodec::DoubleByte(CodePage::Cp949))
+                }
+                encoding if encoding == encoding_rs::BIG5 => {
+                    Ok(CollationCodec::DoubleByte(CodePage::Cp950))
+                }
                 encoding => Ok(CollationCodec::BuiltIn(encoding)),
             },
         }
@@ -163,7 +175,7 @@ pub(crate) enum CollationCodec {
     Cp437,
     Cp850,
     Cp932,
-    Cp936,
+    DoubleByte(CodePage),
 }
 
 impl CollationCodec {
@@ -173,7 +185,7 @@ impl CollationCodec {
             Self::Cp437 => "CP437",
             Self::Cp850 => "CP850",
             Self::Cp932 => "CP932",
-            Self::Cp936 => "CP936",
+            Self::DoubleByte(page) => page.name(),
         }
     }
 
@@ -187,7 +199,7 @@ impl CollationCodec {
             Self::Cp437 => Ok(decode_single_byte(bytes, &CP437_HIGH)),
             Self::Cp850 => Ok(decode_single_byte(bytes, &CP850_HIGH)),
             Self::Cp932 => cp932::decode(bytes, false),
-            Self::Cp936 => cp936::decode(bytes, false),
+            Self::DoubleByte(page) => page.decode(bytes, false),
         }
     }
 
@@ -199,7 +211,7 @@ impl CollationCodec {
                 Ok(encoding.decode_without_bom_handling(bytes).0.into_owned())
             }
             (Self::Cp932, true) => cp932::decode(bytes, true),
-            (Self::Cp936, true) => cp936::decode(bytes, true),
+            (Self::DoubleByte(page), true) => page.decode(bytes, true),
             _ => self.decode(bytes),
         }
     }
@@ -230,7 +242,7 @@ impl CollationCodec {
             Self::Cp437 => encode_single_byte(text, &CP437_HIGH).map_err(unrepresentable),
             Self::Cp850 => encode_single_byte(text, &CP850_HIGH).map_err(unrepresentable),
             Self::Cp932 => cp932::encode(text),
-            Self::Cp936 => cp936::encode(text).map_err(unrepresentable),
+            Self::DoubleByte(page) => page.encode(text).map_err(unrepresentable),
         }
     }
 }
@@ -762,9 +774,59 @@ mod codec_tests {
     }
 
     #[test]
-    fn cp932_and_cp936_accept_only_round_trippable_bmp_characters() {
+    fn windows_double_byte_pages_accept_only_round_trippable_bmp_characters() {
         check_bmp_round_trips(Collation::new(0x0411, 0).codec().unwrap(), 9402);
         check_bmp_round_trips(Collation::new(0x0804, 0).codec().unwrap(), 130 + 126 * 190);
+        check_bmp_round_trips(Collation::new(0x0412, 0).codec().unwrap(), 17366);
+        check_bmp_round_trips(Collation::new(0x0404, 0).codec().unwrap(), 19840);
+    }
+
+    #[test]
+    fn cp949_korean_and_private_use_boundaries() {
+        let bytes = b"\x80\x81\x41\xc7\xd1\xc9\xa1\xc9\xfe\xfe\xa1\xfe\xfe\xff";
+        let text = "\u{80}갂한\u{e000}\u{e05d}\u{e05e}\u{e0bb}\u{f8f7}";
+        for (lcid, sort) in [(0x0412, 0), (0, 194), (0, 195)] {
+            let collation = Collation::new(lcid, sort);
+            assert_eq!(collation.to_string(), "CP949");
+            let codec = collation.codec().unwrap();
+            assert_eq!(codec.decode(bytes).unwrap(), text);
+            assert_eq!(codec.encode(text).unwrap(), bytes);
+            // C741 is unassigned. Preserve its ASCII trail after the
+            // replacement, then resume at a valid pair.
+            let invalid = b"\xc7\x41\xb0\xa1\xa2\xe8\xff";
+            assert!(matches!(codec.decode(invalid), Err(Error::Encoding(_))));
+            assert_eq!(codec.decode_with(invalid, true).unwrap(), "�A가�\u{f8f7}");
+        }
+    }
+
+    #[test]
+    fn cp950_distinguishes_windows_and_web_big5() {
+        let bytes = b"\x80\xc9\x69\xc6\xdf\xf9\xfe\xa3\xe1\xff";
+        let text = "\u{80}仝\u{f6ef}▓€\u{f8f8}";
+        for (lcid, sort) in [
+            (0x0404, 0),
+            (0x0c04, 0),
+            (0x1404, 0),
+            (0, 196),
+            (0, 197),
+            (0, 201),
+            (0, 202),
+        ] {
+            let collation = Collation::new(lcid, sort);
+            assert_eq!(collation.to_string(), "CP950");
+            let codec = collation.codec().unwrap();
+            assert_eq!(codec.decode(bytes).unwrap(), text);
+            assert_eq!(codec.encode(text).unwrap(), bytes);
+            for unsupported in ["\u{ffed}", "\u{2400}", "あ"] {
+                assert!(matches!(codec.encode(unsupported), Err(Error::Encoding(_))));
+            }
+            // Both unassigned ranges in row A3, either side of the euro.
+            let invalid = b"\xa3\xc0\xa3\xe0\xa3\xe1\xa3\xe2\xa3\xfe\xa4\x40";
+            assert!(matches!(codec.decode(invalid), Err(Error::Encoding(_))));
+            assert_eq!(codec.decode_with(invalid, true).unwrap(), "��€��一");
+        }
+        let utf8 = Collation::new(0x0400_0404, 0).codec().unwrap();
+        assert_eq!(utf8.encode("仝あ").unwrap(), "仝あ".as_bytes());
     }
 
     #[test]

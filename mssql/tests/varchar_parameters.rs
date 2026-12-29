@@ -159,6 +159,34 @@ async fn cp936_parameters_match_sql_server_for_every_character() -> mssql::Resul
     .await
 }
 
+#[tokio::test]
+async fn cp949_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
+    // Unassigned pairs convert to '?'. Only 0x3f encodes that character.
+    check_code_page(
+        "Korean_Wansung_CI_AS",
+        "n <= 128 OR n = 255 OR (n / 256 BETWEEN 129 AND 254 AND
+           (n % 256 BETWEEN 65 AND 90 OR n % 256 BETWEEN 97 AND 122 OR n % 256 BETWEEN 129 AND 254))",
+        "v",
+        "id = 63 OR UNICODE(u) <> 63",
+        17366,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn cp950_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
+    // Ten byte pairs also have a second, preferred encoding in CP950.
+    check_code_page(
+        "Chinese_Taiwan_Stroke_CI_AS",
+        "n <= 128 OR n = 255 OR (n / 256 BETWEEN 129 AND 254 AND
+           (n % 256 BETWEEN 64 AND 126 OR n % 256 BETWEEN 161 AND 254))",
+        "CAST(u AS varchar(2))",
+        "id = 63 OR UNICODE(u) <> 63",
+        19850,
+    )
+    .await
+}
+
 // Compare every assigned code with SQL Server's own Unicode conversion,
 // then bind the entire Unicode string back as one varchar(max) parameter.
 async fn check_code_page(

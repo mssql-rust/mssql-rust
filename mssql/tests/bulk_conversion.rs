@@ -279,6 +279,8 @@ pub(super) async fn bulk_and_tvp(
             matches!(err, Some(Error::Conversion(m)) if m.starts_with("sql_variant:"))
         } else if columns.contains("COLLATE Chinese_PRC_CI_AS")
             || columns.contains("COLLATE Japanese_CI_AS")
+            || columns.contains("COLLATE Chinese_Taiwan_Stroke_CI_AS")
+            || columns.contains("COLLATE Korean_Wansung_CI_AS")
         {
             matches!(err, Some(Error::Encoding(_)))
         } else {
@@ -467,6 +469,35 @@ async fn cp936_rejects_unrepresentable_text_in_bulk_and_tvp() -> mssql::Result<(
             &[text("😀"), text("\u{fe10}")],
         )
         .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cp949_and_cp950_keep_windows_characters_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    for (collation, valid, invalid) in [
+        (
+            "Korean_Wansung_CI_AS",
+            ["한글", "\u{e000}\u{e0bb}", "\u{80}가\u{f8f7}"],
+            ["\u{e0bc}", "😀", "\u{f8f8}"],
+        ),
+        (
+            "Chinese_Taiwan_Stroke_CI_AS",
+            ["仝▓", "\u{e000}\u{f848}", "\u{80}€\u{f8f8}"],
+            ["\u{ffed}", "\u{2400}", "あ"],
+        ),
+    ] {
+        // Each valid string fills four bytes, including the single-byte
+        // characters on either side of the last double-byte value.
+        for ty in ["char(4)", "varchar(4)", "varchar(max)", "text"] {
+            check_column(
+                &format!("{ty} COLLATE {collation}"),
+                &valid.map(|s| (text(s), text(s))),
+                &invalid.map(text),
+            )
+            .await?;
+        }
     }
     Ok(())
 }

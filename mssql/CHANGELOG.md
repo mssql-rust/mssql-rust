@@ -16,6 +16,10 @@ forward.
 
 ### Fixed
 
+- Preserve Windows character mappings in Korean CP949 and Traditional
+  Chinese CP950 across reads, query parameters, bulk inserts and
+  table-valued parameters. In CP950, `仝` now uses the same bytes as
+  SQL Server. Writes reject web Big5 characters that would change value.
 - Preserve the four single-byte and 1,880 double-byte private-use
   characters in Japanese CP932 across reads, query parameters, bulk
   inserts and table-valued parameters.
