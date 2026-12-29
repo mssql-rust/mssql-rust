@@ -99,6 +99,14 @@ private-use characters. For those four code pages, bulk and table-valued
 parameters rejected an emoji and then preserved four-byte strings with
 the first and last private-use characters in nullable and required columns.
 
+The [UTF-8 tests](../../tests/utf8_collation.rs) checked BULK-7 on SQL
+Server 2022 with UTF8_SUPPORT both on and off. Bulk inserts and
+table-valued parameters rejected values one byte over the limit for
+nullable and required `char(4)`, `varchar(4)` and `varchar(4001)`.
+The last column appears as `nvarchar(max)` without UTF8_SUPPORT.
+Both paths then returned exact-width values unchanged alongside two
+emoji in `nvarchar(4)` and 8,004 bytes of UTF-8 in `varchar(max)`.
+
 ## Verification on 2026-12-28
 
 On SQL Server 2025 CU11 (17.0.5065.9, Windows), the

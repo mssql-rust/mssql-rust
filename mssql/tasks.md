@@ -539,6 +539,10 @@ findings are in [`issues.md`](issues.md)'s matching section.
   of bound `varchar(max)` parameters in a UTF-8 database on SQL Server
   2022. Results arrived as `BigVarChar` with UTF8_SUPPORT and `NVarchar`
   without it.
+  Bulk and table-valued parameter follow-up in `d0a6bc5`. Checked that
+  UTF-8 byte limits survive conversion of result metadata to `nvarchar`
+  and `nvarchar(max)` on SQL Server 2022. The driver consults the catalog
+  for ambiguous columns before writing.
   The PR includes #473's commit. The wire format matches MS-TDS §2.2.6.4:
   id 0x0A, length 1, value 0x01. Reimplement rather than port, because the
   fork's LOGIN7 encoder has moved on. FeatureExt is written only inside the
@@ -891,3 +895,27 @@ proposals against 4.0.2.
   name, width and precision bytes offline and read back both signed limits
   on SQL Server 2022 and 2025 CU11. The separate decoder fix rejects a
   coefficient wider than its declared precision in columns and `sql_variant`.
+
+## Handoff, 2026-12-29
+
+- [x] **#475, UTF-8 bulk and table-valued parameter limits.** Done in
+  `d0a6bc5`. SQL Server 2022 passed the default and `--features all`
+  suites, including doctests. Smoke, all three Clippy configurations,
+  Rust 1.99 and 614 no-default-feature library tests passed. Live
+  production coverage reached 99.06% of lines and 99.29% of functions
+  with the known Tokio `start_index` warning.
+- [ ] **Verify #475 on SQL Server 2025 CU11.** The local Windows VM
+  had not reached readiness when the run ended. With the
+  [SQL Server 2025 fixture](spec/sql-server-2025-testing/index.md)
+  connected, run the following from `mssql/` to include native JSON
+  and vector cases that share the write metadata path.
+
+  ```sh
+  MSSQL_REQUIRE_NATIVE_TYPES=1 cargo test --locked --test main -- --include-ignored utf8_collation:: json_vector::
+  ```
+
+  Check that both UTF8_SUPPORT settings reject oversized writes before
+  sending and preserve adjacent Unicode and MAX values. Record the build
+  and results in the [BULK-7 verification notes](spec/bulk-insert-encoding/index.md)
+  and their matching README. The remaining Kerberos work in
+  [plan.md](plan.md) still needs a KDC and a domain-joined SQL Server.

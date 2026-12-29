@@ -256,6 +256,10 @@ as noted here.
   Done in `286613b`. Verified all 256 bytes on each of 12 single-byte
   code pages against SQL Server 2022, including the 23 private-use
   characters on CP874, CP1253, CP1255 and CP1257.
+- [x] **BULK-7 and #475, UTF-8 byte limits.** Done in `d0a6bc5`.
+  Verified local rejection and readback for nullable and required
+  `char(4)`, `varchar(4)` and `varchar(4001)` in bulk inserts and
+  table-valued parameters with UTF8_SUPPORT on and off on SQL Server 2022.
 
 ## Waiting on a condition (re-check each pass)
 
