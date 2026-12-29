@@ -222,17 +222,19 @@ scoped out (see its own entry below).
   and `QueryStream::into_output_params`/`OutputParams` to read the
   `RETURNVALUE`/`RETURNSTATUS` tokens back, capturing them wherever the
   stream would otherwise have discarded them (including inside
-  `forward_to_metadata`, not just `poll_next`). One real finding from live
-  testing: an `OUTPUT` parameter's placeholder value must be concrete and
-  non-`NULL` (e.g. `&0i32`, not `&None::<i32>`) — SQL Server rejects an
-  untyped `NULL` bound as `OUTPUT` (confirmed live: error 8015), since
-  unlike `sp_executesql` there's no separate type-declaration string for
-  it to learn the type from otherwise; now checked client-side with a
-  clear error before anything is sent. 5 new live regression tests
+  `forward_to_metadata`, not just `poll_next`). The original implementation
+  required a concrete placeholder because all nulls were sent untyped.
+  SQL Server rejected those with error 8015. The client still rejects
+  untyped nulls locally. Five live regression tests
   (`tests/call_procedure.rs`) plus a live-verified doctest cover single
   and multiple `OUTPUT` params, a result set read before the `OUTPUT`
   values, the `NULL`-placeholder rejection, and `into_output_params` on a
-  plain (non-RPC) query. Done: see commit.
+  plain (non-RPC) query. Done in `a689b01`.
+  Typed NULLs such as `&None::<i32>` have worked since `2981e85`.
+  Follow-up done in `d23717d` and `e64afee`. Reproduced a name collision
+  between `@n` and `@@n`, truncation at 4,000 UTF-16 units and 8,000
+  bytes, loss of fractional seconds and decimal error 8114. Verified all
+  15 procedure tests on SQL Server 2022, including typed NULL money.
 
 ## Defer — legitimate, but large or low-urgency
 

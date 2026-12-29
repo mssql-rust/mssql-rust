@@ -32,9 +32,12 @@ before treating it as final.
   `Client::call_procedure` calls a stored procedure by name, supporting
   `OUTPUT` parameters (built with `ProcParam::input`/`ProcParam::output`)
   and the procedure's `RETURN` value — call `QueryStream::into_output_params`
-  on the result to get an `OutputParams`. An `OUTPUT` parameter's placeholder
-  sets its type: a concrete value (`&0i32`) or a typed NULL (`&None::<i32>`;
-  bool/integer/float/Uuid only, since other NULLs are sent untyped) — see
+  on the result to get an `OutputParams`. An `OUTPUT` placeholder supplies
+  the initial value and type. Use a concrete value such as `&0i32` or a
+  typed NULL such as `&None::<i32>`. Typed NULLs work for bool, integer,
+  float, UUID and money (`ColumnData::Money(None)`). Strings and byte
+  slices can receive full MAX results. For decimal outputs, match the
+  placeholder's scale to the procedure's scale. See
   [`examples/call_procedure.rs`](../../mssql/examples/call_procedure.rs).
 - **Table-valued parameters** — `ProcParam::table(name, "schema.Type", rows)`
   with `TokenRow` rows, for `call_procedure` only.

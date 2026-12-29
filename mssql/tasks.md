@@ -356,7 +356,9 @@ valuable part. Work landed on branch `upstream/tiberius-0.13-sync`.
     read and dropped; no `TypeInfo::Udt`). The live test is skipped on Azure
     SQL Edge (no CLR) and runs on the full SQL Server images in CI.
   - Typed NULL scalar parameters (`73e79d4`). **Done** on
-    `upstream/tiberius-0.13-decisions`, verified live.
+    `upstream/tiberius-0.13-decisions` in `2981e85`, verified live.
+    Rechecked the typed NULLs including money in `e64afee` on SQL Server
+    2022. See [issue #275](issues.md) for the output parameter fixes.
   - Client-certificate (mTLS) auth (`4a212e7`). **Done** on
     `upstream/tiberius-0.13-decisions`, verified against a local rustls server
     requiring client certificates. Building that server also exposed and fixed

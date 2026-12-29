@@ -1,5 +1,28 @@
 # Session Tasks & Backlog Handoff
 
+## Review and backlog, 2026-12-29
+
+- [x] **#275, output parameter names.** Done in `d23717d`. SQL Server
+  returned 12 for `@n` and 34 for `@@n`, but both lookups yielded 12.
+  Verified distinct results live and both token orders offline.
+- [x] **#275, output parameter capacity.** Done in `e64afee`. Reproduced
+  text and binary truncation, loss of fractional seconds and decimal
+  conversion error 8114. SQL Server 2022 (16.0.4335.5) passed 15 procedure
+  tests with default features and 14 with only `rustls`. Input-only
+  parameters retain their wire format.
+- [x] **COV-3, legacy text decoding.** Done in `dae2311`. Checked the
+  missing-collation error and the different meanings of the same bytes
+  in `text` and `ntext`. Clean SQL Server 2022 coverage passed with
+  8,888/8,970 production lines (99.09%) and 1,203/1,212 functions
+  (99.26%). Both the baseline and final LLVM reports named only Tokio's
+  `start_index` in the profile warning. SQL Server 2025 was not rerun.
+- [x] **Verification at `dae2311`.** The default run passed 657 library
+  and 389 integration tests. The `--features all` run passed 709 library
+  and 515 integration tests. Each passed 38 doctests and skipped nine
+  integration tests and one doctest. Without default features 602 library
+  tests passed. All three Clippy configurations, Rust 1.99, arithmetic
+  checks and `make smoke` passed.
+
 ## Review and backlog, 2026-12-28
 
 - [x] **Legacy LOB and UTF-16 reads.** Done in `742132c` and `d4b19eb`.

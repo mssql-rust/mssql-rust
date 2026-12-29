@@ -231,6 +231,13 @@ as noted here.
 - [x] **RCA-IN-6, UTF-16 framing.** Done in `d4b19eb`. Verified raw and
   decoded reads reject incomplete units and accept units spanning chunks.
   The live raw-copy suite passed on SQL Server 2022.
+- [x] **#275 follow-up, stored procedure outputs.** Done in `d23717d`
+  and `e64afee`. Distinguish names with multiple leading at signs and
+  preserve large strings, binary data, fractional seconds and decimal
+  precision. Verified on SQL Server 2022 with and without TDS 7.3 types.
+- [x] **COV-3, legacy text decoding.** Done in `dae2311`. Covered
+  missing collation metadata and verified distinct `text` and `ntext`
+  decoding. The SQL Server 2022 production coverage gate passed.
 
 ## Waiting on a condition (re-check each pass)
 
