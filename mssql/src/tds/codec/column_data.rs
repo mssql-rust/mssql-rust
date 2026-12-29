@@ -3409,6 +3409,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_lob_type_selects_the_text_encoding() {
+        let collation = Some(Collation::new(0x0409, 0));
+        // The same two bytes are a single UTF-16 unit or two code-page
+        // characters. SQL Server supplies a collation for both types.
+        let wire = ntext_wire(b"AB");
+        for (ty, expected) in [(VarLenType::Text, "AB"), (VarLenType::NText, "\u{4241}")] {
+            let value = decode_wire(ty, 2, collation, &wire).await.unwrap();
+            assert_eq!(decoded_string(value).as_deref(), Some(expected));
+        }
+        // Missing TEXT metadata must not silently switch to NTEXT.
+        let result = decode_wire(VarLenType::Text, 2, None, &wire).await;
+        assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+    }
+
+    #[tokio::test]
     async fn text_values_decode_in_the_column_collation() {
         let collation = Some(Collation::new(0x0409, 0));
         let mut wire = BytesMut::new();
