@@ -173,43 +173,22 @@ impl TokenEnvChange {
                 TokenEnvChange::PacketSize(new_value.parse()?, old_value.parse()?)
             }
             EnvChangeTy::SqlCollation => {
-                let len = usize::from(buf.read_u8()?);
-                let mut new_value = vec![0; len];
-                buf.read_exact(&mut new_value[0..len])?;
-
-                let new = if len == 5 {
-                    let new_sortid = new_value[4];
-                    let new_info = u32::from_le_bytes([
-                        new_value[0],
-                        new_value[1],
-                        new_value[2],
-                        new_value[3],
-                    ]);
-
-                    Some(Collation::new(new_info, new_sortid))
-                } else {
-                    None
+                let mut read_collation = || -> crate::Result<Option<Collation>> {
+                    match buf.read_u8()? {
+                        0 => Ok(None),
+                        5 => Ok(Some(Collation::new(
+                            buf.read_u32::<LittleEndian>()?,
+                            buf.read_u8()?,
+                        ))),
+                        len => Err(Error::Protocol(
+                            format!("invalid SQL collation length: {len}").into(),
+                        )),
+                    }
                 };
-
-                let len = usize::from(buf.read_u8()?);
-                let mut old_value = vec![0; len];
-                buf.read_exact(&mut old_value[0..len])?;
-
-                let old = if len == 5 {
-                    let old_sortid = old_value[4];
-                    let old_info = u32::from_le_bytes([
-                        old_value[0],
-                        old_value[1],
-                        old_value[2],
-                        old_value[3],
-                    ]);
-
-                    Some(Collation::new(old_info, old_sortid))
-                } else {
-                    None
-                };
-
-                TokenEnvChange::SqlCollation { new, old }
+                TokenEnvChange::SqlCollation {
+                    new: read_collation()?,
+                    old: read_collation()?,
+                }
             }
             EnvChangeTy::BeginTransaction | EnvChangeTy::EnlistDTCTransaction => {
                 let len = buf.read_u8()?;
@@ -292,6 +271,24 @@ mod tests {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
         bytes
+    }
+
+    #[tokio::test]
+    async fn sql_collation_fields_are_absent_or_five_bytes() {
+        let ty = EnvChangeTy::SqlCollation as u8;
+        for len in 1..=u8::MAX {
+            if len != 5 {
+                for field in [[ty, len, 0], [ty, 0, len]] {
+                    assert!(matches!(
+                        TokenEnvChange::decode(&mut framed(&field)).await,
+                        Err(Error::Protocol(_))
+                    ));
+                }
+            }
+        }
+        for partial in [&[ty, 5, 9, 4][..], &[ty, 0, 5, 9, 4, 0, 0]] {
+            assert!(TokenEnvChange::decode(&mut framed(partial)).await.is_err());
+        }
     }
 
     #[tokio::test]

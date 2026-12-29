@@ -16,6 +16,11 @@ forward.
 
 ### Fixed
 
+- With `send_string_parameters_as_unicode(false)`, bind null strings as
+  `varchar(max)` and encode values using the database collation reported
+  by SQL Server. Follow database changes through `USE` and connection reset.
+- Reject invalid collation lengths in SQL Server environment changes
+  before they can affect parameter encoding.
 - Preserve large text and binary `OUTPUT` values and fractional seconds
   when the placeholder is short or has whole-second precision. Decimal
   outputs now allow 38 digits at the placeholder's scale.

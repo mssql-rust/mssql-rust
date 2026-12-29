@@ -126,6 +126,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         self.connection
             .send_reset(PacketHeader::batch(id), request)
             .await?;
+        // RESETCONNECTION can restore the login database without repeating
+        // SQLCOLLATION. Apply any explicit ENVCHANGE in the reply on top.
+        self.connection.context_mut().restore_login_collation();
         TokenStream::new(&mut self.connection).flush_done().await?;
 
         Ok(())
@@ -1116,24 +1119,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         ]
     }
 
-    /// A collation covering the ASCII range, used as the default when
-    /// [`Config::send_string_parameters_as_unicode`] is disabled and no
-    /// column-specific collation is otherwise available. Corresponds to
-    /// LCID `0x0409` (English - United States), matching SQL Server's most
-    /// common installation default (`SQL_Latin1_General_CP1_CI_AS`).
-    fn default_varchar_collation() -> Collation {
-        Collation::new(0x0409, 0)
-    }
-
-    /// Type info for sending a string parameter as `VARCHAR(MAX)` instead of
-    /// the default `NVARCHAR(MAX)`, using [`default_varchar_collation`].
-    ///
-    /// [`default_varchar_collation`]: #method.default_varchar_collation
-    fn varchar_type_info() -> TypeInfo {
+    /// Use the same collation for the RPC header and the value encoder.
+    /// Keep the US English fallback for servers that omit SQLCOLLATION.
+    fn varchar_type_info(collation: Option<Collation>) -> TypeInfo {
         TypeInfo::VarLenSized(VarLenContext::new(
             VarLenType::BigVarChar,
             0xffff_ffff,
-            Some(Self::default_varchar_collation()),
+            Some(collation.unwrap_or_else(|| Collation::new(0x0409, 0))),
         ))
     }
 
@@ -1171,9 +1163,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             }
             param_str.push_str(&format!("@P{param_number} "));
 
-            let type_info = if !unicode && matches!(param, ColumnData::String(Some(_))) {
+            let type_info = if !unicode && matches!(param, ColumnData::String(_)) {
                 param_str.push_str("varchar(max)");
-                Some(Self::varchar_type_info())
+                Some(Self::varchar_type_info(
+                    self.connection.context().database_collation(),
+                ))
             } else {
                 param_str.push_str(&param.type_name());
                 None
@@ -1615,15 +1609,12 @@ mod bulk_collation_tests {
     #[test]
     fn default_non_unicode_parameter_type_is_varchar_max_with_us_english_collation() {
         type MemoryClient = Client<futures_util::io::Cursor<Vec<u8>>>;
-        let collation = MemoryClient::default_varchar_collation();
-        assert_eq!(0x0409, collation.lcid());
-
-        let TypeInfo::VarLenSized(context) = MemoryClient::varchar_type_info() else {
+        let TypeInfo::VarLenSized(context) = MemoryClient::varchar_type_info(None) else {
             panic!("VARCHAR type info must be variable length");
         };
         assert_eq!(VarLenType::BigVarChar, context.r#type());
         assert_eq!(0xffff_ffff, context.len());
-        assert_eq!(Some(collation), context.collation());
+        assert_eq!(Some(Collation::new(0x0409, 0)), context.collation());
     }
 
     #[test]

@@ -2759,8 +2759,7 @@ mod tests {
 
     #[tokio::test]
     async fn string_with_varlen_bigvarchar_and_default_ansi_collation() {
-        // The collation Client uses for Config::send_string_parameters_as_unicode(false):
-        // LCID 0x0409 (English - United States), matching SQL_Latin1_General_CP1_CI_AS.
+        // Client's fallback when the server omitted the database collation.
         test_round_trip(
             TypeInfo::VarLenSized(VarLenContext::new(
                 VarLenType::BigVarChar,

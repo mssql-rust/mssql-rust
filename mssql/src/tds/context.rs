@@ -1,5 +1,5 @@
 use super::codec::*;
-use super::HEADER_BYTES;
+use super::{Collation, HEADER_BYTES};
 use std::sync::Arc;
 
 /// The TDS PacketID value after 255 (MS-TDS 2.2.3.1.4).
@@ -15,6 +15,8 @@ pub(crate) struct Context {
     last_meta: Option<Arc<TokenColMetaData<'static>>>,
     spn: Option<String>,
     send_string_parameters_as_unicode: bool,
+    database_collation: Option<Collation>,
+    login_collation: Option<Collation>,
     lossy_codepage_decoding: bool,
     lossy_utf16_decoding: bool,
     /// Per-round-trip deadline for reading command results; set from
@@ -38,6 +40,8 @@ impl Context {
             last_meta: None,
             spn: None,
             send_string_parameters_as_unicode: true,
+            database_collation: None,
+            login_collation: None,
             lossy_codepage_decoding: false,
             lossy_utf16_decoding: false,
             command_timeout: None,
@@ -53,6 +57,22 @@ impl Context {
 
     pub fn send_string_parameters_as_unicode(&self) -> bool {
         self.send_string_parameters_as_unicode
+    }
+
+    pub fn set_database_collation(&mut self, collation: Option<Collation>) {
+        self.database_collation = collation;
+    }
+
+    pub fn database_collation(&self) -> Option<Collation> {
+        self.database_collation
+    }
+
+    pub fn save_login_collation(&mut self) {
+        self.login_collation = self.database_collation;
+    }
+
+    pub fn restore_login_collation(&mut self) {
+        self.database_collation = self.login_collation;
     }
 
     pub fn set_lossy_codepage_decoding(&mut self, enabled: bool) {

@@ -230,6 +230,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .await?;
 
         connection.flush_done().await?;
+        connection.context.save_login_collation();
         event!(Level::DEBUG, "Handshake stage: login complete");
 
         connection.context.set_command_timeout(command_timeout);
@@ -1903,6 +1904,30 @@ mod timeout_tests {
         payload.push(TokenType::EnvChange as u8);
         payload.extend_from_slice(&(body.len() as u16).to_le_bytes());
         payload.extend_from_slice(body);
+    }
+
+    #[tokio::test]
+    async fn collation_changes_replace_and_clear_the_database_code_page() {
+        use crate::tds::{codec::EnvChangeTy, Collation};
+        let ty = EnvChangeTy::SqlCollation as u8;
+        let mut payload = Vec::new();
+        env_change(&[ty, 5, 9, 4, 0, 0, 52, 0], &mut payload);
+        env_change(&[ty, 5, 25, 4, 0, 0, 0, 5, 9, 4, 0, 0, 52], &mut payload);
+        env_change(&[ty, 0, 5, 25, 4, 0, 0, 0], &mut payload);
+        let mut connection = incoming_connection(&payload);
+        for expected in [
+            Some(Collation::new(0x0409, 52)),
+            Some(Collation::new(0x0419, 0)),
+            None,
+        ] {
+            TokenStream::new(&mut connection)
+                .try_unfold()
+                .try_next()
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(expected, connection.context().database_collation());
+        }
     }
 
     #[tokio::test]

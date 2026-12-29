@@ -558,8 +558,10 @@ impl Config {
     /// `NVARCHAR` can defeat an index on a `VARCHAR` column, since comparing
     /// a `VARCHAR` column against an `NVARCHAR` literal requires an implicit
     /// conversion of every row. Setting this to `false` sends string
-    /// parameters as `VARCHAR` instead (mirrors the JDBC/ODBC drivers'
-    /// `sendStringParametersAsUnicode` connection property).
+    /// parameters, including nulls, as `VARCHAR(MAX)` in `sp_executesql`.
+    /// The driver uses the current database collation reported by SQL
+    /// Server, falling back to Windows-1252 if none was reported. A character
+    /// outside that code page returns [`Error::Encoding`](crate::error::Error::Encoding).
     ///
     /// - Defaults to `true`.
     pub fn send_string_parameters_as_unicode(&mut self, enabled: bool) {

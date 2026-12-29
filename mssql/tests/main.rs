@@ -58,4 +58,5 @@ mod tls_local;
 mod tls_trust_native;
 mod transactions;
 mod utf8_collation;
+mod varchar_parameters;
 mod windows_auth;

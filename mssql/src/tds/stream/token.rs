@@ -209,6 +209,9 @@ where
         let change = TokenEnvChange::decode(self.conn).await?;
 
         match change {
+            TokenEnvChange::SqlCollation { new, .. } => {
+                self.conn.context_mut().set_database_collation(new);
+            }
             TokenEnvChange::PacketSize(new_size, _) => {
                 let new_size = validate_negotiated_packet_size(new_size)?;
                 self.conn.context_mut().set_packet_size(new_size);
