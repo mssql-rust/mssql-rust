@@ -410,7 +410,7 @@ SQL Server (via `docker/test-server.sh`, over `rustls`), confirmed to
 reproduce the original bug/error without the fix and pass with it, and was
 verified compiling and clippy-clean under multiple feature-flag combinations
 (default, `--features=all`, and `--no-default-features --features=tds73`
-where relevant) plus the pinned MSRV toolchain (1.98) before being
+where relevant) plus the pinned MSRV toolchain (1.99) before being
 committed. One item didn't end up as a fix: #333's leading hypothesis was
 disproven by the regression tests written to check it, recorded with its
 findings under "Not actionable" rather than left as a stale entry in the
@@ -763,3 +763,18 @@ Read both issue threads and checked the reports against 4.0.2.
   `Money4` (4 bytes) from `Money` (8 bytes), including on NULL rows.
   Tested every possible width byte and verified exact values and NULLs
   in `tests/money.rs` on SQL Server 2022 and 2025 CU11.
+
+## Upstream issue triage, 2026-12-29 (tiberius-rs/tiberius)
+
+### Build now
+
+- [x] **#485 — server errors and `PRINT` messages lost when truncated inside
+  a surrogate pair.** SQL Server cuts long `ERROR` and `INFO` messages at a
+  fixed UTF-16 code-unit boundary, which can split a surrogate pair. Strict
+  `String::from_utf16` in `TokenBody::us_varchar` turned those into
+  `Error::Protocol`, losing the error number and (for `PRINT`) dropping
+  subsequent rows. Fixed by decoding `ERROR`/`INFO` messages lossily via
+  `TokenBody::us_varchar_lossy` while keeping strict UTF-16 for `B_VARCHAR`
+  fields (`LOGINACK`, server/procedure names). Verified with unit tests in
+  `token_body::tests` and live SQL Server 2022 (`16.0.4335.5`) and 2025
+  CU11 (`17.0.5065.9`) via `batch::truncated_surrogate_pair_in_error_and_print_messages`.

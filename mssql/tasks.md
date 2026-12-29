@@ -904,18 +904,13 @@ proposals against 4.0.2.
   Rust 1.99 and 614 no-default-feature library tests passed. Live
   production coverage reached 99.06% of lines and 99.29% of functions
   with the known Tokio `start_index` warning.
-- [ ] **Verify #475 on SQL Server 2025 CU11.** The local Windows VM
-  had not reached readiness when the run ended. With the
-  [SQL Server 2025 fixture](spec/sql-server-2025-testing/index.md)
-  connected, run the following from `mssql/` to include native JSON
-  and vector cases that share the write metadata path.
-
-  ```sh
-  MSSQL_REQUIRE_NATIVE_TYPES=1 cargo test --locked --test main -- --include-ignored utf8_collation:: json_vector::
-  ```
-
-  Check that both UTF8_SUPPORT settings reject oversized writes before
-  sending and preserve adjacent Unicode and MAX values. Record the build
-  and results in the [BULK-7 verification notes](spec/bulk-insert-encoding/index.md)
-  and their matching README. The remaining Kerberos work in
-  [plan.md](plan.md) still needs a KDC and a domain-joined SQL Server.
+- [x] **Verify #475 on SQL Server 2025 CU11.** Verified on SQL Server
+  2025 CU11 (`17.0.5065.9`) via the local QEMU Windows VM on 2026-12-29
+  (`MSSQL_REQUIRE_NATIVE_TYPES=1 cargo test --features all --test main -- --include-ignored utf8_collation:: json_vector:: strict:: batch:: bulk_conversion:: varchar_parameters:: call_procedure:: bulk:: raw_copy::`,
+  227/227 passed). Also fixed `d0a6bc5` follow-up gaps (4-part table
+  names in `ColumnSource::Table::sql`, filtering read-only/computed
+  columns before `restore_utf8_columns`, and offline unit tests for
+  `Client::restore_utf8_columns`). Recorded in the
+  [BULK-7 verification notes](spec/bulk-insert-encoding/index.md) and
+  matching README. The remaining Kerberos work in [plan.md](plan.md)
+  still needs a KDC and a domain-joined SQL Server.

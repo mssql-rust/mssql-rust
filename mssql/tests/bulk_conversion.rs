@@ -287,6 +287,23 @@ pub(super) async fn bulk_and_tvp(
             || columns.contains("COLLATE Estonian_CI_AS")
         {
             matches!(err, Some(Error::Encoding(_)))
+        } else if columns.contains("COLLATE SQL_Latin1_General_CP437_BIN")
+            || columns.contains("COLLATE SQL_1xCompat_CP850_CI_AS")
+            || columns.contains("COLLATE Polish_CI_AS")
+            || columns.contains("COLLATE Cyrillic_General_CI_AS")
+            || columns.contains("COLLATE Turkish_CI_AS")
+            || columns.contains("COLLATE Arabic_CI_AS")
+            || columns.contains("COLLATE Vietnamese_CI_AS")
+        {
+            let is_overlength_ascii = row.iter().any(|value| match value {
+                ColumnData::String(Some(s)) => s.is_ascii() && s.len() > 4,
+                _ => false,
+            });
+            if is_overlength_ascii {
+                matches!(err, Some(Error::BulkInput(_)))
+            } else {
+                matches!(err, Some(Error::Encoding(_)))
+            }
         } else {
             matches!(err, Some(Error::BulkInput(_)))
         }
@@ -451,6 +468,39 @@ async fn single_byte_private_use_in_bulk_and_tvp() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+async fn remaining_single_byte_code_pages_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    for (collation, value) in [
+        ("SQL_Latin1_General_CP437_BIN", "éüñ!"),
+        ("SQL_1xCompat_CP850_CI_AS", "éüñ!"),
+        ("Polish_CI_AS", "łóżć"),
+        ("Cyrillic_General_CI_AS", "ЖдЯ!"),
+        ("Turkish_CI_AS", "ğışÇ"),
+        ("Arabic_CI_AS", "عرب!"),
+        ("Vietnamese_CI_AS", "ăđư!"),
+    ] {
+        for (ty, short, bounded) in [
+            ("char(4)", "x   ", true),
+            ("varchar(4)", "x", true),
+            ("varchar(max)", "x", false),
+            ("text", "x", false),
+        ] {
+            let mut invalid = vec![text("😀")];
+            if bounded {
+                invalid.push(text("abcde"));
+            }
+            check_column(
+                &format!("{ty} COLLATE {collation}"),
+                &[(text("x"), text(short)), (text(value), text(value))],
+                &invalid,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn cp932_rejects_character_substitutions_in_bulk_and_tvp() -> mssql::Result<()> {
     let text = |s: &'static str| ColumnData::String(Some(s.into()));
     for ty in ["char(4)", "varchar(4)", "varchar(max)", "text"] {
@@ -577,6 +627,113 @@ async fn xml_limits_in_bulk_and_tvp() -> mssql::Result<()> {
         format!("<x>{}</x>", "a".repeat(32_768)),
     ];
     check_round_trip("xml", values.map(|s| XmlData::new(s).into_sql())).await
+}
+
+#[tokio::test]
+async fn schema_typed_xml_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::{xml::XmlData, IntoSql, ProcParam};
+
+    let mut conn = connect().await?;
+    let suffix = uuid::Uuid::new_v4().simple();
+    let schema = format!("dbo.typed_xml_schema_{suffix}");
+    let table = format!("dbo.typed_xml_table_{suffix}");
+    let ty = format!("dbo.typed_xml_type_{suffix}");
+    let proc = format!("dbo.typed_xml_proc_{suffix}");
+
+    conn.simple_query(format!(
+        "CREATE XML SCHEMA COLLECTION {schema} AS N'\
+         <xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\
+           <xs:element name=\"item\" type=\"xs:string\"/>\
+         </xs:schema>'"
+    ))
+    .await?
+    .into_results()
+    .await?;
+
+    let columns = format!("(id int NOT NULL, a xml({schema}) NULL, b xml({schema}) NOT NULL)");
+    let result: mssql::Result<()> = async {
+        conn.simple_query(format!("CREATE TABLE {table} {columns}"))
+            .await?
+            .into_results()
+            .await?;
+        conn.simple_query(format!("CREATE TYPE {ty} AS TABLE {columns}"))
+            .await?
+            .into_results()
+            .await?;
+        conn.simple_query(format!(
+            "CREATE PROCEDURE {proc} (@t {ty} READONLY) AS SELECT id, a, b FROM @t ORDER BY id"
+        ))
+        .await?
+        .into_results()
+        .await?;
+
+        let make_rows = || {
+            let mut r1 = TokenRow::new();
+            r1.push(1i32.into_sql());
+            r1.push(XmlData::new("<item>é😀</item>").into_sql());
+            r1.push(XmlData::new("<item>first</item>").into_sql());
+
+            let mut r2 = TokenRow::new();
+            r2.push(2i32.into_sql());
+            r2.push(Option::<XmlData>::None.into_sql());
+            r2.push(XmlData::new(format!("<item>{}</item>", "a".repeat(8192))).into_sql());
+
+            vec![r1, r2]
+        };
+
+        let mut bulk = conn.bulk_insert(&table).await?;
+        for row in make_rows() {
+            bulk.send(row).await?;
+        }
+        assert_eq!(bulk.finalize().await?.total()?, 2);
+        let bulk_rows = conn
+            .simple_query(format!("SELECT id, a, b FROM {table} ORDER BY id"))
+            .await?
+            .into_first_result()
+            .await?;
+
+        let params = [ProcParam::table("@t", ty.as_str(), make_rows())];
+        let tvp_rows = conn
+            .call_procedure(proc.as_str(), &params)
+            .await?
+            .into_first_result()
+            .await?;
+
+        let long_xml = format!("<item>{}</item>", "a".repeat(8192));
+        for (label, rows) in [("bulk", bulk_rows), ("tvp", tvp_rows)] {
+            assert_eq!(rows.len(), 2, "{label}");
+            assert_eq!(rows[0].try_get::<i32, _>(0)?, Some(1), "{label}");
+            assert_eq!(
+                rows[0].try_get::<&XmlData, _>(1)?.map(|x| x.as_ref()),
+                Some("<item>é😀</item>"),
+                "{label}"
+            );
+            assert_eq!(
+                rows[0].try_get::<&XmlData, _>(2)?.map(|x| x.as_ref()),
+                Some("<item>first</item>"),
+                "{label}"
+            );
+            assert_eq!(rows[1].try_get::<i32, _>(0)?, Some(2), "{label}");
+            assert_eq!(rows[1].try_get::<&XmlData, _>(1)?, None, "{label}");
+            assert_eq!(
+                rows[1].try_get::<&XmlData, _>(2)?.map(|x| x.as_ref()),
+                Some(long_xml.as_str()),
+                "{label}"
+            );
+        }
+        Ok(())
+    }
+    .await;
+
+    let _ = conn
+        .simple_query(format!(
+            "DROP PROCEDURE IF EXISTS {proc}; \
+             DROP TYPE IF EXISTS {ty}; \
+             DROP TABLE IF EXISTS {table}; \
+             DROP XML SCHEMA COLLECTION {schema};"
+        ))
+        .await;
+    result
 }
 
 #[tokio::test]
@@ -829,6 +986,172 @@ async fn numeric_limits_in_bulk_and_tvp() -> mssql::Result<()> {
                 assert_eq!((actual.value(), actual.scale()), (expected, scale));
             }
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn numeric_rescaling_limits_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::numeric::Numeric;
+    let num = |value, scale| ColumnData::Numeric(Some(Numeric::new_with_scale(value, scale)));
+    let columns = "(a decimal(5,2) NULL, b decimal(5,2) NOT NULL, \
+                    c numeric(4,1) NULL, d numeric(4,1) NOT NULL)";
+    let valid = vec![
+        // Exact widening (scale 0 -> 2 / 1) and exact trailing-zero narrowing.
+        pair(num(-12, 0), num(-5000, 4)),
+        pair(num(123, 0), num(12300, 3)),
+        pair(num(12300, 4), num(99990, 2)),
+    ];
+    let invalid = vec![
+        // Lossy narrowing (non-zero dropped digit).
+        pair(num(1234, 3), num(0, 0)),
+        pair(num(0, 0), num(123, 2)),
+        // Post-rescaling precision overflow (1000.00 needs precision 6; 1000.0 needs 5).
+        pair(num(1000, 0), num(0, 0)),
+        pair(num(0, 0), num(1000, 0)),
+    ];
+    let expected = [
+        ((-1200_i128, 2_u8), (-5_i128, 1_u8)),
+        ((123_i128, 2_u8), (9999_i128, 1_u8)),
+        ((12300_i128, 2_u8), (123_i128, 1_u8)),
+    ];
+    for rows in bulk_and_tvp(&mut connect().await?, columns, "b, d", valid, invalid).await? {
+        assert_eq!(rows.len(), expected.len());
+        for (row, (exp_ab, exp_cd)) in rows.iter().zip(expected) {
+            for (i, exp) in [exp_ab, exp_ab, exp_cd, exp_cd].into_iter().enumerate() {
+                let actual = row.get::<Numeric, _>(i).unwrap();
+                assert_eq!((actual.value(), actual.scale()), exp, "col {i}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "rust_decimal", feature = "bigdecimal"))]
+#[tokio::test]
+async fn decimal_and_bigdecimal_adapters_in_bulk_and_tvp() -> mssql::Result<()> {
+    use mssql::numeric::Numeric;
+    use mssql::IntoSql;
+    use std::str::FromStr;
+
+    #[cfg(feature = "rust_decimal")]
+    {
+        use rust_decimal::Decimal;
+        let dec = |s: &str| Decimal::from_str(s).unwrap().into_sql();
+        let columns = "(a decimal(29,4) NULL, b decimal(29,4) NOT NULL, \
+                        c money NULL, d smallmoney NOT NULL)";
+        let valid = vec![
+            pair(dec("-123456789012345678901.25"), dec("-214748.3648")),
+            pair(dec("7922816251426433759354395.0335"), dec("214748.3647")),
+        ];
+        let invalid = vec![
+            // Exceeds decimal(29,4) after rescaling (26 integer digits + 4 fractional = 30).
+            pair(dec("10000000000000000000000000"), dec("0")),
+            // Exceeds smallmoney max (214748.3647).
+            pair(dec("0"), dec("214748.3648")),
+        ];
+        for rows in bulk_and_tvp(&mut connect().await?, columns, "b", valid, invalid).await? {
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows[0].try_get::<Decimal, _>(0)?,
+                Some(Decimal::from_str("-123456789012345678901.2500").unwrap())
+            );
+            assert_eq!(
+                rows[0].try_get::<Decimal, _>(3)?,
+                Some(Decimal::from_str("-214748.3648").unwrap())
+            );
+            assert_eq!(
+                rows[1].try_get::<Decimal, _>(1)?,
+                Some(Decimal::from_str("7922816251426433759354395.0335").unwrap())
+            );
+            assert_eq!(
+                rows[1].try_get::<Decimal, _>(3)?,
+                Some(Decimal::from_str("214748.3647").unwrap())
+            );
+        }
+    }
+
+    #[cfg(feature = "bigdecimal")]
+    {
+        use mssql::numeric::BigDecimal;
+        let bd = |s: &str| BigDecimal::from_str(s).unwrap().into_sql();
+        let columns = "(a decimal(38,0) NULL, b decimal(38,0) NOT NULL, \
+                        c decimal(38,38) NULL, d decimal(38,38) NOT NULL)";
+        let max_int = "9".repeat(38);
+        let min_int = format!("-{max_int}");
+        let min_frac = format!("-0.{}", "9".repeat(38));
+        let max_frac = format!("0.{}", "9".repeat(38));
+        let valid = vec![
+            pair(bd(&min_int), bd(&min_frac)),
+            // Negative scientific scale (`1e2` = 100) must normalize cleanly.
+            pair(bd("1e2"), bd("0")),
+            pair(bd(&max_int), bd(&max_frac)),
+        ];
+        for rows in bulk_and_tvp(&mut connect().await?, columns, "b", valid, vec![]).await? {
+            assert_eq!(rows.len(), 3);
+            assert_eq!(
+                rows[0].get::<Numeric, _>(0).unwrap().value(),
+                1 - 10_i128.pow(38)
+            );
+            assert_eq!(rows[1].get::<Numeric, _>(0).unwrap().value(), 100);
+            assert_eq!(
+                rows[2].get::<Numeric, _>(1).unwrap().value(),
+                10_i128.pow(38) - 1
+            );
+            assert_eq!(
+                rows[2].get::<Numeric, _>(3).unwrap().value(),
+                10_i128.pow(38) - 1
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_null_round_trip_in_bulk_and_tvp() -> mssql::Result<()> {
+    let columns = "(id int NOT NULL, \
+                    c_int int NULL, \
+                    c_float float NULL, \
+                    c_bit bit NULL, \
+                    c_str nvarchar(10) NULL, \
+                    c_bin varbinary(10) NULL, \
+                    c_num decimal(10,2) NULL, \
+                    c_guid uniqueidentifier NULL, \
+                    c_xml xml NULL, \
+                    c_money money NULL, \
+                    c_dt datetime NULL, \
+                    c_sdt smalldatetime NULL)";
+    let mut row = TokenRow::new();
+    row.push(ColumnData::I32(Some(7)));
+    row.push(ColumnData::I32(None));
+    row.push(ColumnData::F64(None));
+    row.push(ColumnData::Bit(None));
+    row.push(ColumnData::String(None));
+    row.push(ColumnData::Binary(None));
+    row.push(ColumnData::Numeric(None));
+    row.push(ColumnData::Guid(None));
+    row.push(ColumnData::Xml(None));
+    row.push(ColumnData::Money(None));
+    row.push(ColumnData::DateTime(None));
+    row.push(ColumnData::SmallDateTime(None));
+
+    for rows in bulk_and_tvp(&mut connect().await?, columns, "id", vec![row], vec![]).await? {
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.try_get::<i32, _>(0)?, Some(7));
+        assert_eq!(r.try_get::<i32, _>(1)?, None);
+        assert_eq!(r.try_get::<f64, _>(2)?, None);
+        assert_eq!(r.try_get::<bool, _>(3)?, None);
+        assert_eq!(r.try_get::<&str, _>(4)?, None);
+        assert_eq!(r.try_get::<&[u8], _>(5)?, None);
+        assert_eq!(r.try_get::<mssql::numeric::Numeric, _>(6)?, None);
+        assert_eq!(r.try_get::<uuid::Uuid, _>(7)?, None);
+        assert_eq!(r.try_get::<&mssql::xml::XmlData, _>(8)?, None);
+        assert_eq!(r.try_get::<f64, _>(9)?, None);
+        let cells: Vec<_> = r.cells().collect();
+        assert!(matches!(cells[10].1, ColumnData::DateTime(None)));
+        assert!(matches!(cells[11].1, ColumnData::SmallDateTime(None)));
     }
     Ok(())
 }
@@ -1178,6 +1501,160 @@ mod date_and_time {
             .await?;
         for (ns, i, actual, expected) in result? {
             assert_eq!(actual, Some(expected), "{ns} ns, column {i}");
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "time", feature = "jiff"))]
+    #[tokio::test]
+    async fn temporal_adapters_in_bulk_and_tvp() -> mssql::Result<()> {
+        #[cfg(feature = "jiff")]
+        use mssql::IntoSql;
+
+        let columns = "(d date NULL, t time(0) NOT NULL, \
+                        dt2 datetime2(7) NULL, dto datetimeoffset(7) NOT NULL, \
+                        dt datetime NULL, sdt smalldatetime NULL)";
+
+        let mut valid = Vec::new();
+        let mut invalid = Vec::new();
+
+        #[cfg(feature = "time")]
+        {
+            use mssql::ToSql;
+            use time::{
+                Date as TDate, Month, OffsetDateTime, PrimitiveDateTime, Time as TTime, UtcOffset,
+            };
+            let to_owned = |v: &dyn ToSql| match v.to_sql() {
+                ColumnData::Date(x) => ColumnData::Date(x),
+                ColumnData::Time(x) => ColumnData::Time(x),
+                ColumnData::DateTime2(x) => ColumnData::DateTime2(x),
+                ColumnData::DateTimeOffset(x) => ColumnData::DateTimeOffset(x),
+                ColumnData::DateTime(x) => ColumnData::DateTime(x),
+                ColumnData::SmallDateTime(x) => ColumnData::SmallDateTime(x),
+                other => panic!("unexpected temporal ColumnData: {other:?}"),
+            };
+            let d_min = TDate::from_calendar_date(1, Month::January, 1).unwrap();
+            let d_pre70 = TDate::from_calendar_date(1969, Month::December, 31).unwrap();
+            let d_max = TDate::from_calendar_date(9999, Month::December, 31).unwrap();
+            let d_1753 = TDate::from_calendar_date(1753, Month::January, 1).unwrap();
+            let d_1900 = TDate::from_calendar_date(1900, Month::January, 1).unwrap();
+            let d_2079 = TDate::from_calendar_date(2079, Month::June, 6).unwrap();
+
+            let mut r1 = TokenRow::new();
+            r1.push(to_owned(&d_min));
+            r1.push(to_owned(&TTime::from_hms(0, 0, 0).unwrap()));
+            r1.push(to_owned(&PrimitiveDateTime::new(
+                d_pre70,
+                TTime::from_hms_nano(23, 59, 59, 123_456_700).unwrap(),
+            )));
+            r1.push(to_owned(&OffsetDateTime::new_in_offset(
+                d_pre70,
+                TTime::from_hms(12, 0, 0).unwrap(),
+                UtcOffset::from_hms(-14, 0, 0).unwrap(),
+            )));
+            r1.push(to_owned(&PrimitiveDateTime::new(
+                d_1753,
+                TTime::from_hms(0, 0, 0).unwrap(),
+            )));
+            r1.push(to_owned(&PrimitiveDateTime::new(
+                d_1900,
+                TTime::from_hms(0, 0, 0).unwrap(),
+            )));
+            valid.push(r1);
+
+            let mut r2 = TokenRow::new();
+            r2.push(to_owned(&d_max));
+            r2.push(to_owned(&TTime::from_hms(23, 59, 59).unwrap()));
+            r2.push(to_owned(&PrimitiveDateTime::new(
+                d_max,
+                TTime::from_hms_nano(23, 59, 59, 999_999_900).unwrap(),
+            )));
+            r2.push(to_owned(&OffsetDateTime::new_in_offset(
+                d_2079,
+                TTime::from_hms(23, 59, 0).unwrap(),
+                UtcOffset::from_hms(14, 0, 0).unwrap(),
+            )));
+            r2.push(to_owned(&PrimitiveDateTime::new(
+                d_2079,
+                TTime::from_hms(23, 59, 0).unwrap(),
+            )));
+            r2.push(to_owned(&PrimitiveDateTime::new(
+                d_2079,
+                TTime::from_hms(23, 59, 0).unwrap(),
+            )));
+            valid.push(r2);
+
+            // Out-of-range for smalldatetime (year 1899).
+            let d_1899 = TDate::from_calendar_date(1899, Month::December, 31).unwrap();
+            let mut bad = TokenRow::new();
+            bad.push(to_owned(&d_pre70));
+            bad.push(to_owned(&TTime::from_hms(0, 0, 0).unwrap()));
+            bad.push(to_owned(&Option::<PrimitiveDateTime>::None));
+            bad.push(to_owned(&OffsetDateTime::new_in_offset(
+                d_pre70,
+                TTime::from_hms(0, 0, 0).unwrap(),
+                UtcOffset::UTC,
+            )));
+            bad.push(to_owned(&Option::<PrimitiveDateTime>::None));
+            bad.push(to_owned(&PrimitiveDateTime::new(
+                d_1899,
+                TTime::from_hms(0, 0, 0).unwrap(),
+            )));
+            invalid.push(bad);
+        }
+
+        #[cfg(feature = "jiff")]
+        {
+            use jiff::civil::{date as jdate, time as jtime, DateTime as JDateTime};
+            use jiff::tz::{Offset, TimeZone};
+            let mut r = TokenRow::new();
+            r.push(jdate(1969, 12, 31).into_sql());
+            r.push(jtime(12, 34, 56, 0).into_sql());
+            r.push(
+                JDateTime::new(1969, 12, 31, 12, 34, 56, 700_000_000)
+                    .unwrap()
+                    .into_sql(),
+            );
+            let zoned = jiff::Timestamp::from_second(1_709_200_800)
+                .unwrap()
+                .to_zoned_datetime(TimeZone::fixed(
+                    Offset::from_seconds(5 * 3600 + 30 * 60).unwrap(),
+                ));
+            r.push(zoned.into_sql());
+            r.push(jiff::Timestamp::from_second(0).unwrap().into_sql());
+            r.push(
+                JDateTime::new(2024, 2, 29, 12, 34, 0, 0)
+                    .unwrap()
+                    .into_sql(),
+            );
+            valid.push(r);
+        }
+
+        // Explicit NULLs for all nullable temporal columns.
+        let mut nulls = TokenRow::new();
+        nulls.push(ColumnData::Date(None));
+        nulls.push(ColumnData::Time(Some(at((1, 2, 3), 0))));
+        nulls.push(ColumnData::DateTime2(None));
+        nulls.push(ColumnData::DateTimeOffset(Some(DateTimeOffset::new(
+            DateTime2::new(Date::new(0), at((0, 0, 0), 0)),
+            0,
+        ))));
+        nulls.push(ColumnData::DateTime(None));
+        nulls.push(ColumnData::SmallDateTime(None));
+        valid.push(nulls);
+
+        let expected_len = valid.len();
+        for rows in bulk_and_tvp(&mut connect().await?, columns, "t, dto", valid, invalid).await? {
+            assert_eq!(rows.len(), expected_len);
+            // Verify the NULL row round-tripped its NULLs cleanly.
+            let null_row = rows
+                .iter()
+                .find(|r| matches!(r.cells().next().unwrap().1, ColumnData::Date(None)))
+                .expect("null row present");
+            let cells: Vec<_> = null_row.cells().collect();
+            assert!(matches!(cells[2].1, ColumnData::DateTime2(None)));
+            assert!(matches!(cells[4].1, ColumnData::DateTime(None)));
+            assert!(matches!(cells[5].1, ColumnData::SmallDateTime(None)));
         }
         Ok(())
     }

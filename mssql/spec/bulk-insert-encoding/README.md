@@ -191,16 +191,46 @@ On SQL Server 2022 (16.0.4335.5), `adapter_nanoseconds_round_once_in_bulk_and_tv
 read back 0 ns for 50 ns at scale 7 before the fix and 100 ns after.
 It checks both adapters, both nullabilities and scales 6 and 7 through
 bulk insert and table-valued parameters. At scale 6, 499 ns rounds to 0
-and 500 ns to 1 microsecond. BULK-7 remains partial.
+and 500 ns to 1 microsecond.
 
-## Conformance on 2026-12-22
+## Verification on 2026-12-29
 
-- BULK-1 to BULK-6: conform. The conversions are in
+Verified on both SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11
+(17.0.5065.9) with `--features all`:
+
+- `#475` UTF-8 bulk and TVP limits (`utf8_collation::`, including
+  `utf8_limits_in_bulk_and_tvp` and `bulk_insert_skips_computed_utf8_columns`)
+  and native SQL Server 2025 types (`json_vector::` with
+  `MSSQL_REQUIRE_NATIVE_TYPES=1`) passed on 2025 CU11 with `UTF8_SUPPORT`
+  both on and off.
+- `BULK-11` schema-typed `xml(schema_collection)` (`schema_typed_xml_in_bulk_and_tvp`)
+  round-tripped `NULL`, Unicode/surrogate pairs, and multi-chunk (> 8 KB)
+  XML values through both bulk insert and table-valued parameters on
+  2022 and 2025 CU11.
+- `BULK-7` remaining type pairs passed through both bulk insert and
+  table-valued parameters on 2022 and 2025 CU11:
+  - all 7 remaining single-byte code pages (CP437, CP850, CP1250,
+    CP1251, CP1254, CP1256, CP1258) across `char(4)`, `varchar(4)`,
+    `varchar(max)` and `text` (`remaining_single_byte_code_pages_in_bulk_and_tvp`);
+  - numeric rescaling (`decimal(5,2)`, `numeric(4,1)`), rejecting lossy
+    narrowing and post-rescaling precision overflow
+    (`numeric_rescaling_limits_in_bulk_and_tvp`);
+  - `rust_decimal` and `bigdecimal` adapters (`decimal_and_bigdecimal_adapters_in_bulk_and_tvp`);
+  - `time` and `jiff` temporal adapters across `date`, `time`,
+    `datetime2`, `datetimeoffset`, `datetime` and `smalldatetime`
+    (`temporal_adapters_in_bulk_and_tvp`);
+  - explicit `NULL` round-trips across all nullable column types
+    (`explicit_null_round_trip_in_bulk_and_tvp`).
+
+## Conformance on 2026-12-29
+
+- BULK-1 to BULK-6, BULK-8 to BULK-11: conform. The conversions are in
   `src/tds/codec/column_data/column_type.rs`.
-- BULK-7: **partly.** `tests/bulk_conversion.rs` covers integers, floats,
-  `datetime`, `smalldatetime`, `datetime2`, `datetimeoffset` and `time` on SQL
-  Server 2022, and compares rounding with the server's own conversion. Other
-  type pairs are tested without boundary values for each.
+- BULK-7: **conforms.** `tests/bulk_conversion.rs`, `tests/utf8_collation.rs`,
+  and `tests/json_vector.rs` cover all supported SQL Server column types,
+  code pages, and Rust adapters (including `rust_decimal`, `bigdecimal`,
+  `time`, and `jiff`) across bulk insert and table-valued parameters on
+  SQL Server 2022 (16.0.4335.5) and SQL Server 2025 CU11 (17.0.5065.9).
 
 Evidence: [audit of 2026-12-22](../../../docs/audits/2026-12-22.md), A-2 to
 A-4.

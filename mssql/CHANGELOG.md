@@ -16,9 +16,15 @@ forward.
 
 ### Fixed
 
+- Decode truncated UTF-16 surrogate pairs in server `ERROR` and `INFO`
+  (`PRINT`) messages lossily instead of failing with a protocol error,
+  preserving the server error code and rows returned after `PRINT`
+  (upstream Tiberius #485).
 - Enforce UTF-8 byte limits on bulk inserts and table-valued parameters
-  even when UTF8_SUPPORT is off. A five-byte value such as `😀x` now
-  fails locally for a UTF-8 `varchar(4)` or `char(4)` column.
+  even when UTF8_SUPPORT is off, including for 4-part table names and
+  tables with read-only computed UTF-8 columns. A five-byte value such
+  as `😀x` now fails locally for a UTF-8 `varchar(4)` or `char(4)`
+  column.
 - Preserve 23 private-use characters in Thai CP874, Greek CP1253,
   Hebrew CP1255 and Baltic CP1257. Reads now return the original
   characters even with lossy decoding enabled. Query parameters,

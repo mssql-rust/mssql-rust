@@ -256,10 +256,21 @@ as noted here.
   Done in `286613b`. Verified all 256 bytes on each of 12 single-byte
   code pages against SQL Server 2022, including the 23 private-use
   characters on CP874, CP1253, CP1255 and CP1257.
-- [x] **BULK-7 and #475, UTF-8 byte limits.** Done in `d0a6bc5`.
-  Verified local rejection and readback for nullable and required
-  `char(4)`, `varchar(4)` and `varchar(4001)` in bulk inserts and
-  table-valued parameters with UTF8_SUPPORT on and off on SQL Server 2022.
+- [x] **BULK-7 and #475, UTF-8 byte limits.** Done in `d0a6bc5` and
+  2026-12-29 follow-up (4-part table names, read-only computed columns,
+  offline unit tests). Verified local rejection and readback for nullable
+  and required `char(4)`, `varchar(4)` and `varchar(4001)` in bulk inserts
+  and table-valued parameters with UTF8_SUPPORT on and off on SQL Server
+  2022 (`16.0.4335.5`) and SQL Server 2025 CU11 (`17.0.5065.9`).
+- [x] **BULK-7 and BULK-11 completion.** Verified schema-typed
+  `xml(schema_collection)`, all 7 remaining single-byte code pages,
+  numeric rescaling, `rust_decimal`/`bigdecimal` and `time`/`jiff`
+  adapters, and explicit `NULL` round-trips in bulk insert and TVP on
+  SQL Server 2022 (`16.0.4335.5`) and SQL Server 2025 CU11 (`17.0.5065.9`).
+- [x] **#485, truncated surrogate pairs in `ERROR` and `INFO` (`PRINT`)
+  messages.** Decoded `TokenError`/`TokenInfo` messages lossily via
+  `TokenBody::us_varchar_lossy`. Verified offline and live on SQL Server
+  2022 (`16.0.4335.5`) and SQL Server 2025 CU11 (`17.0.5065.9`).
 
 ## Waiting on a condition (re-check each pass)
 
