@@ -237,3 +237,52 @@ async fn utf8_limits_in_bulk_and_tvp() -> mssql::Result<()> {
     }
     Ok(())
 }
+
+// Read-only computed UTF-8 columns must be filtered out before
+// `restore_utf8_columns` queries `sys.columns`, so both `bulk_insert` and
+// `bulk_insert_columns` succeed without touching the computed columns.
+#[tokio::test]
+async fn bulk_insert_skips_computed_utf8_columns() -> mssql::Result<()> {
+    for enabled in [true, false] {
+        let Some(mut conn) = connect_with_utf8_support(enabled).await? else {
+            return Ok(());
+        };
+        conn.simple_query(format!(
+            "DROP TABLE IF EXISTS #u8_computed; \
+             CREATE TABLE #u8_computed ( \
+                 a varchar(4) COLLATE {UTF8_COLLATION} NOT NULL, \
+                 tag AS ('tag' COLLATE {UTF8_COLLATION}), \
+                 upper_a AS (UPPER(a)) \
+             )"
+        ))
+        .await?
+        .into_results()
+        .await?;
+
+        let mut req = conn.bulk_insert("#u8_computed").await?;
+        let mut row = TokenRow::new();
+        row.push("é".into_sql());
+        req.send(row).await?;
+        assert_eq!(1, req.finalize().await?.total()?);
+
+        let mut req = conn.bulk_insert_columns("#u8_computed", &["a"]).await?;
+        let mut row = TokenRow::new();
+        row.push("中".into_sql());
+        req.send(row).await?;
+        assert_eq!(1, req.finalize().await?.total()?);
+
+        let rows = conn
+            .simple_query("SELECT a, tag, upper_a FROM #u8_computed ORDER BY a")
+            .await?
+            .into_first_result()
+            .await?;
+        assert_eq!(rows.len(), 2, "utf8_support={enabled}");
+        assert_eq!(rows[0].try_get::<&str, _>(0)?, Some("é"));
+        assert_eq!(rows[0].try_get::<&str, _>(1)?, Some("tag"));
+        assert_eq!(rows[0].try_get::<&str, _>(2)?, Some("É"));
+        assert_eq!(rows[1].try_get::<&str, _>(0)?, Some("中"));
+        assert_eq!(rows[1].try_get::<&str, _>(1)?, Some("tag"));
+        assert_eq!(rows[1].try_get::<&str, _>(2)?, Some("中"));
+    }
+    Ok(())
+}

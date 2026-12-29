@@ -890,10 +890,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         // The same batch lists every column's collation, which the INSERT
         // BULK column list declares for character columns (see
         // `bulk_column_list`).
-        let (mut columns, collations) = self.fetch_column_metadata(table, columns, true).await?;
-        self.restore_utf8_columns(&mut columns, ColumnSource::Table(table))
-            .await?;
-        let columns: Vec<_> = columns
+        let (columns, collations) = self.fetch_column_metadata(table, columns, true).await?;
+        let mut columns: Vec<_> = columns
             .into_iter()
             // `usUpdateable` is a 2-bit value (0 = read-only, 1 = read/write,
             // 2 = unknown), not two independent flags: keep the column
@@ -913,6 +911,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
                     || (keep_identity && flags.contains(ColumnFlag::Identity))
             })
             .collect();
+        self.restore_utf8_columns(&mut columns, ColumnSource::Table(table))
+            .await?;
 
         // How the rows describe each column, which the INSERT BULK column
         // list must declare too. `json` goes as `nvarchar(max)`. So does a

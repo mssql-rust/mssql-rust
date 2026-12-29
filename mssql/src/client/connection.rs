@@ -1183,19 +1183,7 @@ impl Connection<futures_util::io::Cursor<Vec<u8>>> {
 #[cfg(test)]
 impl Connection<futures_util::io::Cursor<Vec<u8>>> {
     pub(crate) fn in_memory() -> Self {
-        Connection {
-            transport: Framed::new(
-                MaybeTlsStream::Raw(futures_util::io::Cursor::new(Vec::new())),
-                PacketCodec,
-            ),
-            // Nothing is pending to drain, so `flush_stream` is a no-op.
-            flushed: true,
-            context: Context::new(),
-            buf: BytesMut::new(),
-            poisoned: false,
-            command_desync: Arc::new(AtomicBool::new(false)),
-            attention_due: None,
-        }
+        Connection::from_test_stream(futures_util::io::Cursor::new(Vec::new()))
     }
 
     /// Bytes the transport has received so far.
@@ -1204,6 +1192,22 @@ impl Connection<futures_util::io::Cursor<Vec<u8>>> {
             MaybeTlsStream::Raw(cursor) => cursor.get_ref().len(),
             #[allow(unreachable_patterns)]
             _ => usize::MAX,
+        }
+    }
+}
+
+#[cfg(test)]
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+    pub(crate) fn from_test_stream(stream: S) -> Self {
+        Connection {
+            transport: Framed::new(MaybeTlsStream::Raw(stream), PacketCodec),
+            // Nothing is pending to drain, so `flush_stream` is a no-op.
+            flushed: true,
+            context: Context::new(),
+            buf: BytesMut::new(),
+            poisoned: false,
+            command_desync: Arc::new(AtomicBool::new(false)),
+            attention_due: None,
         }
     }
 }
