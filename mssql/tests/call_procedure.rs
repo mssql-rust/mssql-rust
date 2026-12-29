@@ -59,6 +59,35 @@ async fn single_output_param_and_return_status() -> mssql::Result<()> {
 }
 
 #[tokio::test]
+async fn distinct_output_params_with_leading_at_signs() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+    let proc = random_proc_name();
+    conn.simple_query(format!(
+        "CREATE PROCEDURE {proc} (@n INT OUTPUT, @@n INT OUTPUT) AS
+         BEGIN SET @n = 12; SET @@n = 34; END"
+    ))
+    .await?
+    .into_results()
+    .await?;
+    let outputs = conn
+        .call_procedure(
+            proc.as_str(),
+            &[
+                ProcParam::output("@n", &0i32),
+                ProcParam::output("@@n", &0i32),
+            ],
+        )
+        .await?
+        .into_output_params()
+        .await?;
+    assert_eq!(outputs.try_get::<i32>("@n")?, Some(12));
+    assert_eq!(outputs.try_get::<i32>("n")?, Some(12));
+    assert_eq!(outputs.try_get::<i32>("@@n")?, Some(34));
+    assert!(outputs.try_get::<i32>("@@@n").is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn multiple_output_params() -> mssql::Result<()> {
     let mut conn = connect().await?;
     let proc = random_proc_name();

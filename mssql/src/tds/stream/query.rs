@@ -857,9 +857,8 @@ impl OutputParams {
     }
 
     /// The value of the named OUTPUT parameter, converted via [`FromSql`].
-    /// The name may be given with or without its leading `@`, matching
-    /// whichever way it was declared with in
-    /// [`ProcParam::output`](crate::ProcParam::output).
+    /// For a name such as `@n`, either `"n"` or `"@n"` works. Use the full
+    /// name for `"@@n"`, which SQL Server treats as a distinct parameter.
     ///
     /// # Panics
     ///
@@ -875,12 +874,14 @@ impl OutputParams {
     /// Retrieve the value of the named OUTPUT parameter, converted via
     /// [`FromSql`]. See [`get`](Self::get).
     pub fn try_get<'a, T: FromSql<'a>>(&'a self, name: &str) -> crate::Result<Option<T>> {
-        let name = name.trim_start_matches('@');
+        fn key(name: &str) -> &str {
+            name.strip_prefix('@').unwrap_or(name)
+        }
 
         let found = self
             .values
             .iter()
-            .find(|rv| rv.param_name.trim_start_matches('@') == name)
+            .find(|rv| key(&rv.param_name) == key(name))
             .ok_or_else(|| Error::Conversion(format!("no such output parameter: {name}").into()))?;
 
         T::from_sql(&found.value)
@@ -1324,6 +1325,23 @@ mod collect_results_tests {
             Err(Error::Conversion(_))
         ));
         assert!(params.try_get::<&str>("total").is_err());
+    }
+
+    #[tokio::test]
+    async fn output_params_preserve_additional_leading_at_signs() {
+        for names in [["@n", "@@n"], ["@@n", "@n"]] {
+            let params = query_stream(vec![
+                Ok(return_value(names[0], 1)),
+                Ok(return_value(names[1], 2)),
+            ])
+            .into_output_params()
+            .await
+            .unwrap();
+            assert_eq!(params.get::<i32>(names[0]), Some(1));
+            assert_eq!(params.get::<i32>(names[1]), Some(2));
+            assert_eq!(params.get::<i32>("n"), params.get::<i32>("@n"));
+            assert!(params.try_get::<i32>("@@@n").is_err());
+        }
     }
 
     #[tokio::test]

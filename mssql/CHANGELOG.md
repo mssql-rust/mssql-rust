@@ -16,6 +16,8 @@ forward.
 
 ### Fixed
 
+- Distinguish stored-procedure output parameters such as `@n` and `@@n`
+  in `OutputParams::get` and `try_get`. Looking up `n` still finds `@n`.
 - Reject incomplete UTF-16 code units in raw copies and decoded values.
   A code unit can still span multiple chunks of a large value.
 - Reject decimal and numeric column sizes that cannot hold the declared
