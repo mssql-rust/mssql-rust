@@ -14,6 +14,10 @@ forward.
 
 ## Unreleased
 
+## Version 5.0.1
+
+Released 2026-12-29.
+
 ### Fixed
 
 - Decode truncated UTF-16 surrogate pairs in server `ERROR` and `INFO`
