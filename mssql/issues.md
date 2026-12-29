@@ -403,7 +403,7 @@ SQL Server (via `docker/test-server.sh`, over `rustls`), confirmed to
 reproduce the original bug/error without the fix and pass with it, and was
 verified compiling and clippy-clean under multiple feature-flag combinations
 (default, `--features=all`, and `--no-default-features --features=tds73`
-where relevant) plus the pinned MSRV toolchain (1.98) before being
+where relevant) plus the pinned MSRV toolchain (1.99) before being
 committed. One item didn't end up as a fix: #333's leading hypothesis was
 disproven by the regression tests written to check it, recorded with its
 findings under "Not actionable" rather than left as a stale entry in the
