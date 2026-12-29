@@ -300,6 +300,9 @@ valuable part. Work landed on branch `upstream/tiberius-0.13-sync`.
   encoding") and opt-in lossy code-page decoding (`30f7b36`, `cbacb58`,
   `35605c9`). Then port upstream's CP437/CP850 bulk live test from
   `75d7afc`.
+  Follow-up for CP936 and CP932 in `322ec11` and `8564111`. Verified
+  strict writes and readback through query parameters, bulk inserts and
+  table-valued parameters on SQL Server 2022.
 - [x] **Small items**: ~~rustls handshake diagnostics for #327 (`610154f`)~~ (done);
   ~~connection-string docs and error hints for #333 (`0dec9cb`)~~ (done; the hint
   is in the ADO parser's error);

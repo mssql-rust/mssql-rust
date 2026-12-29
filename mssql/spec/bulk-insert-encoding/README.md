@@ -57,6 +57,21 @@ Requirements are cited by ID (for example `BULK-1`).
   preserving the character columns' collations. The bulk row's text
   pointer and timestamp MUST NOT appear in a table-valued parameter.
 
+## Verification on 2026-12-29
+
+On SQL Server 2022 (16.0.4335.5), the [code page tests](../../tests/bulk_conversion.rs)
+checked BULK-7 for nullable and required `char`, `varchar`, `varchar(max)`
+and `text`. Bulk inserts and table-valued parameters rejected character
+substitutions in Japanese CP932 and unrepresentable text in Chinese CP936.
+They then accepted valid rows on the same connection. The five-byte
+CP936 case stored two Chinese characters and a one-byte euro sign.
+
+The [parameter tests](../../tests/varchar_parameters.rs) compared all 130
+single-byte and 23,940 double-byte CP936 characters with SQL Server's
+`nvarchar` conversion. Rebinding that text reproduced the original bytes.
+The CP932 test checked that U+00A5, U+203E and U+2212 fail to encode
+while U+005C, U+007E and U+FF0D retain their values.
+
 ## Verification on 2026-12-28
 
 On SQL Server 2025 CU11 (17.0.5065.9, Windows), the

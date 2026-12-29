@@ -242,6 +242,10 @@ as noted here.
   Preserve the database code page across login, `USE` and reset. Verified
   typed nulls, Windows-1251, Windows-1252 and UTF-8 on SQL Server 2022.
   Checked malformed collation lengths offline in both ENVCHANGE fields.
+- [x] **BULK-7 and #367, legacy Chinese and Japanese code pages.** Done
+  in `322ec11` and `8564111`. Verified all CP936 character mappings and
+  rejection of three CP932 substitutions on SQL Server 2022. Both bulk
+  and table-valued sends accepted valid rows after the rejected inputs.
 
 ## Waiting on a condition (re-check each pass)
 
