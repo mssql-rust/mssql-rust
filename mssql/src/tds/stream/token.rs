@@ -503,3 +503,97 @@ mod packet_size_tests {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    any(
+        all(windows, feature = "winauth"),
+        all(unix, any(feature = "integrated-auth-gssapi", feature = "sspi-rs"))
+    )
+))]
+mod flush_sspi_tests {
+    use super::*;
+    use crate::tds::codec::{PacketStatus, TokenType};
+    use crate::PacketType;
+    use futures_util::io::Cursor;
+
+    fn packet(payload: &[u8]) -> Connection<Cursor<Vec<u8>>> {
+        let len = u16::try_from(8 + payload.len()).unwrap();
+        let mut wire = vec![
+            PacketType::TabularResult as u8,
+            PacketStatus::EndOfMessage as u8,
+            (len >> 8) as u8,
+            len as u8,
+            0,
+            0,
+            1,
+            0,
+        ];
+        wire.extend_from_slice(payload);
+        let mut conn = Connection::from_test_stream(Cursor::new(wire));
+        conn.expect_response();
+        conn
+    }
+
+    fn error_token(code: u32) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&code.to_le_bytes());
+        body.extend_from_slice(&[1, 16]); // state, class
+        body.extend_from_slice(&0u16.to_le_bytes()); // empty msg
+        body.push(0); // empty server
+        body.push(0); // empty proc
+        body.extend_from_slice(&1u32.to_le_bytes()); // line
+        let mut token = vec![TokenType::Error as u8];
+        token.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+        token.extend_from_slice(&body);
+        token
+    }
+
+    #[tokio::test]
+    async fn returns_sspi_token_after_skipping_non_sspi_tokens() {
+        // INFO token (ignored) followed by SSPI token carrying [0xAA, 0xBB].
+        let mut info_body = Vec::new();
+        info_body.extend_from_slice(&0u32.to_le_bytes());
+        info_body.extend_from_slice(&[1, 0]);
+        info_body.extend_from_slice(&0u16.to_le_bytes());
+        info_body.push(0);
+        info_body.push(0);
+        info_body.extend_from_slice(&1u32.to_le_bytes());
+
+        let mut payload = vec![TokenType::Info as u8];
+        payload.extend_from_slice(&u16::try_from(info_body.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(&info_body);
+        payload.push(TokenType::Sspi as u8);
+        payload.extend_from_slice(&2u16.to_le_bytes());
+        payload.extend_from_slice(&[0xAA, 0xBB]);
+
+        let mut conn = packet(&payload);
+        let token = TokenStream::new(&mut conn).flush_sspi().await.unwrap();
+        assert_eq!(token.as_ref(), &[0xAA, 0xBB]);
+    }
+
+    #[tokio::test]
+    async fn returns_first_server_error_or_protocol_error_when_sspi_is_missing() {
+        // Two ERROR tokens then DONE -> returns first server error (18456).
+        let mut payload = error_token(18456);
+        payload.extend_from_slice(&error_token(99999));
+        payload.push(TokenType::Done as u8);
+        payload.extend_from_slice(&[0; 12]);
+        let mut conn = packet(&payload);
+        let err = TokenStream::new(&mut conn).flush_sspi().await.unwrap_err();
+        assert!(
+            matches!(err, Error::Server(ref e) if e.code() == 18456),
+            "{err:?}"
+        );
+
+        // DONE with no SSPI and no ERROR -> Protocol("Never got SSPI token.").
+        let mut done_only = vec![TokenType::Done as u8];
+        done_only.extend_from_slice(&[0; 12]);
+        let mut conn = packet(&done_only);
+        let err = TokenStream::new(&mut conn).flush_sspi().await.unwrap_err();
+        assert!(
+            matches!(err, Error::Protocol(ref m) if m.contains("Never got SSPI token")),
+            "{err:?}"
+        );
+    }
+}

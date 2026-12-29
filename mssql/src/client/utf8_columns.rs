@@ -421,6 +421,13 @@ mod tests {
                 connection: Connection::from_test_stream(ReplyIo::from_payload(&reply)),
             };
             let mut cols = vec![
+                MetaDataColumn {
+                    base: BaseMetaDataColumn {
+                        flags: BitFlags::empty(),
+                        ty: TypeInfo::FixedLen(crate::tds::codec::FixedLenType::Int4),
+                    },
+                    col_name: Cow::Borrowed("id"),
+                },
                 utf8_col("c4", 4),
                 utf8_col("v4001", usize::MAX),
                 utf8_col("nv", 8),
@@ -431,28 +438,32 @@ mod tests {
                 .await
                 .unwrap();
 
-            match &cols[0].base.ty {
+            assert!(matches!(
+                cols[0].base.ty,
+                TypeInfo::FixedLen(crate::tds::codec::FixedLenType::Int4)
+            ));
+            match &cols[1].base.ty {
                 TypeInfo::VarLenSized(ctx) => {
                     assert_eq!(ctx.r#type(), VarLenType::BigChar);
                     assert_eq!(ctx.len(), 4);
                 }
                 other => panic!("unexpected c4 type: {other:?}"),
             }
-            match &cols[1].base.ty {
+            match &cols[2].base.ty {
                 TypeInfo::VarLenSized(ctx) => {
                     assert_eq!(ctx.r#type(), VarLenType::BigVarChar);
                     assert_eq!(ctx.len(), 4001);
                 }
                 other => panic!("unexpected v4001 type: {other:?}"),
             }
-            match &cols[2].base.ty {
+            match &cols[3].base.ty {
                 TypeInfo::VarLenSized(ctx) => {
                     assert_eq!(ctx.r#type(), VarLenType::NVarchar);
                     assert_eq!(ctx.len(), 8);
                 }
                 other => panic!("unexpected nv type: {other:?}"),
             }
-            match &cols[3].base.ty {
+            match &cols[4].base.ty {
                 TypeInfo::VarLenSized(ctx) => {
                     assert_eq!(ctx.r#type(), VarLenType::NVarchar);
                     assert_eq!(ctx.len(), usize::MAX);
