@@ -252,6 +252,10 @@ as noted here.
 - [x] **BULK-7 and #367, Korean CP949 and Traditional Chinese CP950.**
   Done in `06a2bf4`. Compared all assigned sequences with SQL Server
   2022 and verified bulk and table-valued writes after invalid inputs.
+- [x] **BULK-7 and #367, single-byte Windows private-use characters.**
+  Done in `286613b`. Verified all 256 bytes on each of 12 single-byte
+  code pages against SQL Server 2022, including the 23 private-use
+  characters on CP874, CP1253, CP1255 and CP1257.
 
 ## Waiting on a condition (re-check each pass)
 

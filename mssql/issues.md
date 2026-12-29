@@ -370,7 +370,8 @@ remaining gap is Prisma-side), #358 (money/smallmoney bulk insert), #367
 (`send_string_parameters_as_unicode`, follow-up in `2132ee2` for typed
 nulls and database code pages, CP936 and CP932 write fixes in `322ec11`
 and `8564111`, CP932 private-use characters in `b3956fd`, CP949 and CP950
-in `06a2bf4`),
+in `06a2bf4`, and private-use characters on CP874, CP1253, CP1255 and
+CP1257 in `286613b`),
 #386 (async-net/async-io/futures-lite
 2.x bump), #401 (`IntoSql` for `rust_decimal`), #407 (`sspi-rs`), #412 (TDS
 8.0 Strict), #414 (`Config::client_name`), #418 (EnvChange Display

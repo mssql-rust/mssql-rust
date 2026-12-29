@@ -90,6 +90,15 @@ private-use characters in both code pages. After rejecting unmappable
 characters, both paths stored and returned valid four-byte strings
 in nullable and required `char`, `varchar`, `varchar(max)` and `text`.
 
+On SQL Server 2022, the [bulk tests](../../tests/bulk.rs) compared all
+256 bytes on each of the 12 single-byte code pages with the server's
+`nvarchar` conversion. Tokio and smol both reproduced the original bytes
+in `char`, `varchar`, `varchar(max)` and `text`. The parameter tests also
+rebound every byte on CP874, CP1253, CP1255 and CP1257, including 23
+private-use characters. For those four code pages, bulk and table-valued
+parameters rejected an emoji and then preserved four-byte strings with
+the first and last private-use characters in nullable and required columns.
+
 ## Verification on 2026-12-28
 
 On SQL Server 2025 CU11 (17.0.5065.9, Windows), the

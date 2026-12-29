@@ -307,6 +307,8 @@ valuable part. Work landed on branch `upstream/tiberius-0.13-sync`.
   sequences decoded correctly and rebound with SQL Server's preferred bytes.
   CP949 and CP950 followed in `06a2bf4`. Verified all 17,366 CP949
   sequences and 19,850 CP950 sequences on SQL Server 2022.
+  CP874, CP1253, CP1255 and CP1257 followed in `286613b`. Checked all
+  3,072 single-byte mappings on SQL Server 2022 with Tokio and smol.
 - [x] **Small items**: ~~rustls handshake diagnostics for #327 (`610154f`)~~ (done);
   ~~connection-string docs and error hints for #333 (`0dec9cb`)~~ (done; the hint
   is in the ADO parser's error);
