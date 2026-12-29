@@ -64,7 +64,8 @@ impl Collation {
     /// Return an encoding for a given collation. `*_UTF8` collations resolve
     /// to UTF-8. CP437 and CP850 have no `encoding_rs` encoding, so this
     /// returns an error for them; the crate's own codec handles them.
-    /// For CP932, CP936, CP949 and CP950 this returns the base encoding.
+    /// For CP874, CP932, CP936, CP949, CP950, CP1253, CP1255 and CP1257
+    /// this returns the base encoding.
     /// Use the codec for exact SQL Server character mappings.
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
         if self.is_utf8() {
@@ -195,6 +196,7 @@ impl CollationCodec {
             Self::BuiltIn(encoding) => encoding
                 .decode_without_bom_handling_and_without_replacement(bytes)
                 .map(|s| s.into_owned())
+                .or_else(|| windows_high(encoding).map(|high| decode_single_byte(bytes, high)))
                 .ok_or_else(|| Error::Encoding("invalid sequence".into())),
             Self::Cp437 => Ok(decode_single_byte(bytes, &CP437_HIGH)),
             Self::Cp850 => Ok(decode_single_byte(bytes, &CP850_HIGH)),
@@ -207,7 +209,9 @@ impl CollationCodec {
     /// false this is [`decode`](Self::decode).
     pub(crate) fn decode_with(&self, bytes: &[u8], lossy: bool) -> crate::Result<String> {
         match (self, lossy) {
-            (Self::BuiltIn(encoding), true) => {
+            // Every single-byte value is assigned in SQL Server, including
+            // the private-use characters handled by strict decoding.
+            (Self::BuiltIn(encoding), true) if !encoding.is_single_byte() => {
                 Ok(encoding.decode_without_bom_handling(bytes).0.into_owned())
             }
             (Self::Cp932, true) => cp932::decode(bytes, true),
@@ -233,7 +237,11 @@ impl CollationCodec {
                     encoder.encode_from_utf8_to_vec_without_replacement(text, &mut bytes, true);
                 match result {
                     encoding_rs::EncoderResult::InputEmpty => Ok(bytes),
-                    encoding_rs::EncoderResult::Unmappable(c) => Err(unrepresentable(c)),
+                    encoding_rs::EncoderResult::Unmappable(c) => {
+                        let high = windows_high(encoding).ok_or_else(|| unrepresentable(c))?;
+                        drop(bytes);
+                        encode_single_byte(text, high).map_err(unrepresentable)
+                    }
                     encoding_rs::EncoderResult::OutputFull => {
                         Err(Error::Encoding("encoder output buffer full".into()))
                     }
@@ -244,6 +252,64 @@ impl CollationCodec {
             Self::Cp932 => cp932::encode(text),
             Self::DoubleByte(page) => page.encode(text).map_err(unrepresentable),
         }
+    }
+}
+
+// SQL Server assigns private-use characters to the gaps in four Windows
+// single-byte encodings. Build a complete high half only if the web codec
+// rejects input. The byte lists follow SQL Server's varchar -> nvarchar
+// conversions in ascending Unicode order (see the live all-byte test).
+fn windows_high(encoding: &'static Encoding) -> Option<&'static [char; 128]> {
+    use encoding_rs::{WINDOWS_1253, WINDOWS_1255, WINDOWS_1257, WINDOWS_874};
+    use std::sync::LazyLock;
+
+    fn table(
+        base: &'static Encoding,
+        private: &[u8],
+        mut chars: std::ops::RangeInclusive<char>,
+    ) -> Option<[char; 128]> {
+        let mut high = ['\0'; 128];
+        for (slot, byte) in high.iter_mut().zip(0x80..=0xff) {
+            *slot = if private.contains(&byte) {
+                chars.next()?
+            } else {
+                base.decode_without_bom_handling_and_without_replacement(&[byte])?
+                    .chars()
+                    .next()?
+            };
+        }
+        Some(high)
+    }
+
+    static THAI: LazyLock<Option<[char; 128]>> = LazyLock::new(|| {
+        table(
+            WINDOWS_874,
+            b"\xdb\xdc\xdd\xde\xfc\xfd\xfe\xff",
+            '\u{f8c1}'..='\u{f8c8}',
+        )
+    });
+    static GREEK: LazyLock<Option<[char; 128]>> =
+        LazyLock::new(|| table(WINDOWS_1253, b"\xaa\xd2\xff", '\u{f8f9}'..='\u{f8fb}'));
+    static HEBREW: LazyLock<Option<[char; 128]>> = LazyLock::new(|| {
+        table(
+            WINDOWS_1255,
+            b"\xd9\xda\xdb\xdc\xdd\xde\xdf\xfb\xfc\xff",
+            '\u{f88d}'..='\u{f896}',
+        )
+    });
+    static BALTIC: LazyLock<Option<[char; 128]>> =
+        LazyLock::new(|| table(WINDOWS_1257, b"\xa1\xa5", '\u{f8fc}'..='\u{f8fd}'));
+
+    if encoding == WINDOWS_874 {
+        THAI.as_ref()
+    } else if encoding == WINDOWS_1253 {
+        GREEK.as_ref()
+    } else if encoding == WINDOWS_1255 {
+        HEBREW.as_ref()
+    } else if encoding == WINDOWS_1257 {
+        BALTIC.as_ref()
+    } else {
+        None
     }
 }
 
@@ -891,10 +957,33 @@ mod codec_tests {
     }
 
     #[test]
+    fn windows_single_byte_private_use_roundtrips_in_both_modes() {
+        let bytes: Vec<u8> = (0..=u8::MAX).collect();
+        for (lcid, sort_id, sample, expected) in [
+            (0x041e, 204, [0xdb, 0xff], "\u{f8c1}\u{f8c8}"),
+            (0x0408, 112, [0xaa, 0xff], "\u{f8f9}\u{f8fb}"),
+            (0x040d, 136, [0xd9, 0xff], "\u{f88d}\u{f896}"),
+            (0x0425, 152, [0xa1, 0xa5], "\u{f8fc}\u{f8fd}"),
+        ] {
+            for collation in [Collation::new(lcid, 0), Collation::new(0, sort_id)] {
+                let codec = collation.codec().unwrap();
+                assert_eq!(codec.decode(&sample).unwrap(), expected);
+                let text = codec.decode(&bytes).unwrap();
+                assert_eq!(text.chars().count(), 256);
+                assert_eq!(codec.decode_with(&bytes, true).unwrap(), text);
+                assert_eq!(codec.encode(&text).unwrap(), bytes);
+                for bad in ['\u{fffd}', '😀'] {
+                    let err = codec.encode(&format!("{expected}{bad}")).unwrap_err();
+                    assert!(err.to_string().contains(bad), "{err}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn lossy_decode_replaces_invalid_sequences_only_when_asked() {
         // Japanese (LCID 0x0411) is Shift_JIS, where a lone lead byte 0x81
-        // at the end is an invalid sequence. (encoding_rs maps every byte of
-        // the single-byte windows-125x pages, so those can't fail.)
+        // at the end is an invalid sequence.
         let codec = Collation::new(0x0411, 0).codec().unwrap();
         assert!(codec.decode_with(&[b'a', 0x81], false).is_err());
         assert_eq!(codec.decode_with(&[b'a', 0x81], true).unwrap(), "a\u{fffd}");

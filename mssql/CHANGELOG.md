@@ -16,6 +16,10 @@ forward.
 
 ### Fixed
 
+- Preserve 23 private-use characters in Thai CP874, Greek CP1253,
+  Hebrew CP1255 and Baltic CP1257. Reads now return the original
+  characters even with lossy decoding enabled. Query parameters,
+  bulk inserts and table-valued parameters preserve their bytes.
 - Preserve Windows character mappings in Korean CP949 and Traditional
   Chinese CP950 across reads, query parameters, bulk inserts and
   table-valued parameters. In CP950, `仝` now uses the same bytes as

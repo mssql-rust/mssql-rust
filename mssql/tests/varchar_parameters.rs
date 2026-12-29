@@ -130,6 +130,19 @@ async fn cp932_parameters_reject_character_substitutions() -> mssql::Result<()> 
 }
 
 #[tokio::test]
+async fn single_byte_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
+    for collation in [
+        "Thai_CI_AS",
+        "Greek_CI_AS",
+        "Hebrew_CI_AS",
+        "Estonian_CI_AS",
+    ] {
+        check_code_page(collation, "n <= 255", "v", "1 = 1", 256).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn cp932_parameters_match_sql_server_for_every_character() -> mssql::Result<()> {
     // SQL Server converts unassigned pairs to a middle dot. Only 0x8145
     // is the actual middle dot. Some other characters have multiple byte

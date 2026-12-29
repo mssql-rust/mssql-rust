@@ -281,6 +281,10 @@ pub(super) async fn bulk_and_tvp(
             || columns.contains("COLLATE Japanese_CI_AS")
             || columns.contains("COLLATE Chinese_Taiwan_Stroke_CI_AS")
             || columns.contains("COLLATE Korean_Wansung_CI_AS")
+            || columns.contains("COLLATE Thai_CI_AS")
+            || columns.contains("COLLATE Greek_CI_AS")
+            || columns.contains("COLLATE Hebrew_CI_AS")
+            || columns.contains("COLLATE Estonian_CI_AS")
         {
             matches!(err, Some(Error::Encoding(_)))
         } else {
@@ -418,6 +422,27 @@ async fn text_limits_in_bulk_and_tvp() -> mssql::Result<()> {
                     (text(full), text(full)),
                 ],
                 &[text(over)],
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_byte_private_use_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    for (collation, value) in [
+        ("Thai_CI_AS", "\u{f8c1}ก\u{f8c8}!"),
+        ("Greek_CI_AS", "\u{f8f9}Ω\u{f8fb}!"),
+        ("Hebrew_CI_AS", "\u{f88d}א\u{f896}!"),
+        ("Estonian_CI_AS", "\u{f8fc}š\u{f8fd}!"),
+    ] {
+        for ty in ["char(4)", "varchar(4)", "varchar(max)", "text"] {
+            check_column(
+                &format!("{ty} COLLATE {collation}"),
+                &[(text(value), text(value))],
+                &[text("😀")],
             )
             .await?;
         }

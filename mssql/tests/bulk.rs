@@ -1052,10 +1052,10 @@ where
 
 // CP437/CP850 collations used to fail with "unsupported encoding" in both
 // directions. Ported from upstream Tiberius (75d7afc, 30f7b36).
-/// Bulk-insert every byte 0x80..=0xFF of the code page of `collation`, as
+/// Bulk-insert all 256 bytes of the single-byte code page of `collation`, as
 /// text decoded by the client, into char, varchar, varchar(max) and text
 /// columns of the # temp table `table` and check the stored bytes.
-async fn bulk_every_high_byte_roundtrip<S>(
+async fn bulk_every_byte_roundtrip<S>(
     conn: &mut mssql::Client<S>,
     table: &str,
     collation: &str,
@@ -1063,12 +1063,12 @@ async fn bulk_every_high_byte_roundtrip<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let bytes: Vec<u8> = (0x80..=0xFF).collect();
+    let bytes: Vec<u8> = (0..=u8::MAX).collect();
     let hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
 
     conn.simple_query(format!(
-        "CREATE TABLE {table} (c CHAR(128) COLLATE {collation} NOT NULL, \
-         v VARCHAR(128) COLLATE {collation} NOT NULL, \
+        "CREATE TABLE {table} (c CHAR(256) COLLATE {collation} NOT NULL, \
+         v VARCHAR(256) COLLATE {collation} NOT NULL, \
          m VARCHAR(MAX) COLLATE {collation} NOT NULL, \
          t TEXT COLLATE {collation} NOT NULL)"
     ))
@@ -1076,14 +1076,14 @@ where
     .into_results()
     .await?;
 
-    // The text of the 128 bytes: a varchar value of the collation (a binary
+    // The text of the 256 bytes: a varchar value of the collation (a binary
     // value converts to it byte for byte), decoded by the client, and the
     // server's own decoding of it for comparison.
     let row = conn
         .simple_query(format!(
-            "DECLARE @t TABLE (v VARCHAR(128) COLLATE {collation}); \
+            "DECLARE @t TABLE (v VARCHAR(256) COLLATE {collation}); \
              INSERT INTO @t VALUES (0x{hex}); \
-             SELECT v, CONVERT(NVARCHAR(128), v), CONVERT(VARBINARY(128), v) FROM @t"
+             SELECT v, CONVERT(NVARCHAR(256), v), CONVERT(VARBINARY(256), v) FROM @t"
         ))
         .await?
         .into_row()
@@ -1096,7 +1096,7 @@ where
     );
     let text = row.get::<&str, _>(0).unwrap().to_owned();
     assert_eq!(Some(text.as_str()), row.get::<&str, _>(1), "{collation}");
-    assert_eq!(128, text.chars().count(), "{collation}");
+    assert_eq!(256, text.chars().count(), "{collation}");
 
     let mut req = conn.bulk_insert(table).await?;
     let mut row = TokenRow::new();
@@ -1129,7 +1129,7 @@ where
 }
 
 #[test_on_runtimes]
-async fn bulk_legacy_code_pages_store_every_high_byte<S>(mut conn: mssql::Client<S>) -> Result<()>
+async fn bulk_legacy_code_pages_store_every_byte<S>(mut conn: mssql::Client<S>) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
@@ -1150,11 +1150,23 @@ where
     for (collation, code_page) in [
         ("SQL_Latin1_General_CP437_BIN", 437),
         ("SQL_1xCompat_CP850_CI_AS", 850),
+        ("Thai_CI_AS", 874),
+        ("Polish_CI_AS", 1250),
+        ("Cyrillic_General_CI_AS", 1251),
+        ("Latin1_General_CI_AS", 1252),
+        ("Greek_CI_AS", 1253),
+        ("Turkish_CI_AS", 1254),
+        ("Hebrew_CI_AS", 1255),
+        ("Arabic_CI_AS", 1256),
+        ("Estonian_CI_AS", 1257),
+        ("Vietnamese_CI_AS", 1258),
     ] {
-        assert_ne!(Some(code_page), default_code_page);
+        if matches!(code_page, 437 | 850) {
+            assert_ne!(Some(code_page), default_code_page);
+        }
 
         let table = format!("#{}", random_table().await);
-        let result = bulk_every_high_byte_roundtrip(&mut conn, &table, collation).await;
+        let result = bulk_every_byte_roundtrip(&mut conn, &table, collation).await;
         drop_table(&mut conn, &format!("N'tempdb..{table}'"), &table).await?;
         result?;
     }
