@@ -16,6 +16,10 @@ forward.
 
 ### Fixed
 
+- Preserve SQL Server code page 936 in query parameters, bulk inserts,
+  table-valued parameters and reads. The euro sign uses one byte.
+  Windows private-use characters round-trip, and writes reject characters
+  that would require GB18030 or come back as a different character.
 - With `send_string_parameters_as_unicode(false)`, bind null strings as
   `varchar(max)` and encode values using the database collation reported
   by SQL Server. Follow database changes through `USE` and connection reset.

@@ -277,6 +277,8 @@ pub(super) async fn bulk_and_tvp(
             matches!(err, Some(Error::Conversion(m)) if m.contains("non-finite"))
         } else if columns.contains("sql_variant") {
             matches!(err, Some(Error::Conversion(m)) if m.starts_with("sql_variant:"))
+        } else if columns.contains("COLLATE Chinese_PRC_CI_AS") {
+            matches!(err, Some(Error::Encoding(_)))
         } else {
             matches!(err, Some(Error::BulkInput(_)))
         }
@@ -415,6 +417,31 @@ async fn text_limits_in_bulk_and_tvp() -> mssql::Result<()> {
             )
             .await?;
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cp936_rejects_unrepresentable_text_in_bulk_and_tvp() -> mssql::Result<()> {
+    let text = |s: &'static str| ColumnData::String(Some(s.into()));
+    // Two double-byte characters and a single-byte euro fill five bytes.
+    // U+FE10 in web GBK uses the bytes SQL Server reserves for U+E78D.
+    for (ty, short) in [
+        ("char(5)", "€    "),
+        ("varchar(5)", "€"),
+        ("varchar(max)", "€"),
+        ("text", "€"),
+    ] {
+        check_column(
+            &format!("{ty} COLLATE Chinese_PRC_CI_AS"),
+            &[
+                (text("€"), text(short)),
+                (text("中文€"), text("中文€")),
+                (text("中\u{e78d}€"), text("中\u{e78d}€")),
+            ],
+            &[text("😀"), text("\u{fe10}")],
+        )
+        .await?;
     }
     Ok(())
 }

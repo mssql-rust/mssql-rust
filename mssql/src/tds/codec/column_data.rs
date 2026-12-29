@@ -741,7 +741,7 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
                     dst.extend_from_slice(&[0u8; 8]); // timestamp
 
                     let bytes = if vlc.r#type() == VarLenType::Text {
-                        // Single-byte character data in the column's collation.
+                        // Character data in the column's code page.
                         let collation = vlc.collation().ok_or_else(|| {
                             crate::Error::BulkInput("text column without a collation".into())
                         })?;

@@ -17,6 +17,8 @@ use std::fmt;
 
 use crate::error::Error;
 
+mod cp936;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Collation {
     /// LCID ColFlags Version
@@ -57,6 +59,8 @@ impl Collation {
     /// Return an encoding for a given collation. `*_UTF8` collations resolve
     /// to UTF-8. CP437 and CP850 have no `encoding_rs` encoding, so this
     /// returns an error for them; the crate's own codec handles them.
+    /// GBK is the base encoding for CP936. Use the codec for exact SQL
+    /// Server character mappings.
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
         if self.is_utf8() {
             return Ok(encoding_rs::UTF_8);
@@ -71,7 +75,7 @@ impl Collation {
         res.ok_or_else(|| {
             Error::Encoding(
                 format!(
-                    "encoding: unspported encoding (LCID: {:#06x}, sort ID: {})",
+                    "encoding: unsupported encoding (LCID: {:#06x}, sort ID: {})",
                     self.lcid(),
                     self.sort_id(),
                 )
@@ -83,6 +87,8 @@ impl Collation {
 
 impl Collation {
     /// The codec used for `char`/`varchar`/`text` data in this collation.
+    /// For CP936, handle SQL Server's private-use assignments and reject
+    /// GB18030-only sequences accepted by the web GBK decoder.
     /// Unlike [`encoding`](Self::encoding), it also covers the legacy DOS
     /// code pages CP437 (sort IDs 30–35) and CP850 (40–45, 49, 55–61), which
     /// `encoding_rs` doesn't implement. Those collations used to fail every
@@ -96,7 +102,10 @@ impl Collation {
         match self.sort_id {
             30..=35 => Ok(CollationCodec::Cp437),
             40..=45 | 49 | 55..=61 => Ok(CollationCodec::Cp850),
-            _ => self.encoding().map(CollationCodec::BuiltIn),
+            _ => match self.encoding()? {
+                encoding if encoding == encoding_rs::GBK => Ok(CollationCodec::Cp936),
+                encoding => Ok(CollationCodec::BuiltIn(encoding)),
+            },
         }
     }
 }
@@ -151,6 +160,7 @@ pub(crate) enum CollationCodec {
     BuiltIn(&'static Encoding),
     Cp437,
     Cp850,
+    Cp936,
 }
 
 impl CollationCodec {
@@ -159,6 +169,7 @@ impl CollationCodec {
             Self::BuiltIn(encoding) => encoding.name(),
             Self::Cp437 => "CP437",
             Self::Cp850 => "CP850",
+            Self::Cp936 => "CP936",
         }
     }
 
@@ -172,6 +183,7 @@ impl CollationCodec {
                 .ok_or_else(|| Error::Encoding("invalid sequence".into())),
             Self::Cp437 => Ok(decode_single_byte(bytes, &CP437_HIGH)),
             Self::Cp850 => Ok(decode_single_byte(bytes, &CP850_HIGH)),
+            Self::Cp936 => cp936::decode(bytes, false),
         }
     }
 
@@ -182,6 +194,7 @@ impl CollationCodec {
             (Self::BuiltIn(encoding), true) => {
                 Ok(encoding.decode_without_bom_handling(bytes).0.into_owned())
             }
+            (Self::Cp936, true) => cp936::decode(bytes, true),
             _ => self.decode(bytes),
         }
     }
@@ -211,6 +224,7 @@ impl CollationCodec {
             }
             Self::Cp437 => encode_single_byte(text, &CP437_HIGH).map_err(unrepresentable),
             Self::Cp850 => encode_single_byte(text, &CP850_HIGH).map_err(unrepresentable),
+            Self::Cp936 => cp936::encode(text).map_err(unrepresentable),
         }
     }
 }
@@ -375,7 +389,7 @@ pub fn lcid_to_encoding(locale: u16) -> Option<&'static Encoding> {
         0x048c => Some(encoding_rs::WINDOWS_1256),
         0x0801 => Some(encoding_rs::WINDOWS_1256),
         // CP936
-        0x0804 | 0x1004 => Some(encoding_rs::GB18030),
+        0x0804 | 0x1004 => Some(encoding_rs::GBK),
         0x0807 => Some(encoding_rs::WINDOWS_1252),
         0x0809 => Some(encoding_rs::WINDOWS_1252),
         0x080a => Some(encoding_rs::WINDOWS_1252),
@@ -552,8 +566,8 @@ pub fn sortid_to_encoding(sort_id: u8) -> Option<&'static Encoding> {
         195 => Some(encoding_rs::EUC_KR),
         // CP950
         196 | 197 | 202 => Some(encoding_rs::BIG5),
-        // CP936 (GB18030 is an extension of it with more chars), should be backwards-compatible)
-        198 | 199 | 203 => Some(encoding_rs::GB18030),
+        // CP936
+        198 | 199 | 203 => Some(encoding_rs::GBK),
         201 => Some(encoding_rs::BIG5),
         204 => Some(encoding_rs::WINDOWS_874),
         205 => Some(encoding_rs::WINDOWS_874),
@@ -671,6 +685,55 @@ mod codec_tests {
         }
         // A legacy sort ID keeps its DOS code page.
         assert_eq!(Collation::new(0x0409, 30).to_string(), "CP437");
+    }
+
+    #[test]
+    fn cp936_uses_windows_assignments_for_locale_and_sort_id() {
+        for (lcid, sort_id) in [(0x0804, 0), (0x1004, 0), (0, 198), (0, 199), (0, 203)] {
+            let collation = Collation::new(lcid, sort_id);
+            assert_eq!(collation.to_string(), "CP936");
+            let codec = collation.codec().unwrap();
+            let text = "a中文€\u{e76c}\u{f8f5}";
+            let bytes = b"a\xd6\xd0\xce\xc4\x80\xa2\xe3\xff";
+            assert_eq!(codec.encode(text).unwrap(), bytes);
+            assert_eq!(codec.decode(bytes).unwrap(), text);
+            for unsupported in ["😀", "\u{fe10}", "\u{1e3f}"] {
+                assert!(matches!(codec.encode(unsupported), Err(Error::Encoding(_))));
+            }
+        }
+    }
+
+    #[test]
+    fn cp936_accepts_only_round_trippable_bmp_characters() {
+        let codec = Collation::new(0x0804, 0).codec().unwrap();
+        let mut accepted = 0;
+        for c in '\0'..='\u{ffff}' {
+            let mut utf8 = [0; 4];
+            let text: &str = c.encode_utf8(&mut utf8);
+            if let Ok(bytes) = codec.encode(text) {
+                assert_eq!(codec.decode(&bytes).unwrap(), text, "{c:?}: {bytes:x?}");
+                accepted += 1;
+            }
+        }
+        assert_eq!(accepted, 130 + 126 * 190);
+    }
+
+    #[test]
+    fn cp936_never_combines_four_bytes_into_one_character() {
+        let codec = Collation::new(0x0804, 0).codec().unwrap();
+        for (invalid, lossy) in [
+            (&b"\x81\x30\x81\x30"[..], "�0�0"),
+            (b"\x94\x39\xfc\x36", "�9�6"),
+            (b"\xd6\xd0\x81", "中�"),
+            (b"\x81\x7f\x80", "�\u{7f}€"),
+            (b"\x81\xff", "�\u{f8f5}"),
+        ] {
+            assert!(matches!(
+                codec.decode_with(invalid, false),
+                Err(Error::Encoding(_))
+            ));
+            assert_eq!(codec.decode_with(invalid, true).unwrap(), lossy);
+        }
     }
 
     #[test]
