@@ -14,15 +14,13 @@ forward.
 
 ## Unreleased
 
-### Security
+## Version 6.0.0
 
-- In ADO.NET strings, the last of several spellings of a keyword now wins.
-  Before, a fixed order chose, so
-  `TrustServerCertificate=true;Trust Server Certificate=false` left
-  certificate validation off. JDBC strings that give two spellings different
-  values now fail to parse.
-- `Trusted_Connection` is read as `IntegratedSecurity`. It was ignored, so a
-  string asking for an integrated login made a SQL login.
+Released 2026-12-31.
+
+Upgrade if you build a `Config` from a connection string. A keyword repeated
+under two spellings could leave certificate validation off, and
+`Trusted_Connection` was ignored.
 
 ### Changed (breaking)
 
@@ -32,6 +30,16 @@ forward.
 - A string with `Trusted_Connection=true` now needs an integrated backend, as
   `IntegratedSecurity=true` does, and fails to parse without one. For a SQL
   login, remove it.
+
+### Security
+
+- In ADO.NET strings, the last of several spellings of a keyword now wins.
+  Before, a fixed order chose, so
+  `TrustServerCertificate=true;Trust Server Certificate=false` left
+  certificate validation off. JDBC strings that give two spellings different
+  values now fail to parse.
+- `Trusted_Connection` is read as `IntegratedSecurity`. It was ignored, so a
+  string asking for an integrated login made a SQL login.
 
 ## Version 5.0.1
 
