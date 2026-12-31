@@ -14,6 +14,25 @@ forward.
 
 ## Unreleased
 
+### Security
+
+- In ADO.NET strings, the last of several spellings of a keyword now wins.
+  Before, a fixed order chose, so
+  `TrustServerCertificate=true;Trust Server Certificate=false` left
+  certificate validation off. JDBC strings that give two spellings different
+  values now fail to parse.
+- `Trusted_Connection` is read as `IntegratedSecurity`. It was ignored, so a
+  string asking for an integrated login made a SQL login.
+
+### Changed (breaking)
+
+- ADO.NET and JDBC strings with an `Authentication` value other than
+  `SqlPassword` or `NotSpecified` now fail to parse. The keyword was ignored.
+  For Entra ID, remove it and set `AuthMethod::aad_token` on the `Config`.
+- A string with `Trusted_Connection=true` now needs an integrated backend, as
+  `IntegratedSecurity=true` does, and fails to parse without one. For a SQL
+  login, remove it.
+
 ## Version 5.0.1
 
 Released 2026-12-29.

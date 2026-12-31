@@ -43,9 +43,19 @@ impl AdoNetString {
     }
 }
 
-/// Parses an ADO.NET connection string. On failure returns a terse reason the
-/// caller turns into a hinted [`crate::Error`].
+/// [`parse_keyed`] with every key kept as written, for testing the tokenizer.
+#[cfg(test)]
 pub(crate) fn parse(input: &str) -> Result<AdoNetString, &'static str> {
+    parse_keyed(input, std::convert::identity)
+}
+
+/// Parses an ADO.NET connection string, storing each pair under
+/// `canonical_key` of its lower-cased key. On failure returns a terse reason the
+/// caller turns into a hinted [`crate::Error`].
+pub(crate) fn parse_keyed(
+    input: &str,
+    canonical_key: fn(String) -> String,
+) -> Result<AdoNetString, &'static str> {
     // The parser is byte-oriented for a single reason: every character it
     // treats specially (`;`, `=`, `'`, `"`, `{`, `}`, whitespace) is ASCII, and
     // rejecting non-ASCII up front lets the byte index and the char index stay
@@ -159,8 +169,8 @@ pub(crate) fn parse(input: &str) -> Result<AdoNetString, &'static str> {
                 .to_string()
         };
 
-        // Duplicate keys: last one wins, matching ADO.NET.
-        pairs.insert(key, value);
+        // Duplicate keys, synonyms included: last one wins, matching ADO.NET.
+        pairs.insert(canonical_key(key), value);
 
         if i < n && b[i] == b';' {
             i += 1;

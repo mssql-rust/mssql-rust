@@ -11,7 +11,27 @@ impl FromStr for JdbcConfig {
     type Err = Error;
 
     fn from_str(s: &str) -> crate::Result<Self> {
-        let config = s.parse()?;
+        let config: JdbcString = s.parse()?;
+
+        // The properties arrive unordered, so two spellings of one setting
+        // have no last one to prefer.
+        for group in super::KEYWORD_GROUPS {
+            let mut values = group
+                .iter()
+                .filter_map(|name| config.properties().get(*name));
+            if let Some(value) = values.next() {
+                if values.any(|other| other != value) {
+                    return Err(Error::Conversion(
+                        format!(
+                            "Connection string: conflicting values for synonyms of `{}`",
+                            group.first().copied().unwrap_or_default()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+
         Ok(Self { config })
     }
 }

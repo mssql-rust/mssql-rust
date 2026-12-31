@@ -866,7 +866,8 @@ impl Config {
     /// |Parameter|Allowed values|Description|
     /// |--------|--------|--------|
     /// |`server`, `data source`, `address`, `addr`, `network address`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`|
-    /// |`IntegratedSecurity`, `Integrated Security`|`true`,`false`,`yes`,`no`|True requires a supported Windows or Kerberos backend. Omit or set false for SQL authentication.|
+    /// |`IntegratedSecurity`, `Integrated Security`, `Trusted_Connection`|`true`,`false`,`yes`,`no`,`SSPI`|True requires a supported Windows or Kerberos backend. Omit or set false for SQL authentication.|
+    /// |`Authentication`|`SqlPassword`,`Sql Password`,`NotSpecified`|Any other value is an error. `SqlPassword` can't be combined with integrated security. For Entra ID, set [`AuthMethod::aad_token`] instead.|
     /// |`uid`,`username`,`user`,`user id`|`<string>`|The SQL Server login account.|
     /// |`password`,`pwd`|`<string>`|The password for the SQL Server account logging on. See *Special characters in values* below.|
     /// |`database`, `initial catalog`, `databasename`|`<string>`|The name of the database.|
@@ -881,6 +882,9 @@ impl Config {
     ///
     /// Any other keyword has no effect, and logs a warning that says how many
     /// there were.
+    ///
+    /// When a keyword is repeated, under one spelling or several, the last one
+    /// wins.
     ///
     /// # Special characters in values
     ///
@@ -925,7 +929,8 @@ impl Config {
 
     /// Creates a new `Config` from a [JDBC connection string].
     ///
-    /// See [`from_ado_string`] method for supported parameters.
+    /// See [`from_ado_string`] method for supported parameters. Unlike there,
+    /// giving different values to two spellings of one setting is an error.
     ///
     /// [JDBC connection string]: https://docs.microsoft.com/en-us/sql/connect/jdbc/building-the-connection-url?view=sql-server-ver15
     /// [`from_ado_string`]: #method.from_ado_string
@@ -1294,11 +1299,16 @@ pub(crate) struct ServerDefinition {
     instance: Option<String>,
 }
 
-// Aliases in lookup order. The ADO warning uses these same slices so
-// spelling and precedence stay in sync with parsing.
+// Each keyword's synonyms. Parsing and the ADO warning use these same slices,
+// so the spellings they know stay in sync.
 const USER: &[&str] = &["uid", "username", "user", "user id"];
 const PASSWORD: &[&str] = &["password", "pwd"];
-const INTEGRATED_SECURITY: &[&str] = &["integratedsecurity", "integrated security"];
+const INTEGRATED_SECURITY: &[&str] = &[
+    "integratedsecurity",
+    "integrated security",
+    "trusted_connection",
+];
+const AUTHENTICATION: &[&str] = &["authentication"];
 const DATABASE: &[&str] = &["database", "initial catalog", "databasename"];
 const APPLICATION_NAME: &[&str] = &["application name", "applicationname"];
 const TRUST_CERT: &[&str] = &["trustservercertificate", "trust server certificate"];
@@ -1316,6 +1326,7 @@ const KEYWORD_GROUPS: &[&[&str]] = &[
     USER,
     PASSWORD,
     INTEGRATED_SECURITY,
+    AUTHENTICATION,
     DATABASE,
     APPLICATION_NAME,
     TRUST_CERT,
@@ -1349,6 +1360,31 @@ pub(crate) trait ConfigString {
             Some(val) => val.to_lowercase() == "sspi" || Self::parse_bool(val)?,
             None => false,
         };
+
+        // `Authentication` names a login method. SQL logins are the only one a
+        // connection string can ask for this way, and ignoring any other would
+        // send a different login. The value isn't echoed: an unquoted `;` in a
+        // password can put part of it here.
+        if let Some(method) = self.keyword(AUTHENTICATION) {
+            match method.replace(' ', "").to_ascii_lowercase().as_str() {
+                "" | "notspecified" => {}
+                "sqlpassword" if !integrated_security_requested => {}
+                "sqlpassword" => {
+                    return Err(crate::Error::Conversion(
+                        "Authentication=SqlPassword and integrated security are mutually \
+                         exclusive"
+                            .into(),
+                    ))
+                }
+                _ => {
+                    return Err(crate::Error::Conversion(
+                        "Authentication supports only SqlPassword and NotSpecified. For \
+                         Entra ID, remove it and set AuthMethod::aad_token on the Config."
+                            .into(),
+                    ))
+                }
+            }
+        }
 
         if !integrated_security_requested {
             return Ok(AuthMethod::sql_server(user.unwrap_or(""), pw.unwrap_or("")));
@@ -1506,6 +1542,118 @@ pub(crate) trait ConfigString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // December 31 audit, D-1: the first spelling in a fixed list used to win,
+    // so an appended `Trust Server Certificate=false` left validation off.
+    #[test]
+    fn the_last_synonym_wins_in_ado_strings() {
+        let parse = |s: &str| Config::from_ado_string(s).unwrap();
+        for names in [
+            ["TrustServerCertificate", "Trust Server Certificate"],
+            ["Trust Server Certificate", "TrustServerCertificate"],
+            ["TrustServerCertificate", "TRUSTSERVERCERTIFICATE"],
+        ] {
+            let [first, last] = names;
+            let config = parse(&format!("{first}=true;{last}=false"));
+            assert!(matches!(config.trust, TrustConfig::Default), "{names:?}");
+            let config = parse(&format!("{first}=false;{last}=true"));
+            assert!(matches!(config.trust, TrustConfig::TrustAll), "{names:?}");
+        }
+
+        // Every group of synonyms, in both orders.
+        for group in KEYWORD_GROUPS {
+            for first in *group {
+                for last in group.iter().filter(|last| *last != first) {
+                    let ado: ado_net::AdoNetConfig =
+                        format!("{first}=old;{last}=new").parse().unwrap();
+                    assert_eq!(
+                        Some("new"),
+                        ado.keyword(group).map(|s| s.as_str()),
+                        "{first}, {last}"
+                    );
+                }
+            }
+        }
+        assert_eq!("b:1433", parse("server=a;data source=b").get_addr());
+        assert_eq!("a:1433", parse("data source=b;server=a").get_addr());
+    }
+
+    // A JDBC string's properties arrive without their order, so there is no
+    // last one to prefer.
+    #[test]
+    fn conflicting_synonyms_are_rejected_in_jdbc_strings() {
+        let parse = |s: &str| Config::from_jdbc_string(&format!("jdbc:sqlserver://db;{s}"));
+        for conflict in [
+            "trustServerCertificate=true;{trust server certificate}=false",
+            "trustServerCertificate=false;{trust server certificate}=true",
+            "user=alice;uid=bob",
+            "password=hunter2;pwd=hunter3",
+        ] {
+            let err = parse(conflict).unwrap_err().to_string();
+            assert!(err.contains("conflicting"), "{conflict}: {err}");
+            assert!(!err.contains("hunter"), "{err}");
+        }
+        let agreed = parse("trustServerCertificate=true;{trust server certificate}=true").unwrap();
+        assert!(matches!(agreed.trust, TrustConfig::TrustAll));
+    }
+
+    // December 31 audit, D-2: `Trusted_Connection` was ignored, which turned
+    // an integrated login into a SQL one.
+    #[test]
+    fn trusted_connection_means_integrated_security() {
+        let auth = |s: &str| format!("{:?}", Config::from_ado_string(s).map(|c| c.auth));
+        for credentials in ["", "uid=sample", "uid=sample;pwd=p"] {
+            for value in ["true", "yes", "SSPI", "false", "no", "maybe"] {
+                assert_eq!(
+                    auth(&format!("IntegratedSecurity={value};{credentials}")),
+                    auth(&format!("Trusted_Connection={value};{credentials}")),
+                    "{value};{credentials}"
+                );
+            }
+        }
+        assert!(matches!(
+            Config::from_ado_string("Integrated Security=true;Trusted_Connection=no;uid=a;pwd=p")
+                .unwrap()
+                .auth,
+            AuthMethod::SqlServer(_)
+        ));
+    }
+
+    #[test]
+    fn unsupported_authentication_keyword_values_are_rejected() {
+        let parse_both = |s: &str| {
+            [
+                Config::from_ado_string(&format!("server=db;uid=a;pwd=p;{s}")),
+                Config::from_jdbc_string(&format!("jdbc:sqlserver://db;uid=a;pwd=p;{s}")),
+            ]
+        };
+        for value in [
+            "Active Directory Integrated",
+            "ActiveDirectoryPassword",
+            "Active Directory Default",
+            "unknown",
+        ] {
+            for parsed in parse_both(&format!("Authentication={value}")) {
+                assert!(
+                    matches!(parsed, Err(crate::Error::Conversion(ref m)) if m.contains("Authentication")),
+                    "{value}: {parsed:?}"
+                );
+            }
+        }
+        for value in ["SqlPassword", "Sql Password", "NotSpecified"] {
+            for parsed in parse_both(&format!("Authentication={value}")) {
+                assert!(matches!(parsed.unwrap().auth, AuthMethod::SqlServer(_)));
+            }
+        }
+        // An empty value is no value, as in ADO.NET.
+        assert!(Config::from_ado_string("uid=a;pwd=p;Authentication=").is_ok());
+        for parsed in parse_both("Authentication=SqlPassword;IntegratedSecurity=true") {
+            assert!(
+                matches!(parsed, Err(crate::Error::Conversion(ref m)) if m.contains("Authentication")),
+                "{parsed:?}"
+            );
+        }
+    }
 
     #[test]
     fn routing_rejects_ambiguous_settings() {

@@ -260,9 +260,11 @@ production graph with the [dependency inventory](scripts/dependency-inventory.tx
 
 ## Authentication
 
-In ADO.NET and JDBC strings, omit `IntegratedSecurity` or set it to
-`false` for SQL logins. With `true` or `SSPI`, parsing fails if the build
-has no supported integrated backend. Unix builds with only `sspi-rs`
+In ADO.NET and JDBC strings, omit `IntegratedSecurity` (or
+`Trusted_Connection`) or set it to `false` for SQL logins. With `true` or
+`SSPI`, parsing fails if the build has no supported integrated backend.
+`Authentication` accepts only `SqlPassword` and `NotSpecified`. For Entra
+ID, leave it out and set `AuthMethod::aad_token`. Unix builds with only `sspi-rs`
 require both a username and a password. With both Unix backends enabled,
 omit both credentials for Kerberos or supply both for NTLM.
 

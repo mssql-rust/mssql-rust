@@ -18,6 +18,9 @@ Requirements are cited by ID (for example `TLS-TRUST-3`).
   silently replace or ignore the first. A connection-string
   `TrustServerCertificate*` key that conflicts with an API setting is a
   conflict too.
+  Among the spellings of one key in a connection string, an ADO.NET string
+  MUST use the last. A JDBC string, whose order is lost in parsing, MUST
+  reject different values.
 - **TLS-TRUST-2. Same meaning on every backend.** A trust setting MUST
   behave the same on rustls, native-tls and vendored-openssl. A backend that
   cannot provide the behaviour MUST NOT compile the setting (cfg-gate it)

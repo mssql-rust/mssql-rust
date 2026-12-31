@@ -9,7 +9,7 @@ impl FromStr for AdoNetConfig {
     type Err = crate::error::Error;
 
     fn from_str(s: &str) -> crate::Result<Self> {
-        let dict = super::ado_parser::parse(s).map_err(|reason| {
+        let dict = super::ado_parser::parse_keyed(s, canonical_keyword).map_err(|reason| {
             crate::Error::Conversion(
                 format!(
                     "Connection string: {reason}. hint: if a value such as a password \
@@ -25,15 +25,27 @@ impl FromStr for AdoNetConfig {
     }
 }
 
-/// The keywords that name the server, in order of precedence. All are
-/// synonyms in ADO.NET.
-const SERVER_KEYWORDS: [&str; 5] = [
+/// The keywords that name the server. All are synonyms in ADO.NET.
+const SERVER_KEYWORDS: &[&str] = &[
     "server",
     "data source",
     "address",
     "addr",
     "network address",
 ];
+
+/// The first spelling in `keyword`'s group of synonyms, or `keyword` itself.
+/// The parser stores pairs under it, so that the last of several spellings
+/// wins. Choosing among them afterwards can't: the order is gone by then.
+fn canonical_keyword(keyword: String) -> String {
+    super::KEYWORD_GROUPS
+        .iter()
+        .chain([&SERVER_KEYWORDS])
+        .find(|group| group.contains(&keyword.as_str()))
+        .and_then(|group| group.first())
+        .map(|first| (*first).to_owned())
+        .unwrap_or(keyword)
+}
 
 impl AdoNetConfig {
     /// How many keywords in the string have no effect. A count, not the
@@ -98,7 +110,7 @@ impl ConfigString for AdoNetConfig {
             })
         }
 
-        match SERVER_KEYWORDS.iter().find_map(|key| self.dict().get(*key)) {
+        match self.keyword(SERVER_KEYWORDS) {
             Some(value) => {
                 let value = value.trim();
                 let address = match value.split_at_checked(4) {
