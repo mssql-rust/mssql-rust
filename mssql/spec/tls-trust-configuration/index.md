@@ -93,8 +93,10 @@ Known gaps, each tracked as work rather than accepted:
   `tests/strict.rs` passes on all three backends with the CA pinned and
   TDS 8.0 confirmed by the server. A relay reading the ServerHello showed
   TLS 1.3 for rustls and vendored-openssl, and TLS 1.2 for native-tls on
-  macOS, as Secure Transport allows no more. CI sets no
-  `MSSQL_TEST_STRICT_CONNECTION_STRING`, so it still doesn't run there.
+  macOS, as Secure Transport allows no more. Since 2026-12-27, CI's
+  `cargo-test-linux` job sets `MSSQL_TEST_STRICT_CONNECTION_STRING` and
+  runs `tests/strict.rs` on each SQL Server 2025 leg that builds a TLS
+  backend.
 - TLS-TRUST-6: conforms. `examples/aad-auth.rs` called `trust_cert()`
   against Azure SQL until `424f2ce` (issues.md #175).
 - TLS-TRUST-5: conforms. `Config::rustls_server_cert_verifier`,

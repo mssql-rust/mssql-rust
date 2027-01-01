@@ -20,10 +20,12 @@ generated artifact.
 Node version is pinned in `.tool-versions` — see
 [`spec/node-current-version/index.md`](../spec/node-current-version/index.md)
 for the current value and where else it's recorded (`package.json`,
-`deploy.yml`, `.npmrc`). If the ambient shell's `node -v` looks older, use
+`deploy.yml`). If the ambient shell's `node -v` looks older, use
 `mise exec -- npm ...` rather than assuming the pin is wrong. `npm ci` (not
 `npm install`) in CI and when you want exactly the locked versions; use
-plain `npm install` only when deliberately changing a dependency.
+plain `npm install` only when deliberately changing a dependency. Then run
+`pnpm install --lockfile-only` so that `pnpm-lock.yaml` stays in step with
+`package-lock.json`.
 
 ## Lily Design System vendoring
 
@@ -78,8 +80,8 @@ before touching either.
 
 `npm run build` (needs `node_modules` — run `npm ci` first if absent) is the
 real check: it's a static adapter, so a successful build is close to a
-successful deploy. `npm run check` currently only runs `svelte-kit sync`
-(regenerates generated types) — it does **not** run `svelte-check`, so it
-won't catch a type error in a `.svelte` file. Don't rely on it as a
-type-check; if you need one, run `npx svelte-check` directly (it isn't a
-devDependency yet).
+successful deploy. The build does not type-check, so also run `npm run
+check`: it runs `svelte-kit sync` (regenerates generated types) and then
+`svelte-check` over the `.svelte` and `.js` files that
+[`jsconfig.json`](../mssql-rust.github.io/jsconfig.json) includes. An alias
+added to `vite.config.js` needs a matching `paths` entry there.

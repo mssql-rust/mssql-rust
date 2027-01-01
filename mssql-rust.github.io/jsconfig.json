@@ -1,0 +1,11 @@
+{
+	// SvelteKit generates $app/tsconfig (which turns on checkJs) on sync.
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"paths": {
+			// Mirrors the alias in vite.config.js, which TypeScript cannot see.
+			"@lilydesignsystem/svelte-headless": ["./src/lib/lily/components/index.js"]
+		}
+	},
+	"include": ["src", "*"]
+}

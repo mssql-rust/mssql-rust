@@ -8,7 +8,7 @@
 	import SharePicker from '#lib/lily/helpers/SharePicker.svelte';
 	import { SHARE_TARGETS, promptMastodonShare } from '#lib/share.js';
 	import {
-		CODEBERG,
+		CODEFLOE,
 		DOCS_RS,
 		CRATES_IO,
 		GITLAB,
@@ -28,8 +28,10 @@
 	// link is intercepted here — SharePicker spreads `onclick` onto its root,
 	// and the click bubbles up from the `<a data-target-id="mastodon">` it
 	// renders for the target below.
+	/** @param {MouseEvent} event */
 	function onShareClick(event) {
-		const link = event.target.closest?.('a[data-target-id="mastodon"]');
+		const target = /** @type {Element} */ (event.target);
+		const link = target.closest?.('a[data-target-id="mastodon"]');
 		if (!link) return;
 		event.preventDefault();
 		promptMastodonShare(page.url.href, shareTitle);
@@ -89,7 +91,7 @@
 		<div class="site-footer-links">
 			<a href={REPOSITORY}>GitHub</a>
 			<a href={GITLAB}>GitLab</a>
-			<a href={CODEBERG}>Codeberg</a>
+			<a href={CODEFLOE}>Codefloe</a>
 			<a href={CRATES_IO}>Crates.io</a>
 			<a href={DOCS_RS}>Docs.rs</a>
 		</div>

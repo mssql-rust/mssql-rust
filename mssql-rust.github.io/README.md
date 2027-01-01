@@ -23,6 +23,7 @@ Requires Node.js 26. See `.tool-versions` for the pinned patch version.
 ```sh
 npm install
 npm run dev        # dev server with live reload
+npm run check      # type-check with svelte-check
 npm run build      # prerender the whole site into build/
 npm run preview    # serve build/ exactly as GitHub Pages will
 ```

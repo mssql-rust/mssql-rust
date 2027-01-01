@@ -7,7 +7,7 @@ export const SITE_TAGLINE = 'A Rust client for Microsoft SQL Server';
 
 export const REPOSITORY = 'https://github.com/mssql-rust/mssql-rust';
 export const GITLAB = 'https://gitlab.com/mssql-rust/mssql-rust';
-export const CODEBERG = 'https://codeberg.org/mssql-rust/mssql-rust';
+export const CODEFLOE = 'https://codefloe.com/mssql-rust/mssql-rust';
 export const CRATES_IO = 'https://crates.io/crates/mssql';
 export const DOCS_RS = 'https://docs.rs/mssql';
 export const TIBERIUS = 'https://github.com/prisma/tiberius';

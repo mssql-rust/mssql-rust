@@ -61,7 +61,7 @@
 		{
 			heading: 'Security-focused maintenance',
 			description:
-				'Regular dependency upgrades, cargo-deny and cargo-audit review, continuous token-decoder fuzzing, and 99%+ production test coverage verified live against SQL Server 2022 and 2025.'
+				'Regular dependency upgrades, cargo-deny and cargo-audit review, token-decoder fuzzing in CI, and 99%+ production test coverage verified live against SQL Server 2022 and 2025.'
 		}
 	];
 
@@ -234,6 +234,6 @@
 	<p>
 		The crate's full history — including every commit from Tiberius before the fork — lives at
 		<a href={REPOSITORY}>{REPOSITORY.replace('https://', '')}</a>, mirrored on GitLab and
-		Codeberg. Published to <a href={CRATES_IO}>crates.io</a> as <code class="code">mssql</code>.
+		Codefloe. Published to <a href={CRATES_IO}>crates.io</a> as <code class="code">mssql</code>.
 	</p>
 </Card>

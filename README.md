@@ -63,4 +63,4 @@ Tiberius team and community for the foundation this fork builds on.
 ## Mirrors
 
 Also mirrored to [GitLab](https://gitlab.com/mssql-rust/mssql-rust) and
-[Codeberg](https://codeberg.org/mssql-rust/mssql-rust).
+[Codefloe](https://codefloe.com/mssql-rust/mssql-rust).

@@ -13,7 +13,7 @@ authors:
 identifiers:
   - type: url
     value: 'https://github.com/mssql-rust/mssql-rust'
-    description: MSSQL: Microsoft (MS) SQL Server (MSSQL) Tabular Data Stream (TDS) client for Rust.
+    description: 'MSSQL: Microsoft (MS) SQL Server (MSSQL) Tabular Data Stream (TDS) client for Rust.'
 repository-code: 'https://github.com/mssql-rust/mssql-rust'
 abstract: >-
   MSSQL: Microsoft (MS) SQL Server (MSSQL) Tabular Data Stream (TDS) client for Rust.

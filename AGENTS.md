@@ -96,7 +96,7 @@ For fast, tiered local CI checks without a live SQL Server (per
 - `bin/ci-local --full` — adds site check/build (`mssql-rust.github.io/`) and the
   live SQL Server suite when `MSSQL_TEST_URL`/`MSSQL_TEST_CONNECTION_STRING` is set.
 - `make install-hooks` (`bin/install-hooks`) — enables `.githooks/pre-push` with
-  4-mirror stamp deduplication (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`).
+  mirror stamp deduplication (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`).
 
 ## Release authorization
 
@@ -121,11 +121,11 @@ still the source of truth if a skill and this file ever disagree.
 
 ## What not to do without asking
 
-- Don't force-push to any of the `origin` remotes (GitHub/Codeberg/GitLab,
-  all `mssql-rust/mssql-rust`) or to the `pages` remote
+- Don't force-push to any of the `origin` remotes (GitHub/GitLab/Codefloe,
+  all `mssql-rust/mssql-rust`) or to the `github-pages` remote
   (`mssql-rust/mssql-rust.github.io`) — a plain push is routine (feature
   branches, tags), but a force-push can silently roll back history or, for
-  `pages`, the live site; if a plain push is rejected as non-fast-forward,
+  `github-pages`, the live site; if a plain push is rejected as non-fast-forward,
   that's the safety mechanism working, not something to override without
   understanding why.
 - Don't bump a dependency's version, or the crate's own version, as a side

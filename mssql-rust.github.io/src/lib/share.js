@@ -11,10 +11,15 @@
 const MASTODON_INSTANCE_KEY = 'mssql-rust-mastodon-instance';
 const MASTODON_DEFAULT_INSTANCE = 'mastodon.social';
 
+/**
+ * @param {string} title
+ * @param {string} url
+ */
 function shareText(title, url) {
 	return title ? `${title} ${url}` : url;
 }
 
+/** @param {string} input */
 function normalizeInstance(input) {
 	return input.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
@@ -29,6 +34,11 @@ export function mastodonInstance() {
 	}
 }
 
+/**
+ * @param {string} instance
+ * @param {string} url
+ * @param {string} title
+ */
 export function mastodonShareUrl(instance, url, title) {
 	return `https://${instance}/share?text=${encodeURIComponent(shareText(title, url))}`;
 }
@@ -40,6 +50,9 @@ export function mastodonShareUrl(instance, url, title) {
  * click handler on SharePicker's root — see the `onclick` prop wired in
  * +layout.svelte, which spreads onto the root via SharePicker's
  * `restProps` and delegates for `a[data-target-id="mastodon"]`.
+ *
+ * @param {string} url
+ * @param {string} title
  */
 export function promptMastodonShare(url, title) {
 	let instance = mastodonInstance();
@@ -57,7 +70,11 @@ export function promptMastodonShare(url, title) {
 	window.open(mastodonShareUrl(instance, url, title), '_blank', 'noopener,noreferrer');
 }
 
-/** SharePicker targets, in menu order. */
+/**
+ * SharePicker targets, in menu order.
+ *
+ * @type {import('./lily/helpers/SharePicker.svelte').ShareTarget[]}
+ */
 export const SHARE_TARGETS = [
 	{
 		id: 'linkedin',
