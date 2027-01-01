@@ -216,7 +216,7 @@ To omit `aws-lc-rs`/`aws-lc-sys` from your dependency graph completely,
 disable default features and enable `rustls-no-provider`:
 
 ```toml
-mssql = { version = "6", default-features = false, features = ["tds73", "rustls-no-provider"] }
+mssql = { version = "7", default-features = false, features = ["tds73", "rustls-no-provider"] }
 ```
 
 Then either pass a provider per connection (`config.rustls_crypto_provider(provider)`)

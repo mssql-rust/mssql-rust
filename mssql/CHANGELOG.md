@@ -14,6 +14,13 @@ forward.
 
 ## Unreleased
 
+## Version 7.0.0
+
+Released 2027-01-01.
+
+Upgrade if you connect to a named instance through SQL Server Browser: any
+host could answer the query and choose the port.
+
 ### Changed (breaking)
 
 - A JDBC string whose `serverName`, `portNumber` or `instanceName` properties

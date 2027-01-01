@@ -12,4 +12,4 @@ if relevant, and steps to reproduce. You should get a reply within a week.
 ## Supported versions
 
 Security fixes go into the latest released major version of the
-[`mssql`](https://crates.io/crates/mssql) crate (currently 6.x).
+[`mssql`](https://crates.io/crates/mssql) crate (currently 7.x).
