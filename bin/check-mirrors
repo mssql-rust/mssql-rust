@@ -1,0 +1,25 @@
+#!/bin/sh
+# Require every mirror the repository advertises to answer. Reads the README
+# and the site's link list, or the files named as arguments.
+set -eu
+
+cd "$(dirname "$0")/.."
+[ "$#" -gt 0 ] || set -- README.md mssql-rust.github.io/src/lib/site.js
+
+urls=$(grep -ohE 'https://[a-z0-9.-]+/mssql-rust/mssql-rust([^/A-Za-z0-9._-]|$)' "$@" |
+  sed -E 's/[^/A-Za-z0-9._-]$//' | sort -u)
+if [ -z "$urls" ]; then
+  echo "check-mirrors: found no mirror links in $*" >&2
+  exit 1
+fi
+
+failed=0
+for url in $urls; do
+  if curl --silent --fail --location --retry 3 --max-time 30 --output /dev/null "$url"; then
+    echo "ok   $url"
+  else
+    echo "FAIL $url" >&2
+    failed=1
+  fi
+done
+exit "$failed"

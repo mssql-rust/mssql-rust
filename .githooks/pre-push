@@ -8,6 +8,9 @@
 #   full    Run bin/ci-local --full
 #   off     Skip hook (or use git push --no-verify)
 #
+# The checks run on the working tree, so a push of any commit other than HEAD
+# is refused.
+#
 # Other environment variables:
 #   CI_PRE_PUSH_NO_CACHE=1   Ignore existing stamp and re-run checks
 #   CI_PRE_PUSH_DRY_RUN=1    Print planned mode/scope and exit 0
@@ -98,6 +101,14 @@ git ls-files --others --exclude-standard -z >"$tmp_dir/untracked"
   printf 'refs:\n%s\n' "$pushed_refs" | sort
   head=$(git rev-parse --verify HEAD)
   printf 'head=%s\n' "$head"
+  # A run that skipped the live suite must not stand in for one with a server
+  # configured. Only the digest of the whole state is kept.
+  for setting in MSSQL_TEST_CONNECTION_STRING MSSQL_TEST_URL \
+    MSSQL_TEST_STRICT_CONNECTION_STRING MSSQL_REQUIRE_NATIVE_TYPES \
+    MSSQL_TEST_INSTANCE MSSQL_TEST_WINDOWS_USER MSSQL_TEST_WINDOWS_PASSWORD; do
+    eval "value=\${$setting-}"
+    printf '%s=%s\n' "$setting" "$value"
+  done
   git diff --binary --no-ext-diff --no-textconv HEAD --
   TRACK_TASKS="$tasks_tracked" perl -MDigest::SHA -0ne '
     chomp;
@@ -126,6 +137,19 @@ if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
   fi
   exit 0
 fi
+
+# The gates read the working tree, so they can only vouch for the checked-out
+# commit. Refuse any other one, whatever an earlier stamp says.
+while read -r local_ref local_sha; do
+  [ -n "$local_sha" ] || continue
+  commit=$(git rev-parse --verify --quiet "$local_sha^{commit}") || commit=""
+  if [ "$commit" != "$head" ]; then
+    echo "pre-push: $local_ref is not HEAD, so the gates cannot test it. Check it out and push again, or skip once with git push --no-verify." >&2
+    exit 1
+  fi
+done <<EOF
+$pushed_refs
+EOF
 
 if [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp" ]; then
   stamped_fp=""

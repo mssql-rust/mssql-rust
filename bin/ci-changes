@@ -169,6 +169,8 @@ while IFS= read -r p; do
       docs=true
       ;;
     rust-toolchain.toml | mssql/rust-toolchain.toml | mssql/Cargo.toml | mssql/Cargo.lock)
+      # doc-checks compares SECURITY.md with the crate's version.
+      [ "$p" != mssql/Cargo.toml ] || docs=true
       rust=true
       crate_mssql=1
       crate_runtimes_macro=1

@@ -39,13 +39,23 @@ sh scripts/llvm-cov-live.sh                       # coverage incl. the live suit
 
 For a performance-sensitive change, run `-- --save-baseline before` on the
 base commit and `-- --baseline before` on the change. Coverage baseline
-(2026-11-17): 46.6% offline and 71.9% live, on Azure SQL Edge.
+(2026-12-29, CI run
+[`52616385563`](https://github.com/mssql-rust/mssql-rust/actions/runs/52616385563),
+live suite, production code): 99.08% of lines on SQL Server 2022 and 99.10%
+on 2025, and 99.29% of functions on both. CI's gate is 99% of each (see
+[the test coverage spec](../../mssql/spec/test-coverage/index.md)). No
+current offline figure is recorded.
 
 ## MSRV check (what CI's `msrv` job runs)
 
 ```sh
 cargo +1.99 check --all-targets --workspace
 ```
+
+CI also compiles the features the default build leaves out, so repeat the
+command with `--features=all`, with
+`--no-default-features --features=rustls,tds73` and with
+`--no-default-features --features=vendored-openssl,tds73`.
 
 `1.99` is the value currently pinned in `Cargo.toml`'s
 `[workspace.package] rust-version` — read that file for the current number

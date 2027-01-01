@@ -432,4 +432,153 @@ MSSQL_TEST_URL=url MSSQL_TEST_CONNECTION_STRING=fixture bash "$msrv_repo/bin/mak
 assert_eq 2 "$(grep -Fxc 'live=fixture' "$CALLS")" "MSRV must prefer the explicit connection string"
 assert_eq 2 "$(grep -Fxc 'test --workspace' "$CALLS")" "MSRV with live env must run full workspace tests for both toolchains"
 
+# The hook's gates read the working tree, so it must refuse to vouch for a
+# commit that is not HEAD (audit 2026-12-31 D-7).
+unset MSSQL_TEST_CONNECTION_STRING MSSQL_TEST_URL MSSQL_TEST_STRICT_CONNECTION_STRING MSSQL_REQUIRE_NATIVE_TYPES
+broken=$(git commit-tree "HEAD^{tree}" -p HEAD -m broken)
+git branch broken "$broken"
+calls_before=$(wc -l <"$push_log" | tr -d ' ')
+for refspec in broken "HEAD~1:refs/heads/older"; do
+  if CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=smoke \
+    git push "$TMP/mirror1.git" "$refspec" >"$TMP/log" 2>&1; then
+    fail "pre-push accepted $refspec, which is not the checked-out commit"
+  else
+    grep -q 'not HEAD' "$TMP/log" || fail "refusal of $refspec did not say why: $(cat "$TMP/log")"
+  fi
+done
+assert_eq "$calls_before" "$(wc -l <"$push_log" | tr -d ' ')" "gates must not run for a commit they cannot test"
+# An annotated tag of HEAD is HEAD.
+git tag -a v-head -m v-head
+CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" CI_PRE_PUSH_MODE=smoke \
+  git push "$TMP/mirror1.git" v-head >"$TMP/log" 2>&1 || fail "pre-push refused an annotated tag of HEAD"
+
+# A stamp from a run without a server must not satisfy a run with one (D-17).
+head_sha=$(git rev-parse HEAD)
+full_hook() {
+  printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$head_sha" |
+    CI_PRE_PUSH_MODE=full CI_PRE_PUSH_RUNNER="$TMP/fake-runner.sh" .githooks/pre-push origin >/dev/null 2>&1
+}
+calls() { wc -l <"$push_log" | tr -d ' '; }
+full_hook
+n=$(calls)
+full_hook
+assert_eq "$n" "$(calls)" "an unchanged full run must reuse the stamp"
+for setting in MSSQL_TEST_CONNECTION_STRING MSSQL_TEST_URL MSSQL_TEST_STRICT_CONNECTION_STRING MSSQL_REQUIRE_NATIVE_TYPES; do
+  n=$(calls)
+  export "$setting=1"
+  full_hook
+  unset "$setting"
+  assert_eq $((n + 1)) "$(calls)" "setting $setting must invalidate the stamp"
+done
+
+# Without python3 no document is checked, so doc-checks must not pass (D-18).
+mkdir "$TMP/nopython"
+for tool in sh bash env git dirname tr grep paste mkdir mktemp date cat tail rm sed cp awk perl; do
+  ln -s "$(command -v "$tool")" "$TMP/nopython/$tool"
+done
+printf '[gone](missing.md)\n' >spec/broken.md
+if printf 'spec/broken.md\n' |
+  PATH="$TMP/nopython" CI_LOCAL_SKIP_SELF_TEST=1 bin/ci-local --changed-stdin >"$TMP/log" 2>&1; then
+  fail "doc-checks passed without python3"
+else
+  grep -q python3 "$TMP/log" || fail "doc-checks did not name python3: $(cat "$TMP/log")"
+fi
+rm spec/broken.md
+
+# SECURITY.md must name the crate's current major version (D-10). A version
+# bump touches only Cargo.toml, so that change must run doc-checks too.
+printf '[package]\nname = "mssql"\nversion = "6.0.0"\n' >mssql/Cargo.toml
+printf 'The latest major version (currently 5.x).\n' >SECURITY.md
+if printf 'mssql/Cargo.toml\n' | bin/ci-local --changed-stdin >"$TMP/log" 2>&1; then
+  fail "doc-checks accepted a stale supported version in SECURITY.md"
+fi
+printf 'No version here.\n' >SECURITY.md
+if printf 'SECURITY.md\n' | bin/ci-local --changed-stdin >"$TMP/log" 2>&1; then
+  fail "doc-checks accepted SECURITY.md without a supported version"
+fi
+printf 'The latest major version (currently 6.x).\n' >SECURITY.md
+printf 'mssql/Cargo.toml\n' | bin/ci-local --changed-stdin >"$TMP/log" 2>&1 ||
+  fail "doc-checks rejected the current supported version"
+rm mssql/Cargo.toml SECURITY.md
+
+# Production code after a test-only import is still scanned (D-19).
+for import in 'use a::b;' 'pub use a::b;' 'pub(crate) use a::b;' 'pub(super) mod b;' \
+  'pub(crate) use a::{
+    b,
+};'; do
+  printf '#[cfg(test)]\n%s\nfn production() {\n    1u8.wrapping_add(1);\n}\n' "$import" >arithmetic.rs
+  if python3 "$ROOT/mssql/scripts/check-arithmetic.py" arithmetic.rs >"$TMP/log" 2>&1; then
+    fail "arithmetic scan stopped at test-only '$import'"
+  else
+    grep -q 'forbids wrapping_add' "$TMP/log" || fail "arithmetic scan failed oddly after '$import': $(cat "$TMP/log")"
+  fi
+done
+
+# The mismatch check fails closed when it cannot read LLVM's report (D-20).
+mismatches() {
+  printf '%s\n' "$@" >mismatch.log
+  sh "$ROOT/mssql/scripts/check-coverage-mismatches.sh" mismatch.log >"$TMP/log" 2>&1
+}
+known="hash-mismatch: No profile record found for '_RNvNtNtNtCs6PJSxa1B2OM_5tokio4sync4mpsc5block11start_index' with hash = 0x0"
+total='TOTAL  100  0  100.00%'
+mismatches "$total" || fail "rejected a report without mismatches"
+mismatches 'warning: 1 functions have mismatched data' "$known" \
+  'InstantiationGroup: rejects_a_mismatched_key with size = 1' "$total" || fail "rejected the reviewed mismatch"
+: >mismatch.log
+if sh "$ROOT/mssql/scripts/check-coverage-mismatches.sh" mismatch.log >"$TMP/log" 2>&1; then
+  fail "accepted an empty LLVM report"
+fi
+if mismatches 'warning: 1 function record is stale' "stale: ${known#hash-mismatch: }" "$total"; then
+  fail "accepted reworded LLVM diagnostics"
+fi
+if mismatches 'warning: 1 functions have mismatched data' "$total"; then
+  fail "accepted a mismatch without its record"
+fi
+if mismatches "$known" "$total"; then
+  fail "accepted an uncounted mismatch record"
+fi
+
+# publish.yml refuses a commit whose Cargo tests run did not succeed (D-24).
+awk '
+  /- name: Require successful Cargo tests/ { step = 1 }
+  step && /run: \|/ { body = 1; match($0, /^ */); base = RLENGTH; next }
+  body {
+    if ($0 !~ /^ *$/) { match($0, /^ */); if (RLENGTH <= base) exit }
+    print substr($0, base + 3)
+  }
+' "$ROOT/.github/workflows/publish.yml" >"$TMP/require-tests.sh"
+[ -s "$TMP/require-tests.sh" ] || fail "publish.yml does not require successful Cargo tests"
+grep -q '^      actions: read' "$ROOT/.github/workflows/publish.yml" || fail "publish.yml cannot read workflow runs"
+cat >"$TMP/fakebin/gh" <<'SH'
+#!/bin/sh
+echo "$*" >>"$CALLS"
+[ "$FAKE_RUNS" = error ] && exit 1
+echo "$FAKE_RUNS"
+SH
+chmod +x "$TMP/fakebin/gh"
+require_tests() {
+  : >"$CALLS"
+  FAKE_RUNS="$1" GITHUB_REPOSITORY=owner/repo bash -eo pipefail "$TMP/require-tests.sh" >"$TMP/log" 2>&1
+}
+if [ -s "$TMP/require-tests.sh" ]; then
+  require_tests 1 || fail "publish refused a tested commit: $(cat "$TMP/log")"
+  for query in "repos/owner/repo/actions/workflows/test.yml/runs?" "head_sha=$(git rev-parse HEAD)" \
+    'event=push' 'branch=main' 'status=success'; do
+    grep -Fq "$query" "$CALLS" || fail "publish did not ask for $query"
+  done
+  for runs in 0 '' error; do
+    if require_tests "$runs"; then
+      fail "publish accepted an untested commit (runs='$runs')"
+    fi
+  done
+fi
+
+# The MSRV job compiles the features its default build leaves out (D-22).
+sed -n '/^  msrv:/,/^  cargo-test-linux:/p' "$ROOT/.github/workflows/test.yml" >"$TMP/msrv-job"
+for features in '--features=all' '--no-default-features --features=rustls,tds73' \
+  '--no-default-features --features=vendored-openssl,tds73'; do
+  grep -Fxq "          cargo check --all-targets --workspace $features" "$TMP/msrv-job" ||
+    fail "MSRV job does not check $features"
+done
+
 echo "OK: all bin/test-ci-local checks passed"

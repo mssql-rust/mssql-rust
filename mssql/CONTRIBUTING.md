@@ -177,6 +177,11 @@ MSRV, that job will fail. Check locally with:
 cargo +<msrv-version> check --all-targets --workspace
 ```
 
+CI also compiles the features the default build leaves out, so repeat the
+command with `--features=all`, with
+`--no-default-features --features=rustls,tds73` and with
+`--no-default-features --features=vendored-openssl,tds73`.
+
 ## Commits and pull requests
 
 - Favor small, focused commits over large, sweeping ones — this mirrors the

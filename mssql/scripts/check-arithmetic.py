@@ -6,6 +6,8 @@ from pathlib import Path
 
 FORBIDDEN = re.compile(r"\b(?:saturating|wrapping|overflowing)_\w+\b")
 TEST = re.compile(r"^( *)#\[cfg\(\s*(?:all\(\s*)?test\s*[,)]", re.MULTILINE)
+# A test item without a body, such as `mod tests;` or `pub(crate) use ...;`.
+ONE_LINE = re.compile(r"(?:pub(?:\([a-z]+\))? )?(?:mod|use) .*;\s*$")
 
 
 def violations(source):
@@ -19,9 +21,9 @@ def violations(source):
             indent = tests.get(offset)
         offset += len(line)
         if indent is not None:
-            if line.rstrip() == indent + "}" or (
-                line.startswith((indent + "mod ", indent + "use "))
-                and line.rstrip().endswith(";")
+            # `};` closes a `use` group that rustfmt wrapped.
+            if line.rstrip() in (indent + "}", indent + "};") or (
+                line.startswith(indent) and ONE_LINE.match(line, len(indent))
             ):
                 indent = None
             continue

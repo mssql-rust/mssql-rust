@@ -69,7 +69,10 @@ and its [trusted publishing run](https://github.com/mssql-rust/mssql-rust/action
    the Cargo tests workflow for the same SHA before publishing.
 6. **Tag the verified commit** with an annotated tag, for example
    `git tag -a vX.Y.Z -m "mssql X.Y.Z" <sha>`. Push the tag to origin.
-7. **Publish** with `gh workflow run publish.yml --ref vX.Y.Z`. Check
+7. **Publish** with `gh workflow run publish.yml --ref vX.Y.Z`. The workflow
+   refuses unless the Cargo tests push run on `main` succeeded for the tagged
+   SHA. A push of several commits gets a run for its last one only, and a
+   commit outside that workflow's path filters gets none. Check
    that the run uses the tagged SHA. Wait for both jobs and verify the
    version on crates.io.
 8. **Publish the GitHub Release** for the existing tag with the title

@@ -4,6 +4,9 @@
 #
 #   ./docker/test-server.sh up      # build, start, wait until it accepts connections
 #   ./docker/test-server.sh down    # stop and remove
+#
+# A server that stops by itself, or with the machine, stays until `down`, so
+# its log can still be read.
 #   ./docker/test-server.sh logs    # follow the server log
 #
 # Then:
@@ -124,7 +127,9 @@ case "${1:-up}" in
     cidfile="$startup_dir/cid"
     trap cleanup_startup EXIT
     trap 'exit 1' HUP INT TERM
-    "$ENGINE" run -d --rm --cidfile "$cidfile" ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
+    # No --rm: the engine would delete a crashed server's log before
+    # wait_until_ready prints it. cleanup_startup removes a failed start.
+    "$ENGINE" run -d --cidfile "$cidfile" ${PLATFORM[@]+"${PLATFORM[@]}"} --name "$NAME" \
       --label io.mssql-rust.test-server=true \
       --label "io.mssql-rust.image=$IMAGE" \
       --label "io.mssql-rust.port=$PORT" \

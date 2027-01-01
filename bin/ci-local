@@ -181,8 +181,11 @@ live_conn_str() {
 
 gate_doc_checks() {
   cd "$ROOT" || return 1
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - "$ROOT" <<'PY' || return 1
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "doc-checks: python3 not found, so no document can be checked" >&2
+    return 1
+  fi
+  python3 - "$ROOT" <<'PY' || return 1
 import os, re, subprocess, sys
 
 root = sys.argv[1]
@@ -216,6 +219,16 @@ for directory in ("mssql", "mssql-rust.github.io/static"):
         if os.path.isfile(f) and os.path.getsize(f) >= 40000:
             errors.append(f"{f}: must be smaller than 40,000 bytes")
 
+# The security policy names the supported major; a release must move it.
+if os.path.isfile("SECURITY.md") and os.path.isfile("mssql/Cargo.toml"):
+    with open("mssql/Cargo.toml", encoding="utf-8") as fh:
+        crate = re.search(r'^version\s*=\s*"(\d+)\.', fh.read(), re.M)
+    with open("SECURITY.md", encoding="utf-8") as fh:
+        policy = re.search(r'currently\s+(\d+)\.x', fh.read())
+    if not crate or not policy or crate.group(1) != policy.group(1):
+        expected = f"currently {crate.group(1)}.x" if crate else "a version in mssql/Cargo.toml"
+        errors.append(f"SECURITY.md: supported version must match mssql/Cargo.toml (expected '{expected}')")
+
 for f in sorted(files):
     if f.startswith("spec/tests/") and os.path.getsize(f) >= 40960:
         errors.append(f"{f}: exceeds 40 KB ({os.path.getsize(f)} bytes)")
@@ -248,7 +261,6 @@ if errors:
     sys.exit(1)
 print(f"doc-checks: verified {len(files)} markdown files (0 broken links, 0 .local hostnames)")
 PY
-  fi
 
   for s in "$ROOT"/bin/* "$ROOT"/.githooks/*; do
     [ -f "$s" ] || continue

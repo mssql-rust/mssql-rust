@@ -9,7 +9,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY follow RFC 2119 and RF
 - Keep everyday local iteration (`--smoke` and `--changed`) fast and free of live SQL Server dependencies.
 - Never weaken compiler/lint/safety guards (`-D warnings`, `overflow-checks = true`, `retries = 0`, MSRV checks, or live SQL Server CI gates).
 - Skip Rust/Cargo work completely (`rust=false`, zero Cargo invocations) when a change touches only documentation, specs, or the static site.
-- Deduplicate `git push` verification across all four `origin` push mirrors (GitHub, GitLab, Codefloe, Codeberg) using a git-dir stamp file.
+- Deduplicate `git push` verification across the `origin` push mirrors (GitHub, GitLab, Codefloe) using a git-dir stamp file.
 
 ## Requirements
 
@@ -21,10 +21,11 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY follow RFC 2119 and RF
 - **OPT-2. Change classification (`bin/ci-changes`).** `bin/ci-changes` MUST be an executable POSIX `sh` script supporting `--stdin`, `--base REF`, default working-tree + untracked inspection, and `--format=env|human`.
   - Root untracked `tasks.md` MUST be excluded by default unless tracked or explicitly named (`--include-tasks-md` or `--stdin`).
   - Changes MUST be classified into `rust` (`mssql/*` non-doc files, `rust-toolchain.toml`), `crates` (`mssql`, `runtimes-macro`, `rustls-provider`, `fuzz`), `docs`, `site`, `scripts`, and `ci`.
+  - `mssql/Cargo.toml` MUST also count as `docs`, so a version bump runs `doc-checks`.
   - Docs-only and site-only changes MUST emit `rust=false` and trigger zero Cargo invocations.
   - A missing base or failed Git diff MUST stop classification with a nonzero exit.
 - **OPT-3. Tiered local CI (`bin/ci-local`).** `bin/ci-local` MUST be an executable POSIX `sh` script supporting `--smoke` (default), `--changed [BASE]`, `--fast`, `--full`, `--list`, `--keep-going`, `--fail-fast`, `CARGO_NEXTEST=0`, and clean-room `kache`/wrapper sanitization unless `CI_KEEP_CACHE=1`.
-  - `--smoke`: cheap-first fail-fast — `doc-checks` (relative Markdown link validation, `.local` hostname guard, size limits, shell syntax), `ci-local-tests` (`bin/test-ci-local`), `cargo fmt --check`, single-pass `cargo clippy --workspace --all-targets --features=all -- -D warnings`, and `cargo nextest run --profile smoke --lib` (fallback `cargo test --lib`), with no live SQL Server required.
+  - `--smoke`: cheap-first fail-fast — `doc-checks` (relative Markdown link validation, `.local` hostname guard, size limits, the major version in `SECURITY.md` against `mssql/Cargo.toml`, shell syntax; it MUST fail without `python3`), `ci-local-tests` (`bin/test-ci-local`), `cargo fmt --check`, single-pass `cargo clippy --workspace --all-targets --features=all -- -D warnings`, and `cargo nextest run --profile smoke --lib` (fallback `cargo test --lib`), with no live SQL Server required.
   - `--fast`: adds the CI clippy feature matrix (`default`, `rustls-no-provider,tds73`, `all`, `--all-features`), `--lib` unit test matrix (`default`, `all`, `--no-default-features`), DB-free integration tests (`tls_trust_native`, `test_server_script`, `serde_tests`, `tls_local`, `tls_trust_native_system_roots`, and `tests/rustls-provider/Cargo.toml` across all provider features), DB-free doctests (or full doctests when live SQL Server env is configured), and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --all-features`.
   - `--full`: adds `mssql-rust.github.io/` `npm run check && npm run build` (when `node_modules` and `npm` are present; otherwise `SKIP`) and the live SQL Server test + doctest suite when `MSSQL_TEST_URL` or `MSSQL_TEST_CONNECTION_STRING` is set (otherwise cleanly `SKIP`).
   - Each gate MUST fail if any command fails. `--keep-going` continues to later gates and MUST preserve the failing result.
@@ -32,9 +33,11 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY follow RFC 2119 and RF
 - **OPT-4. Pre-push hook and mirror deduplication (`.githooks/pre-push`, `bin/install-hooks`).**
   - `bin/install-hooks` MUST configure `git config core.hooksPath .githooks`.
   - `.githooks/pre-push` MUST support `CI_PRE_PUSH_MODE=smoke|changed|fast|full|off` (default `smoke`), `CI_PRE_PUSH_NO_CACHE=1`, and `CI_PRE_PUSH_DRY_RUN=1`.
-  - Deduplication MUST store the verified state fingerprint in `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so pushing the same commit to all four `origin` mirrors executes checks once and skips the remaining three mirrors.
+  - Deduplication MUST store the verified state fingerprint in `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so pushing the same commit to every `origin` mirror executes checks once and skips the other mirrors.
   - Fingerprinting MUST inspect tracked changes and relevant untracked files while ignoring untracked `tasks.md` so an untracked `tasks.md` never breaks or invalidates the hook.
   - In changed mode the fingerprint MUST include the required checks and crates so a narrower run cannot satisfy a wider one.
+  - The fingerprint MUST include the live SQL Server settings, so a run that skipped the live suite cannot satisfy one with a server configured.
+  - The gates test the working tree. A push of a commit other than `HEAD` MUST be refused.
 - **OPT-5. Self-tests (`bin/test-ci-local`) and `Makefile`.**
   - `bin/test-ci-local` MUST verify `bin/ci-changes`, `bin/ci-local --list`, docs-only zero-Cargo skipping, and isolated temporary-repository 4-mirror `git push` stamp deduplication.
   - `Makefile` MUST expose `.PHONY` targets `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, and `install-hooks`.

@@ -125,6 +125,9 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.name }}
         run: |
           cargo check --all-targets --workspace
+          cargo check --all-targets --workspace --features=all
+          cargo check --all-targets --workspace --no-default-features --features=rustls,tds73
+          cargo check --all-targets --workspace --no-default-features --features=vendored-openssl,tds73
           cargo check --lib --no-default-features --features=rustls-no-provider,tds73
           cargo check --manifest-path tests/rustls-provider/Cargo.toml --tests
 

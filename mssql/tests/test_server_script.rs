@@ -59,6 +59,15 @@ case "${1:-}" in
     echo "${FAKE_BINDING:-127.0.0.1:1433}"
     ;;
   logs)
+    # An engine drops an `--rm` container, log and all, when it exits.
+    if [ "${FAKE_FAILURE:-}" = crash ]; then
+      if [ -f "$dir/auto-removed" ]; then
+        echo "Error: no such container" >&2
+        exit 1
+      fi
+      echo "sqlservr: fatal startup error"
+      exit 0
+    fi
     if [ "${FAKE_FAILURE:-}" != readiness ]; then
       echo "SQL Server is now ready for client connections"
     fi
@@ -73,7 +82,8 @@ case "${1:-}" in
   run)
     if [ "${FAKE_FAILURE:-}" = collision ]; then exit 125; fi
     while [ "$#" -gt 0 ]; do
-      if [ "$1" = --cidfile ]; then printf 'new-id' > "$2"; break; fi
+      if [ "$1" = --rm ]; then touch "$dir/auto-removed"; fi
+      if [ "$1" = --cidfile ]; then printf 'new-id' > "$2"; fi
       shift
     done
     if [ "${FAKE_FAILURE:-}" = start ]; then exit 125; fi
@@ -165,7 +175,7 @@ fn unoccupied_name_creates_labeled_container_without_rm() {
     assert!(!calls.iter().any(|c| c.starts_with("rm ")), "{calls:?}");
     assert!(calls.iter().any(|c| c.starts_with("build ")), "{calls:?}");
     let run_call = calls.iter().find(|c| c.starts_with("run ")).unwrap();
-    assert!(run_call.contains(" --rm "), "{run_call}");
+    assert!(!run_call.contains(" --rm "), "{run_call}");
     assert!(run_call.contains("--label io.mssql-rust.test-server=true"));
     assert!(run_call.contains("--label io.mssql-rust.image=mssql-2025"));
     assert!(run_call.contains("--label io.mssql-rust.port=1435"));
@@ -205,6 +215,20 @@ fn failed_startup_only_removes_the_container_created_by_this_run() {
             assert_eq!(removals, ["rm -f -v new-id"], "{calls:?}");
         }
     }
+}
+
+#[test]
+fn startup_crash_prints_the_server_log_before_removing_the_container() {
+    let fake = FakeEngine::new(None, "false");
+    let up = fake.run("up", &[("FAKE_FAILURE", "crash")]);
+    assert!(!up.status.success());
+    let stdout = String::from_utf8_lossy(&up.stdout);
+    assert!(
+        stdout.contains("sqlservr: fatal startup error"),
+        "stdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    assert!(fake.calls().iter().any(|c| c == "rm -f -v new-id"));
 }
 
 #[test]

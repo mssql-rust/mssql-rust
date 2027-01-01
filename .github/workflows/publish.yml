@@ -5,22 +5,24 @@ name: Publish to crates.io
 # release-checklist.md), so this never fires from a tag push or a
 # GitHub Release. A maintainer runs it by hand from the Actions tab,
 # after confirming Unreleased is ready and the full verification
-# matrix (including the live-database legs test.yml runs, which this
-# workflow does not repeat) is green for the commit being published.
+# matrix is green for the commit being published. The live-database
+# legs run in test.yml, not here: this workflow refuses a commit whose
+# push run of it has not succeeded.
 on:
   workflow_dispatch:
 
 jobs:
   # A fast, non-live-database safety net — not a replacement for
-  # test.yml's full matrix, which the operator is expected to have
-  # already checked green for this commit before dispatching this
-  # workflow.
+  # test.yml's full matrix, whose success for this commit is required
+  # first.
   verify:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: mssql
     permissions:
+      # To look up the "Cargo tests" run for this commit.
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
@@ -34,6 +36,19 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           if [ -z "$version" ] || [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
             echo "::error::Dispatched from $GITHUB_REF, but Cargo.toml says version '$version'."
+            exit 1
+          fi
+      # Only a push run on main counts: a pull request run tests a merge
+      # commit, not this one. Anything but a count above zero refuses.
+      - name: Require successful Cargo tests for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$sha&event=push&branch=main&status=success" --jq .total_count)"
+          if ! [ "$runs" -gt 0 ]; then
+            echo "::error::No successful 'Cargo tests' push run for $sha. Push it to main, wait for that workflow to pass, then dispatch again."
             exit 1
           fi
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
