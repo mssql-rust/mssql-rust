@@ -9,6 +9,7 @@ where
     T: Iterator<Item = I>,
     I: Display,
 {
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     fn join(mut self, sep: &str) -> String {
         let (lower_bound, _) = self.size_hint();
         let mut out = String::with_capacity(sep.len() * lower_bound);

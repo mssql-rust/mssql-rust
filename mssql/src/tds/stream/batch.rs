@@ -71,6 +71,8 @@ impl BatchDone {
     /// The statement ended with an error (DONE_ERROR). The error itself
     /// arrives as a [`BatchItem::Error`] before this.
     pub fn is_error(&self) -> bool {
+        // A response with this bit and no ERROR token before it ends the
+        // stream in an error instead.
         self.status.contains(DoneStatus::Error)
     }
 

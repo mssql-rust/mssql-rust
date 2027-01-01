@@ -424,6 +424,7 @@ pub(crate) fn fallible<'a, T>(
 /// the fields are bounded (hour < 24, minute and second < 60, nanosecond <
 /// 10^9), so the sum is below 86 400 * 10^9, far inside u64.
 #[cfg(feature = "time")]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 pub(crate) fn nanos_of_day(hour: u8, minute: u8, second: u8, nanosecond: u32) -> u64 {
     u64::from(hour) * 3_600_000_000_000
         + u64::from(minute) * 60_000_000_000

@@ -100,6 +100,7 @@ impl AuthMethod {
         all(docsrs, feature = "docs"),
         doc(cfg(any(all(windows, feature = "winauth"), all(unix, feature = "sspi-rs"))))
     )]
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub fn windows(user: impl AsRef<str>, password: impl ToString) -> Self {
         let (domain, user) = match user.as_ref().find('\\') {
             Some(idx) => (Some(&user.as_ref()[..idx]), &user.as_ref()[idx + 1..]),

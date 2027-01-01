@@ -77,22 +77,24 @@ async fn connect_addr(builder: &Config, mut addr: SocketAddr) -> crate::Result<T
         let mut buf = vec![0u8; 4096];
 
         let socket = UdpSocket::bind(&local_bind).await?;
-        socket.send_to(&msg, &addr).await?;
+        // Connected, the socket takes datagrams from the address asked and
+        // from no other. SSRP has no authentication of its own.
+        socket.connect(addr).await?;
 
         let timeout = Duration::from_millis(1000);
+        let failed = |e: io::Error| {
+            if super::is_unreachable(e.kind()) {
+                super::no_answer(instance_name, builder.get_port())
+            } else {
+                e.into()
+            }
+        };
 
+        socket.send(&msg).await.map_err(failed)?;
         let len = time::timeout(timeout, socket.recv(&mut buf))
-            .map_err(|_: Elapsed| {
-                crate::error::Error::Conversion(
-                    format!(
-                        "SQL browser timeout during resolving instance {}. Please check if browser is running in port {} and does the instance exist.",
-                        instance_name,
-                        builder.get_port(),
-                    )
-                    .into(),
-                )
-            })
-            .await??;
+            .map_err(|_: Elapsed| super::no_answer(instance_name, builder.get_port()))
+            .await?
+            .map_err(failed)?;
 
         let port = super::get_port_from_sql_browser_reply(buf, len, instance_name)?;
         tracing::event!(Level::TRACE, "Found port `{}` from SQL Browser", port);
@@ -101,5 +103,8 @@ async fn connect_addr(builder: &Config, mut addr: SocketAddr) -> crate::Result<T
 
     let stream = TcpStream::connect(addr).await?;
     stream.set_nodelay(true)?;
+    if builder.instance_name.is_some() {
+        builder.resolved_port.set(addr.port());
+    }
     Ok(stream)
 }

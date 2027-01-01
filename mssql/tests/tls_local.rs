@@ -151,6 +151,8 @@ async fn default_provider_negotiates_the_post_quantum_hybrid() {
                 .field("monotonic_counter.mssql.tls.handshakes")
                 .is_some()
             {
+                // TLS lifecycle events are DEBUG (LOG-5).
+                assert_eq!(*event.metadata().level(), tracing::Level::DEBUG);
                 event.record(
                     &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
                         if field.name() != "message" {

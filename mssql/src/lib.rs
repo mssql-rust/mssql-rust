@@ -302,7 +302,7 @@
 //! additionally accepts [`SqlBulkCopyOptions`] (`TABLOCK`, `KEEP_NULLS`,
 //! `CHECK_CONSTRAINTS`, `FIRE_TRIGGERS`, preserving identity values) and an
 //! `ORDER` hint for rows that already arrive sorted — see
-//! `examples/bulk-insert-with-options.rs` and [`Client::column_metadata`]
+//! `examples/bulk_insert_with_options.rs` and [`Client::column_metadata`]
 //! for inspecting a table's columns ahead of time.
 //!
 //! # Other features
@@ -330,6 +330,10 @@
 // `#[expect(clippy::as_conversions, reason = "RCA-EXC-n: ...")]`.
 #![deny(clippy::as_conversions)]
 #![cfg_attr(test, allow(clippy::as_conversions))]
+// spec/rust-checked-arithmetic RCA-ENF-3: unchecked arithmetic is denied in
+// production code. A function not yet converted carries its own `allow`; an
+// `allow` on a module would extend to the modules under it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![doc(test(attr(deny(rust_2018_idioms, warnings))))]
 #![doc(test(attr(allow(unused_extern_crates, unused_variables))))]
 
@@ -413,6 +417,7 @@ pub(crate) fn get_driver_version() -> u64 {
 /// remaining part must be a plain decimal number of at most 255, and there may
 /// be at most six parts; anything else panics, which in the compile-time
 /// evaluation of [`get_driver_version`] is a build error.
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 const fn pack_version(version: &str) -> u64 {
     let bytes = version.as_bytes();
 

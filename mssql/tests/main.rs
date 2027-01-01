@@ -21,6 +21,17 @@ mod tls_trust_support;
 const LOCAL_SQL_LOGIN: &str =
     "server=tcp:localhost,1433;user=SA;password=<YourStrong@Passw0rd>;TrustServerCertificate=true";
 
+/// Says that a test returned early and checked nothing. libtest still counts
+/// it as passed and captures `eprintln!`, so this writes to stderr directly,
+/// where the line shows in every run's log.
+fn skipped(reason: impl std::fmt::Display) {
+    use std::io::Write;
+
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("?");
+    let _ = writeln!(std::io::stderr(), "SKIPPED {test}: {reason}");
+}
+
 mod attention;
 mod batch;
 mod bulk;

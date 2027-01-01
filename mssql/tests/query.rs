@@ -3706,7 +3706,7 @@ where
     // (error 10347). The full SQL Server images in CI can.
     let row = match rows {
         Err(e) if e.code() == Some(10347) => {
-            eprintln!("skipping: this server has no CLR ({e})");
+            crate::skipped(format_args!("this server has no CLR ({e})"));
             return Ok(());
         }
         other => other?.unwrap(),

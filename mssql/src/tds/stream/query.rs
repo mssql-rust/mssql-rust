@@ -110,6 +110,7 @@ where
 {
     type Item = crate::Result<Row>;
 
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
 

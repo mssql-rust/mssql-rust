@@ -2,8 +2,8 @@ use crate::tds::codec::TokenSspi;
 use crate::{
     client::Connection,
     tds::codec::{
-        TokenColMetaData, TokenDone, TokenEnvChange, TokenError, TokenFeatureExtAck, TokenInfo,
-        TokenLoginAck, TokenOrder, TokenReturnValue, TokenRow,
+        DoneStatus, TokenColMetaData, TokenDone, TokenEnvChange, TokenError, TokenFeatureExtAck,
+        TokenInfo, TokenLoginAck, TokenOrder, TokenReturnValue, TokenRow,
     },
     Error, SqlReadBytes, TokenType,
 };
@@ -187,21 +187,40 @@ where
         Ok(ReceivedToken::Order(order))
     }
 
+    /// A DONE token that reports a failure the server never described. The
+    /// statement's results are to be discarded, so this must not read as
+    /// success. MS-TDS only says an ERROR token SHOULD come first.
+    fn check_done(&self, done: &TokenDone) -> crate::Result<()> {
+        let failed = done
+            .status()
+            .intersects(DoneStatus::Error | DoneStatus::SrvError);
+
+        if failed && self.last_error.is_none() {
+            return Err(Error::Protocol(
+                "the server reported that the statement failed, but sent no error message".into(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn get_done_value(&mut self) -> crate::Result<ReceivedToken> {
         let done = TokenDone::decode(self.conn).await?;
         event!(Level::TRACE, "{}", done);
+        self.check_done(&done)?;
         Ok(ReceivedToken::Done(done))
     }
 
     async fn get_done_proc_value(&mut self) -> crate::Result<ReceivedToken> {
         let done = TokenDone::decode(self.conn).await?;
         event!(Level::TRACE, "{}", done);
+        self.check_done(&done)?;
         Ok(ReceivedToken::DoneProc(done))
     }
 
     async fn get_done_in_proc_value(&mut self) -> crate::Result<ReceivedToken> {
         let done = TokenDone::decode(self.conn).await?;
         event!(Level::TRACE, "{}", done);
+        self.check_done(&done)?;
         Ok(ReceivedToken::DoneInProc(done))
     }
 

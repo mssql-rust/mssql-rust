@@ -228,6 +228,34 @@ async fn a_server_error_is_an_item_not_an_err() -> mssql::Result<()> {
 /// Upstream Tiberius #485: SQL Server cuts long ERROR and PRINT (INFO)
 /// messages at a fixed UTF-16 code-unit boundary, which can split a surrogate
 /// pair. The error code and rows after PRINT must not be lost.
+/// A failed DONE with no ERROR token before it is an error. Errors the server
+/// handled itself, and messages that aren't errors, must still succeed.
+#[tokio::test]
+async fn errors_handled_by_the_server_do_not_fail_the_statement() -> mssql::Result<()> {
+    let mut conn = connect().await?;
+
+    conn.simple_query("CREATE PROCEDURE #raise AS SELECT 1/0;")
+        .await?
+        .into_results()
+        .await?;
+    for sql in [
+        "BEGIN TRY SELECT 1/0; END TRY BEGIN CATCH END CATCH",
+        "BEGIN TRY RAISERROR('boom', 16, 1); END TRY BEGIN CATCH SELECT 1; END CATCH",
+        "BEGIN TRY EXEC #raise; END TRY BEGIN CATCH END CATCH",
+        "BEGIN TRY THROW 50000, 'boom', 1; END TRY BEGIN CATCH END CATCH; SELECT 1",
+        "RAISERROR('note', 10, 1)",
+    ] {
+        conn.simple_query(sql).await?.into_results().await?;
+        conn.execute(sql, &[]).await?;
+    }
+
+    // One that nobody handled still arrives as the server's error.
+    let err = conn.execute("EXEC #raise", &[]).await.unwrap_err();
+    assert!(matches!(err, mssql::error::Error::Server(_)), "{err:?}");
+
+    still_usable(&mut conn).await
+}
+
 #[tokio::test]
 async fn truncated_surrogate_pair_in_error_and_print_messages() -> mssql::Result<()> {
     let mut conn = connect().await?;

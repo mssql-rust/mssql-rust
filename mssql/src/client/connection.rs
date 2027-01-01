@@ -369,6 +369,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.send_inner(header, item, true).await
     }
 
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     async fn send_inner<E>(
         &mut self,
         mut header: PacketHeader,
@@ -426,6 +427,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// on its own schedule.
     ///
     /// [`send`]: #method.send
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     async fn send_sensitive_login(
         &mut self,
         mut header: PacketHeader,
@@ -2129,6 +2131,47 @@ mod timeout_tests {
         let mut connection = incoming_connection(&payload);
         let result = crate::ExecuteResult::new(&mut connection).await.unwrap();
         assert_eq!(&[1, 0], result.rows_affected());
+    }
+
+    fn done_token(status: u16) -> Vec<u8> {
+        let mut done = vec![TokenType::Done as u8];
+        done.extend_from_slice(&status.to_le_bytes());
+        done.extend_from_slice(&0u16.to_le_bytes());
+        done.extend_from_slice(&0u64.to_le_bytes());
+        done
+    }
+
+    #[tokio::test]
+    async fn a_failed_done_without_an_error_token_is_an_error() {
+        // DONE_ERROR and DONE_SRVERROR; MS-TDS only says an ERROR token
+        // SHOULD precede them.
+        for status in [0x02u16, 0x100] {
+            let done = done_token(status);
+
+            let mut connection = incoming_connection(&done);
+            let result = crate::ExecuteResult::new(&mut connection).await;
+            assert!(
+                matches!(result, Err(crate::Error::Protocol(_))),
+                "{result:?}"
+            );
+
+            let mut connection = incoming_connection(&done);
+            let result = TokenStream::new(&mut connection).flush_done().await;
+            assert!(
+                matches!(result, Err(crate::Error::Protocol(_))),
+                "{result:?}"
+            );
+
+            let mut connection = incoming_connection(&done);
+            let result = TokenStream::new(&mut connection)
+                .into_query_stream()
+                .into_results()
+                .await;
+            assert!(
+                matches!(result, Err(crate::Error::Protocol(_))),
+                "{result:?}"
+            );
+        }
     }
 
     #[tokio::test]

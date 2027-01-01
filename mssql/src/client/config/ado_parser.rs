@@ -52,6 +52,7 @@ pub(crate) fn parse(input: &str) -> Result<AdoNetString, &'static str> {
 /// Parses an ADO.NET connection string, storing each pair under
 /// `canonical_key` of its lower-cased key. On failure returns a terse reason the
 /// caller turns into a hinted [`crate::Error`].
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 pub(crate) fn parse_keyed(
     input: &str,
     canonical_key: fn(String) -> String,
@@ -182,6 +183,7 @@ pub(crate) fn parse_keyed(
 
 /// After a closing quote or brace, only whitespace may precede the next `;` or
 /// the end of the string; anything else is reported with `err`.
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn skip_trailing(b: &[u8], i: &mut usize, err: &'static str) -> Result<(), &'static str> {
     while *i < b.len() && b[*i] != b';' {
         if !b[*i].is_ascii_whitespace() {

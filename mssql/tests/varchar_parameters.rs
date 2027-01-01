@@ -266,7 +266,7 @@ async fn varchar_in_utf8_database_with_and_without_negotiation() -> mssql::Resul
         .await?
         .is_none()
     {
-        eprintln!("skipping: this server has no {UTF8} collation");
+        crate::skipped(format_args!("this server has no {UTF8} collation"));
         return Ok(());
     }
     let text = "中文😀";

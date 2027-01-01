@@ -36,6 +36,7 @@ fn from_days(days: i64, start_year: i32) -> crate::Result<Date> {
 }
 
 #[inline]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn from_nanos(nanos: u64) -> crate::Result<Time> {
     if nanos >= 86_400 * 1_000_000_000 {
         return Err(out_of_range("time of day"));
@@ -62,6 +63,7 @@ fn from_sec_fragments(sec_fragments: u64) -> crate::Result<Time> {
 }
 
 #[inline]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn to_days(date: Date, start_year: i32) -> i64 {
     (date - Date::from_calendar_date(start_year, Month::January, 1).unwrap()).whole_days()
 }

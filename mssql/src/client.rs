@@ -1316,6 +1316,7 @@ fn column_by_name<'a, T>(name: &str, columns: &'a [(String, T)]) -> Option<&'a T
 /// doubled, and the catalog is bracket-quoted, so a caller-supplied name
 /// cannot break out of either. Before SQL Server 2008 the procedure is
 /// `sp_tablecollations_90`.
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn table_collations_sql(table: &str, version: codec::FeatureLevel) -> String {
     let parts = split_multipart_identifier(table);
     let part = |from_end: usize| {
@@ -1399,6 +1400,7 @@ fn table_collations_sql(table: &str, version: codec::FeatureLevel) -> String {
 /// Ported from upstream Tiberius (tiberius-rs/tiberius 7a86677 / 3f47d87).
 /// Fork change: `$` is also allowed, since T-SQL identifiers may contain it
 /// (e.g. `t$1`).
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn validate_sql_identifier(what: &str, ident: &str) -> crate::Result<()> {
     if ident.chars().any(|c| c.is_ascii_control()) {
         return Err(crate::Error::BulkInput(

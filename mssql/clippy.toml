@@ -2,8 +2,10 @@
 #
 # Not included on purpose: `Option::unwrap_or_default` (this crate uses it on
 # strings and vectors, which is fine; RCA-NONE-2 recovery with `unwrap_or` and
-# its relatives is allowed) and the deny-level arithmetic, indexing and unwrap
-# lints (RCA-ENF-3: enabled one module at a time as each is converted).
+# its relatives is allowed) and the deny-level indexing and unwrap lints
+# (RCA-ENF-3: enabled as the code is converted). `arithmetic_side_effects` is
+# denied in src/lib.rs; grep for "RCA-ENF-3: not yet converted" to find the
+# functions still to do.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

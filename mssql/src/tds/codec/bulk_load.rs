@@ -99,6 +99,7 @@ where
     /// This method must be called after sending all the data to flush all
     /// pending data and to get the server actually to store the rows to the
     /// table.
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub async fn finalize(mut self) -> crate::Result<ExecuteResult> {
         self.connection.ensure_not_poisoned()?;
         TokenDone::default().encode(&mut self.buf)?;
@@ -127,6 +128,7 @@ where
         ExecuteResult::new(self.connection).await
     }
 
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     async fn write_packets(&mut self) -> crate::Result<()> {
         let packet_size = self.connection.context().payload_size()?;
 

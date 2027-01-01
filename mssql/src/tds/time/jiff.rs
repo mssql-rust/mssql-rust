@@ -73,11 +73,13 @@ fn from_mins(mins: u32) -> crate::Result<civil::Time> {
 }
 
 #[inline]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn to_days(date: civil::Date, start_year: i16) -> i64 {
     i64::from((date - civil::date(start_year, 1, 1)).get_days())
 }
 
 #[inline]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn to_nanos(time: civil::Time) -> u64 {
     // jiff's hour, minute, second and sub-second nanosecond are never
     // negative (`unsigned_abs` is the identity there), and the total is

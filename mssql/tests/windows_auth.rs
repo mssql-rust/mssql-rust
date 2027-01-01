@@ -33,7 +33,7 @@ async fn connect_as(user: &str, password: &str) -> mssql::Result<Client> {
 #[tokio::test]
 async fn a_named_account_logs_in() -> mssql::Result<()> {
     let Some((user, password)) = account() else {
-        eprintln!("skipping: MSSQL_TEST_WINDOWS_USER/PASSWORD are not set");
+        crate::skipped("MSSQL_TEST_WINDOWS_USER/PASSWORD are not set");
         return Ok(());
     };
     let mut conn = connect_as(&user, &password).await?;
@@ -59,7 +59,7 @@ async fn a_named_account_logs_in() -> mssql::Result<()> {
 #[tokio::test]
 async fn a_wrong_password_is_a_login_failure() -> mssql::Result<()> {
     let Some((user, _)) = account() else {
-        eprintln!("skipping: MSSQL_TEST_WINDOWS_USER/PASSWORD are not set");
+        crate::skipped("MSSQL_TEST_WINDOWS_USER/PASSWORD are not set");
         return Ok(());
     };
     let Err(err) = connect_as(&user, "certainly-not-the-password").await else {

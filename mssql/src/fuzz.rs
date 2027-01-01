@@ -36,6 +36,7 @@ pub fn decode_token_stream(data: &[u8]) {
 }
 
 /// `data` as TABULAR RESULT packets, the last one marked end of message.
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn frame(data: &[u8]) -> Vec<u8> {
     let mut chunks: Vec<&[u8]> = data.chunks(PAYLOAD_PER_PACKET).collect();
     if chunks.is_empty() {

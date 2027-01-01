@@ -14,6 +14,45 @@ forward.
 
 ## Unreleased
 
+### Changed (breaking)
+
+- A JDBC string whose `serverName`, `portNumber` or `instanceName` properties
+  disagree with each other or with the URL now fails to parse. These
+  properties were ignored.
+
+### Security
+
+- A SQL Server Browser reply is now accepted only from the address that was
+  queried, and only if it names the requested instance. Any host could answer
+  before, and choose the port to connect to. A Browser that replies from a
+  different address, as a multi-homed or clustered server may, now times out:
+  give the port in the `Config` instead.
+
+### Fixed
+
+- A statement that the server reports as failed, without sending an error
+  message, is now an error. It looked like success.
+- JDBC strings can name the server with the `serverName`, `portNumber` and
+  `instanceName` properties, and a warning counts the ignored ones.
+- A connection string with both an instance name and a port connects to the
+  port without asking SQL Server Browser.
+- The default service principal name for integrated authentication uses the
+  port that SQL Server Browser returned, instead of 1433.
+- `varchar` data with SQL collation sort order 201 is decoded as code page 949
+  (Korean), not 950.
+- A string parameter over 1 GiB is declared as `nvarchar(max)`. It was declared
+  as `ntext(max)`, which is not a type.
+- With `native-tls` or `vendored-openssl`, a CA certificate bundle that is cut
+  off in a certificate is an error. The certificates before the cut were used.
+
+### Changed
+
+- The event reporting each rustls handshake is at `DEBUG` level, not `INFO`.
+- docs.rs now documents the `rustls` settings.
+- `once_cell` is no longer a dependency of the library.
+- `docker/test-server.sh` keeps a server that stops by itself until `down`, so
+  that its log can be read.
+
 ## Version 6.0.0
 
 Released 2026-12-31.

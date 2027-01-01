@@ -313,6 +313,7 @@ fn windows_high(encoding: &'static Encoding) -> Option<&'static [char; 128]> {
     }
 }
 
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn decode_single_byte(bytes: &[u8], high: &[char; 128]) -> String {
     bytes
         .iter()
@@ -646,13 +647,14 @@ pub fn sortid_to_encoding(sort_id: u8) -> Option<&'static Encoding> {
         186 => Some(encoding_rs::WINDOWS_1252),
         // CP 932
         192 | 193 | 200 => Some(encoding_rs::SHIFT_JIS),
+        // CP949
         194 => Some(encoding_rs::EUC_KR),
         195 => Some(encoding_rs::EUC_KR),
+        201 => Some(encoding_rs::EUC_KR),
         // CP950
         196 | 197 | 202 => Some(encoding_rs::BIG5),
         // CP936
         198 | 199 | 203 => Some(encoding_rs::GBK),
-        201 => Some(encoding_rs::BIG5),
         204 => Some(encoding_rs::WINDOWS_874),
         205 => Some(encoding_rs::WINDOWS_874),
         206 => Some(encoding_rs::WINDOWS_874),
@@ -851,7 +853,7 @@ mod codec_tests {
     fn cp949_korean_and_private_use_boundaries() {
         let bytes = b"\x80\x81\x41\xc7\xd1\xc9\xa1\xc9\xfe\xfe\xa1\xfe\xfe\xff";
         let text = "\u{80}갂한\u{e000}\u{e05d}\u{e05e}\u{e0bb}\u{f8f7}";
-        for (lcid, sort) in [(0x0412, 0), (0, 194), (0, 195)] {
+        for (lcid, sort) in [(0x0412, 0), (0, 194), (0, 195), (0, 201)] {
             let collation = Collation::new(lcid, sort);
             assert_eq!(collation.to_string(), "CP949");
             let codec = collation.codec().unwrap();
@@ -875,7 +877,6 @@ mod codec_tests {
             (0x1404, 0),
             (0, 196),
             (0, 197),
-            (0, 201),
             (0, 202),
         ] {
             let collation = Collation::new(lcid, sort);

@@ -219,6 +219,7 @@ where
 
 /// A variant's numeric value: one sign byte, then a 4/8/12/16-byte
 /// little-endian magnitude, with no leading length byte (unlike a column).
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 async fn decode_numeric<R>(
     src: &mut R,
     data_len: usize,

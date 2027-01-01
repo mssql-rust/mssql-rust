@@ -40,8 +40,6 @@ pub(crate) use bytes_mut_with_type_info::BytesMutWithTypeInfo;
 use std::borrow::{BorrowMut, Cow};
 use uuid::Uuid;
 
-const MAX_NVARCHAR_SIZE: usize = 1 << 30;
-
 /// Upper bound on one PLP (`(max)`) or legacy LOB value. SQL Server's limit for
 /// `varchar(max)`/`varbinary(max)` is 2^31 - 1 bytes; an "unknown length" PLP
 /// value has no chunk-count limit on the wire, so without this cap a hostile
@@ -140,14 +138,6 @@ fn lob_length(bytes: usize, ty: &'static str) -> crate::Result<u32> {
     })
 }
 
-fn long_string_type_name(byte_len: usize) -> &'static str {
-    if byte_len <= MAX_NVARCHAR_SIZE {
-        "nvarchar(max)"
-    } else {
-        "ntext(max)"
-    }
-}
-
 impl<'a> ColumnData<'a> {
     /// A [`ColumnData::Invalid`] carrying the message of a failed conversion.
     #[cfg(any(feature = "jiff", feature = "time"))]
@@ -188,7 +178,7 @@ impl<'a> ColumnData<'a> {
             ColumnData::Bit(_) => "bit".into(),
             ColumnData::String(None) => "nvarchar(4000)".into(),
             ColumnData::String(Some(s)) if fits_nvarchar_4000(s) => "nvarchar(4000)".into(),
-            ColumnData::String(Some(s)) => long_string_type_name(s.len()).into(),
+            ColumnData::String(Some(_)) => "nvarchar(max)".into(),
             ColumnData::Guid(_) => "uniqueidentifier".into(),
             ColumnData::Binary(Some(ref b)) if b.len() <= 8000 => "varbinary(8000)".into(),
             ColumnData::Binary(_) => "varbinary(max)".into(),
@@ -381,6 +371,7 @@ pub(crate) fn reject_invalid_values<'v, 'a: 'v>(
 }
 
 impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     fn encode(self, dst: &mut BytesMutWithTypeInfo<'a>) -> crate::Result<()> {
         self.check_temporal_input(dst.type_info().is_some())?;
         let value = match dst.type_info() {
@@ -1676,7 +1667,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_text_requires_a_collation_and_very_long_strings_use_ntext() {
+    fn legacy_text_requires_a_collation_and_very_long_strings_use_nvarchar_max() {
         let ty = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Text, 100, None));
         let mut bytes = BytesMut::new();
         let error = ColumnData::String(Some(Cow::Borrowed("text")))
@@ -1697,15 +1688,6 @@ mod tests {
             "nvarchar(max)",
             ColumnData::String(Some(Cow::Owned("x".repeat(4001)))).type_name()
         );
-        for (len, expected) in [
-            (4001, "nvarchar(max)"),
-            (MAX_NVARCHAR_SIZE - 1, "nvarchar(max)"),
-            (MAX_NVARCHAR_SIZE, "nvarchar(max)"),
-            (MAX_NVARCHAR_SIZE + 1, "ntext(max)"),
-            (usize::MAX, "ntext(max)"),
-        ] {
-            assert_eq!(expected, long_string_type_name(len), "byte_len={len}");
-        }
     }
     use crate::sql_read_bytes::test_utils::IntoSqlReadBytes;
     use crate::tds::Collation;

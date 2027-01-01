@@ -15,7 +15,7 @@ impl FromStr for JdbcConfig {
 
         // The properties arrive unordered, so two spellings of one setting
         // have no last one to prefer.
-        for group in super::KEYWORD_GROUPS {
+        for group in super::KEYWORD_GROUPS.iter().chain(SERVER_PROPERTIES) {
             let mut values = group
                 .iter()
                 .filter_map(|name| config.properties().get(*name));
@@ -36,19 +36,86 @@ impl FromStr for JdbcConfig {
     }
 }
 
+/// The properties that name the server, as an alternative to the URL's own
+/// `host\instance:port`.
+const SERVER_NAME: &[&str] = &["servername", "server"];
+const PORT_NUMBER: &[&str] = &["portnumber", "port"];
+const INSTANCE_NAME: &[&str] = &["instancename"];
+const SERVER_PROPERTIES: &[&[&str]] = &[SERVER_NAME, PORT_NUMBER, INSTANCE_NAME];
+
+impl JdbcConfig {
+    /// How many properties have no effect. A count, not the names, as for ADO.
+    pub(crate) fn ignored_keywords(&self) -> usize {
+        self.dict()
+            .keys()
+            .filter(|key| {
+                !super::KEYWORD_GROUPS
+                    .iter()
+                    .chain(SERVER_PROPERTIES)
+                    .any(|group| group.contains(&key.as_str()))
+            })
+            .count()
+    }
+}
+
+/// The one value two places give for a part of the server's address. They
+/// may repeat each other, but choosing between different ones would be a guess.
+fn agreed(what: &str, a: Option<String>, b: Option<String>) -> crate::Result<Option<String>> {
+    match (a, b) {
+        (Some(a), Some(b)) if !a.eq_ignore_ascii_case(&b) => Err(Error::Conversion(
+            format!("Connection string: conflicting values for the server's {what}").into(),
+        )),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
 impl ConfigString for JdbcConfig {
     fn dict(&self) -> &std::collections::HashMap<String, String> {
         self.config.properties()
     }
 
     fn server(&self) -> crate::Result<ServerDefinition> {
-        let def = ServerDefinition {
-            host: self.config.server_name().map(|s| s.to_string()),
-            port: self.config.port(),
-            instance: self.config.instance_name().map(|s| s.to_string()),
+        let property = self.keyword(SERVER_NAME);
+        let (named_host, named_instance) = match property.map(|name| name.split_once('\\')) {
+            Some(Some((host, instance))) => (Some(host.to_owned()), Some(instance.to_owned())),
+            _ => (property.cloned(), None),
         };
 
-        Ok(def)
+        let host = agreed(
+            "name",
+            self.config.server_name().map(str::to_owned),
+            named_host,
+        )?;
+        let instance = agreed(
+            "instance",
+            self.config.instance_name().map(str::to_owned),
+            named_instance,
+        )?;
+        let instance = agreed("instance", instance, self.keyword(INSTANCE_NAME).cloned())?;
+
+        let named_port = self
+            .keyword(PORT_NUMBER)
+            .map(|port| {
+                port.parse::<std::num::NonZeroU16>().map_err(|_| {
+                    Error::Conversion(
+                        "Connection string: `portNumber` must be a number in 1..=65535".into(),
+                    )
+                })
+            })
+            .transpose()?
+            .map(std::num::NonZeroU16::get);
+        let port = agreed(
+            "port",
+            self.config.port().map(|port| port.to_string()),
+            named_port.map(|port| port.to_string()),
+        )?
+        .and_then(|_| self.config.port().or(named_port));
+
+        Ok(ServerDefinition {
+            host,
+            port,
+            instance,
+        })
     }
 }
 
@@ -113,6 +180,15 @@ mod tests {
         assert_eq!(Some(666), server.port);
         assert_eq!(Some("TIBERIUS".to_string()), server.instance);
 
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_properties_are_counted() -> crate::Result<()> {
+        let jdbc: JdbcConfig =
+            "jdbc:sqlserver://db;loginTimeout=5;packetSize=8000;database=x;serverName=db"
+                .parse()?;
+        assert_eq!(jdbc.ignored_keywords(), 2);
         Ok(())
     }
 

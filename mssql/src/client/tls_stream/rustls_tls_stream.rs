@@ -43,6 +43,7 @@ fn native_root_store() -> RootCertStore {
     platform_roots(rustls_native_certs::load_native_certs())
 }
 
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 fn platform_roots(loaded: rustls_native_certs::CertificateResult) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     let mut valid_count = 0;
@@ -462,7 +463,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
             .negotiated_key_exchange_group()
             .map(|g| g.name());
         event!(
-            Level::INFO,
+            Level::DEBUG,
             monotonic_counter.mssql.tls.handshakes = 1_u64,
             tls.key_exchange_group = ?group,
             "TLS handshake complete"

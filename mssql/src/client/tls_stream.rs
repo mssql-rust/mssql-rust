@@ -174,6 +174,7 @@ pub(crate) mod client_hello {
     not(feature = "rustls-no-provider"),
     any(feature = "native-tls", feature = "vendored-openssl")
 ))]
+#[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
 pub(crate) fn split_pem_certs(bundle: &[u8]) -> impl Iterator<Item = &[u8]> {
     const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
     const END: &[u8] = b"-----END CERTIFICATE-----";
@@ -241,14 +242,27 @@ pub(crate) fn load_ca_certs(trust: &crate::client::TrustConfig) -> crate::Result
     use crate::client::TrustConfig;
     use crate::error::{Error, IoErrorKind};
 
-    let pem_blocks =
-        |buf: &[u8]| -> Vec<Vec<u8>> { split_pem_certs(buf).map(<[u8]>::to_vec).collect() };
+    // A certificate cut off before its end marker must not be dropped in
+    // silence: that would trust fewer authorities than the bundle names.
+    let pem_blocks = |buf: &[u8]| -> crate::Result<Vec<Vec<u8>>> {
+        const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
+        let blocks: Vec<Vec<u8>> = split_pem_certs(buf).map(<[u8]>::to_vec).collect();
+        let begun = buf.windows(BEGIN.len()).filter(|w| *w == BEGIN).count();
+
+        if begun != blocks.len() {
+            return Err(Error::Io {
+                kind: IoErrorKind::InvalidInput,
+                message: "CA certificate bundle holds a certificate with no end marker".to_string(),
+            });
+        }
+        Ok(blocks)
+    };
 
     let (path, only) = match trust {
         TrustConfig::CaCertificateLocation(path) => (path, false),
         TrustConfig::CaCertificateOnly(path) => (path, true),
         TrustConfig::CaCertificateBundle(bundle) | TrustConfig::CaCertificateBundleOnly(bundle) => {
-            let blocks = pem_blocks(bundle);
+            let blocks = pem_blocks(bundle)?;
             if blocks.is_empty() {
                 return Err(Error::Io {
                     kind: IoErrorKind::InvalidInput,
@@ -275,7 +289,7 @@ pub(crate) fn load_ca_certs(trust: &crate::client::TrustConfig) -> crate::Result
         .unwrap_or_default();
     let (blocks, encoding) = match ext.as_str() {
         // Every certificate in a PEM file is used.
-        "pem" | "crt" => (pem_blocks(&buf), CaCertEncoding::Pem),
+        "pem" | "crt" => (pem_blocks(&buf)?, CaCertEncoding::Pem),
         // A DER file holds exactly one certificate.
         "der" => (vec![buf], CaCertEncoding::Der),
         _ => {
@@ -311,6 +325,22 @@ mod split_pem_certs_tests {
 
     const ONE: &str = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
     const TWO: &str = "-----BEGIN CERTIFICATE-----\nBBBB\n-----END CERTIFICATE-----\n";
+
+    #[test]
+    fn a_bundle_cut_off_in_a_certificate_is_an_error() {
+        use crate::client::TrustConfig;
+
+        for cut in [
+            format!("{ONE}-----BEGIN CERTIFICATE-----\nBBBB\n"),
+            format!("{ONE}-----BEGIN CERTIFICATE-----\nBBBB\n-----END CERTI"),
+            format!("-----BEGIN CERTIFICATE-----\nBBBB\n{ONE}"),
+        ] {
+            let trust = TrustConfig::CaCertificateBundle(cut.clone().into_bytes());
+            assert!(super::load_ca_certs(&trust).is_err(), "{cut}");
+        }
+        let trust = TrustConfig::CaCertificateBundle(format!("{ONE}{TWO}").into_bytes());
+        assert!(super::load_ca_certs(&trust).is_ok());
+    }
 
     #[test]
     fn empty_bundle_yields_nothing() {

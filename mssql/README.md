@@ -251,10 +251,11 @@ The encryption levels can be set when connecting to the database — see
 `trust_cert()` would otherwise defeat the protection Strict mode is for.
 
 With rustls, a completed handshake emits the tracing counter
-`monotonic_counter.mssql.tls.handshakes` at INFO. The
+`monotonic_counter.mssql.tls.handshakes` at DEBUG. The
 `tls.key_exchange_group` field distinguishes hybrid and classical groups.
 It is `None` when rustls reports no group. The event omits peer addresses
-and credentials. Collect it with a tracing subscriber that supports metrics.
+and credentials. Collect it with a tracing subscriber that supports metrics
+and lets DEBUG events from `mssql` through.
 Run `sh scripts/check-dependencies.sh` to compare the resolved all-target
 production graph with the [dependency inventory](scripts/dependency-inventory.txt).
 
@@ -289,7 +290,7 @@ With the `integrated-auth-gssapi` feature enabled, the crate requires the GSSAPI
   * [Arch](https://www.archlinux.org/packages/core/x86_64/krb5/)
   * [Debian](https://tracker.debian.org/pkg/krb5) (you need the -dev packages to build)
   * [Ubuntu](https://packages.ubuntu.com/bionic-updates/libkrb5-dev)
-  * NixOS: Run `nix-shell shell.nix` on the repository root.
+  * NixOS: Run `nix develop` in the `mssql` directory, which has the `flake.nix`.
   * Mac: as of version `0.4.2` the [libgssapi](https://crates.io/crates/libgssapi) crate used for this feature now uses Apple's [GSS Framework](https://developer.apple.com/documentation/gss?language=objc) which ships with MacOS 10.14+.
 
 Additionally, your runtime system will need to be trusted by and configured for the Active Directory domain your SQL Server is part of. In particular, you'll need to be able to get a valid TGT for your identity, via `kinit` or a keytab. This setup varies by environment and OS, but your friendly network/system administrator should be able to help figure out the specifics.

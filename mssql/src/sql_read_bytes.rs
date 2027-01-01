@@ -91,6 +91,7 @@ mod readers {
             {
                 type Output = io::Result<String>;
 
+                #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
                 fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
                     let mut me = self.project();
 

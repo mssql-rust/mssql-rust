@@ -70,12 +70,14 @@ impl Numeric {
     }
 
     /// Extract the decimal part.
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub fn dec_part(self) -> i128 {
         let scale = self.pow_scale();
         self.value - (self.value / scale) * scale
     }
 
     /// Extract the integer part.
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub fn int_part(self) -> i128 {
         self.value / self.pow_scale()
     }
@@ -100,6 +102,7 @@ impl Numeric {
     }
 
     /// The smallest precision that holds the value at its current scale.
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub fn precision(self) -> u8 {
         let mut result = 0;
         let mut n = self.int_part();
@@ -409,46 +412,18 @@ mod decimal {
     #[cfg(feature = "tds73")]
     to_sql!(self_,
             Decimal: (ColumnData::Numeric, {
-                let unpacked = self_.unpack();
-
-                // Three 32-bit words laid out as a 96-bit magnitude (a bit
-                // field, RCA-BIT-2).
-                let mut value = (i128::from(unpacked.hi) << 64)
-                    | (i128::from(unpacked.mid) << 32)
-                    | i128::from(unpacked.lo);
-
-                if self_.is_sign_negative() {
-                    // Proven bound (RCA-EXC-2): value < 2^96, so negation
-                    // cannot overflow.
-                    value = -value;
-                }
-
                 // `Decimal`'s scale is at most 28, so its low byte is the scale.
                 let [scale, ..] = self_.scale().to_le_bytes();
-                Numeric::new_with_scale(value, scale)
+                Numeric::new_with_scale(self_.mantissa(), scale)
             });
     );
 
     #[cfg(feature = "tds73")]
     into_sql!(self_,
             Decimal: (ColumnData::Numeric, {
-                let unpacked = self_.unpack();
-
-                // Three 32-bit words laid out as a 96-bit magnitude (a bit
-                // field, RCA-BIT-2).
-                let mut value = (i128::from(unpacked.hi) << 64)
-                    | (i128::from(unpacked.mid) << 32)
-                    | i128::from(unpacked.lo);
-
-                if self_.is_sign_negative() {
-                    // Proven bound (RCA-EXC-2): value < 2^96, so negation
-                    // cannot overflow.
-                    value = -value;
-                }
-
                 // `Decimal`'s scale is at most 28, so its low byte is the scale.
                 let [scale, ..] = self_.scale().to_le_bytes();
-                Numeric::new_with_scale(value, scale)
+                Numeric::new_with_scale(self_.mantissa(), scale)
             });
     );
 }

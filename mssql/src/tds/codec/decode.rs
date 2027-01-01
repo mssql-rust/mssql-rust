@@ -14,6 +14,7 @@ impl Decoder for PacketCodec {
     type Item = Packet;
     type Error = Error;
 
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
         if src.len() < HEADER_BYTES {
             src.reserve(HEADER_BYTES);

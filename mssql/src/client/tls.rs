@@ -187,6 +187,7 @@ impl<S> TlsPreloginWrapper<S> {
     feature = "vendored-openssl"
 ))]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncRead for TlsPreloginWrapper<S> {
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut task::Context<'_>,

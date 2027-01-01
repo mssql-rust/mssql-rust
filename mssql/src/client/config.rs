@@ -4,6 +4,7 @@ mod jdbc;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use super::AuthMethod;
 use crate::EncryptionLevel;
@@ -79,6 +80,7 @@ pub struct Config {
     pub(crate) port: Option<u16>,
     pub(crate) database: Option<String>,
     pub(crate) instance_name: Option<String>,
+    pub(crate) resolved_port: ResolvedPort,
     pub(crate) application_name: Option<String>,
     pub(crate) client_name: Option<String>,
     pub(crate) encryption: EncryptionLevel,
@@ -154,6 +156,7 @@ impl Default for Config {
             port: None,
             database: None,
             instance_name: None,
+            resolved_port: ResolvedPort::default(),
             application_name: None,
             client_name: None,
             #[cfg(any(
@@ -216,6 +219,7 @@ impl Config {
     ///
     /// - Defaults to `localhost`.
     pub fn host(&mut self, host: impl ToString) {
+        self.resolved_port = ResolvedPort::default();
         self.host = Some(host.to_string());
     }
 
@@ -223,6 +227,7 @@ impl Config {
     ///
     /// - Defaults to `1433`.
     pub fn port(&mut self, port: u16) {
+        self.resolved_port = ResolvedPort::default();
         self.port = Some(port);
     }
 
@@ -250,6 +255,7 @@ impl Config {
     ///
     /// - Defaults to no name specified.
     pub fn instance_name(&mut self, name: impl ToString) {
+        self.resolved_port = ResolvedPort::default();
         self.instance_name = Some(name.to_string());
     }
 
@@ -799,7 +805,10 @@ impl Config {
     ///
     /// - Returns [`Error::Conversion`](crate::Error::Conversion) for an
     ///   empty or blank value, or one containing a NUL character.
-    /// - Defaults to `MSSQLSvc/{host}:{port}`.
+    /// - Defaults to `MSSQLSvc/{host}:{port}`. For a named instance, the
+    ///   port is the one SQL Browser gave
+    ///   [`SqlBrowser::connect_named`](crate::SqlBrowser), when you connect
+    ///   with it.
     ///
     /// [`AuthMethod::Integrated`]: crate::AuthMethod
     /// [`AuthMethod::windows`]: crate::AuthMethod
@@ -829,7 +838,12 @@ impl Config {
     pub(crate) fn spn(&self) -> String {
         match &self.service_principal_name {
             Some(spn) => spn.clone(),
-            None => format!("MSSQLSvc/{}:{}", self.get_host(), self.get_port()),
+            // With a named instance, `get_port` is SQL Browser's port; the
+            // server listens where Browser said.
+            None => {
+                let port = self.resolved_port.get().unwrap_or_else(|| self.get_port());
+                format!("MSSQLSvc/{}:{}", self.get_host(), port)
+            }
         }
     }
 
@@ -865,7 +879,7 @@ impl Config {
     ///
     /// |Parameter|Allowed values|Description|
     /// |--------|--------|--------|
-    /// |`server`, `data source`, `address`, `addr`, `network address`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`|
+    /// |`server`, `data source`, `address`, `addr`, `network address`|`<string>`|The name or network address of the instance of SQL Server to which to connect. The port number can be specified after the server name. The correct form of this parameter is either `tcp:host,port` or `tcp:host\\instance`. With `tcp:host\\instance,port` the client connects to that port and doesn't ask SQL Browser.|
     /// |`IntegratedSecurity`, `Integrated Security`, `Trusted_Connection`|`true`,`false`,`yes`,`no`,`SSPI`|True requires a supported Windows or Kerberos backend. Omit or set false for SQL authentication.|
     /// |`Authentication`|`SqlPassword`,`Sql Password`,`NotSpecified`|Any other value is an error. `SqlPassword` can't be combined with integrated security. For Entra ID, set [`AuthMethod::aad_token`] instead.|
     /// |`uid`,`username`,`user`,`user id`|`<string>`|The SQL Server login account.|
@@ -916,26 +930,22 @@ impl Config {
     /// [ADO.NET connection string]: https://docs.microsoft.com/en-us/dotnet/framework/data/adonet/connection-strings
     pub fn from_ado_string(s: &str) -> crate::Result<Self> {
         let ado: AdoNetConfig = s.parse()?;
-        let ignored = ado.ignored_keywords();
-        if ignored > 0 {
-            tracing::event!(
-                tracing::Level::WARN,
-                ignored,
-                "The connection string has keywords this crate doesn't support; they have no effect"
-            );
-        }
+        warn_about_ignored_keywords(ado.ignored_keywords());
         Self::from_config_string(ado)
     }
 
     /// Creates a new `Config` from a [JDBC connection string].
     ///
-    /// See [`from_ado_string`] method for supported parameters. Unlike there,
-    /// giving different values to two spellings of one setting is an error.
+    /// See [`from_ado_string`] method for supported parameters. The server is
+    /// named in the URL (`jdbc:sqlserver://host\instance:port`) or by the
+    /// properties `serverName` (`server`), `instanceName` and `portNumber`
+    /// (`port`). Different values for one setting are an error.
     ///
     /// [JDBC connection string]: https://docs.microsoft.com/en-us/sql/connect/jdbc/building-the-connection-url?view=sql-server-ver15
     /// [`from_ado_string`]: #method.from_ado_string
     pub fn from_jdbc_string(s: &str) -> crate::Result<Self> {
         let jdbc: JdbcConfig = s.parse()?;
+        warn_about_ignored_keywords(jdbc.ignored_keywords());
         Self::from_config_string(jdbc)
     }
 
@@ -953,8 +963,13 @@ impl Config {
             builder.validate_port()?;
         }
 
+        // A port in a connection string is the SQL Server's, so SQL Browser
+        // isn't needed. (`Config::port` with `Config::instance_name` is
+        // different: there the port is SQL Browser's own.)
         if let Some(instance) = server.instance {
-            builder.instance_name(instance);
+            if server.port.is_none() {
+                builder.instance_name(instance);
+            }
         }
 
         builder.authentication(s.authentication()?);
@@ -1293,6 +1308,39 @@ impl ConfigBuilder {
     }
 }
 
+/// The TCP port SQL Browser gave for the named instance, or zero before
+/// `connect_named` has found one. Atomic because `connect_named` borrows the
+/// `Config`.
+#[derive(Debug, Default)]
+pub(crate) struct ResolvedPort(AtomicU16);
+
+impl ResolvedPort {
+    #[cfg(any(feature = "sql-browser-tokio", feature = "sql-browser-smol"))]
+    pub(crate) fn set(&self, port: u16) {
+        self.0.store(port, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<u16> {
+        Some(self.0.load(Ordering::Relaxed)).filter(|port| *port != 0)
+    }
+}
+
+impl Clone for ResolvedPort {
+    fn clone(&self) -> Self {
+        Self(AtomicU16::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+fn warn_about_ignored_keywords(ignored: usize) {
+    if ignored > 0 {
+        tracing::event!(
+            tracing::Level::WARN,
+            ignored,
+            "The connection string has keywords this crate doesn't support; they have no effect"
+        );
+    }
+}
+
 pub(crate) struct ServerDefinition {
     host: Option<String>,
     port: Option<u16>,
@@ -1545,6 +1593,62 @@ mod tests {
 
     // December 31 audit, D-1: the first spelling in a fixed list used to win,
     // so an appended `Trust Server Certificate=false` left validation off.
+    #[test]
+    fn a_port_in_a_connection_string_is_the_servers_port() -> crate::Result<()> {
+        // With both, the client connects to the port; SQL Browser isn't asked.
+        let configs = [
+            Config::from_ado_string("server=tcp:db\\SALES,1500")?,
+            Config::from_jdbc_string("jdbc:sqlserver://db\\SALES:1500")?,
+            Config::from_jdbc_string("jdbc:sqlserver://db\\SALES;portNumber=1500")?,
+        ];
+        for config in configs {
+            assert_eq!("db:1500", config.get_addr());
+            assert_eq!(config.instance_name, None);
+            assert_eq!(config.spn(), "MSSQLSvc/db:1500");
+        }
+
+        // Without a port, the instance is looked up.
+        let config = Config::from_ado_string("server=tcp:db\\SALES")?;
+        assert_eq!(config.instance_name.as_deref(), Some("SALES"));
+        assert_eq!("db:1434", config.get_addr());
+        Ok(())
+    }
+
+    #[test]
+    fn jdbc_server_properties_name_the_server() -> crate::Result<()> {
+        let config = Config::from_jdbc_string(
+            "jdbc:sqlserver://;serverName=prod-db;portNumber=1444;user=u;password=p",
+        )?;
+        assert_eq!("prod-db:1444", config.get_addr());
+
+        let config = Config::from_jdbc_string("jdbc:sqlserver://;server=prod-db;port=1444")?;
+        assert_eq!("prod-db:1444", config.get_addr());
+
+        let config =
+            Config::from_jdbc_string("jdbc:sqlserver://;serverName=db;instanceName=SALES")?;
+        assert_eq!(config.instance_name.as_deref(), Some("SALES"));
+        let config = Config::from_jdbc_string("jdbc:sqlserver://;serverName={db\\SALES}")?;
+        assert_eq!(config.instance_name.as_deref(), Some("SALES"));
+        assert_eq!("db:1434", config.get_addr());
+
+        // Saying the same thing twice is fine.
+        let config = Config::from_jdbc_string("jdbc:sqlserver://DB:1444;serverName=db;port=1444")?;
+        assert_eq!("DB:1444", config.get_addr());
+
+        for conflicting in [
+            "jdbc:sqlserver://db;serverName=other",
+            "jdbc:sqlserver://db:1433;portNumber=1444",
+            "jdbc:sqlserver://db\\A;instanceName=B",
+            "jdbc:sqlserver://;serverName=a;server=b",
+            "jdbc:sqlserver://;serverName=db;portNumber=x",
+            "jdbc:sqlserver://;serverName=db;portNumber=0",
+        ] {
+            let result = Config::from_jdbc_string(conflicting);
+            assert!(result.is_err(), "{conflicting}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn the_last_synonym_wins_in_ado_strings() {
         let parse = |s: &str| Config::from_ado_string(s).unwrap();

@@ -413,6 +413,7 @@ impl<'a> LoginMessage<'a> {
         self.fed_auth_ext.is_some() || self.utf8_support || self.json_support || self.vector_support
     }
 
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub(crate) fn encode_to_vec(self) -> crate::Result<Zeroizing<Vec<u8>>> {
         let reserved = self.encoded_len_upper_bound()?;
         let mut cursor = Cursor::new(Vec::with_capacity(reserved));

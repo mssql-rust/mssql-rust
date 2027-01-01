@@ -398,6 +398,7 @@ impl Encode<BytesMut> for TypeInfo {
 }
 
 impl TypeInfo {
+    #[allow(clippy::arithmetic_side_effects)] // RCA-ENF-3: not yet converted
     pub(crate) async fn decode<R>(src: &mut R) -> crate::Result<Self>
     where
         R: SqlReadBytes + Unpin,

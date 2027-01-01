@@ -38,7 +38,9 @@ async fn connect_with_utf8_support(enabled: bool) -> mssql::Result<Option<Client
         .await?
         .and_then(|row| row.get::<i32, _>(0));
     if found == Some(0) {
-        eprintln!("skipping: this server has no {UTF8_COLLATION} collation");
+        crate::skipped(format_args!(
+            "this server has no {UTF8_COLLATION} collation"
+        ));
         return Ok(None);
     }
     Ok(Some(conn))
