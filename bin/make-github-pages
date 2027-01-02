@@ -24,4 +24,6 @@ cd "$ROOT"
 git remote get-url github-pages >/dev/null 2>&1 || \
 	git remote add github-pages git@github.com:mssql-rust/mssql-rust.github.io.git
 
-exec git subtree push --prefix=mssql-rust.github.io github-pages main
+# The pre-push hook tests the working tree and so refuses any commit but HEAD.
+# An export commit is never HEAD, so the hook is off for this push.
+CI_PRE_PUSH_MODE=off exec git subtree push --prefix=mssql-rust.github.io github-pages main
